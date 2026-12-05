@@ -2029,7 +2029,7 @@
   }
 
   // Runs in both the document and the scene worker. Keep it self-contained.
-  function createScenePlayer(decode, paint, isVisible, leadTime, capacity) {
+  function createScenePlayer(decode, paint, isVisible, leadTime, capacity, workerClock = false) {
     let current;
     const stats = () => current && { width: current.width, height: current.height,
       rendered: current.rendered, dropped: current.dropped, batch: current.n,
@@ -2038,9 +2038,19 @@
       const stream = current;
       current = null;
       if (!stream) return;
-      if (stream.raf) cancelAnimationFrame(stream.raf);
+      if (stream.raf) (workerClock ? clearTimeout : cancelAnimationFrame)(stream.raf);
       for (const frame of stream.frames) frame.close();
       if (stream.decoder.state !== "closed") stream.decoder.close();
+    }
+
+    // Worker animation frames can wait for the owning window's compositor tick.
+    // Schedule decoded worker frames by media time even while the UI thread is busy.
+    function scheduleFrame(stream) {
+      if (!workerClock) return requestAnimationFrame(time => renderSceneBatch(stream, time));
+      const due = stream.start
+        ? stream.start.at + (stream.frames[0].timestamp - stream.start.timestamp) / 1000
+        : performance.now();
+      return setTimeout(() => renderSceneBatch(stream, performance.now()), Math.min(250, Math.max(0, Math.ceil(due - performance.now()))));
     }
 
     function renderSceneBatch(stream, now) {
@@ -2079,7 +2089,7 @@
           stream.dropped++;
         } finally { frame.close(); }
       }
-      if (stream.frames.length) stream.raf = requestAnimationFrame((time) => renderSceneBatch(stream, time));
+      if (stream.frames.length) stream.raf = scheduleFrame(stream);
     }
 
     function push(ticket, n, { codec, width, height, description }, frames, resuming) {
@@ -2107,7 +2117,7 @@
                 next.dropped++;
               }
               next.frames.push(frame);
-              if (!next.raf) next.raf = requestAnimationFrame((time) => renderSceneBatch(next, time));
+              if (!next.raf) next.raf = scheduleFrame(next);
             },
             error() { if (current === next && next.decoder === decoder) stop(); },
           });
@@ -2145,12 +2155,12 @@
         nextReport = now + 60;
         queueMicrotask(() => postMessage({ stats: player.stats(), presented: presented.splice(0) }));
       }
-    }, () => Boolean(context), 280, 24);
+    }, () => Boolean(context), 280, 24, true);
     self.onmessage = ({ data }) => {
       if (data.canvas) {
         canvas = data.canvas;
         context = canvas.getContext("2d", { alpha: false });
-        if (!context || typeof requestAnimationFrame !== "function" || typeof VideoDecoder !== "function") {
+        if (!context || typeof VideoDecoder !== "function") {
           postMessage({ failed: true });
         }
       } else if (data.stop) {

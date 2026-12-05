@@ -418,11 +418,13 @@ try {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     const beforeBlock = state.getStudioSceneStats();
-    const waitUntil = performance.now() + 140;
+    const blockStart = performance.now();
+    const waitUntil = blockStart + 140;
     while (performance.now() < waitUntil) { /* Simulate a native layout stall. */ }
     await new Promise(resolve => setTimeout(resolve, 80));
     const afterBlock = state.getStudioSceneStats();
-    const threaded = Boolean(beforeBlock?.worker && beforeBlock.buffered >= 12 &&
+    const duringBlock = afterBlock?.presented?.filter(time => time >= performance.timeOrigin + blockStart && time <= performance.timeOrigin + waitUntil) ?? [];
+    const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.buffered >= 12 &&
       afterBlock?.batch === 4 && afterBlock.rendered >= beforeBlock.rendered + 3 && afterBlock.maxFrameGap < 110);
     state.clearStudioSceneFrame();
     return { accepted, advanced: stats?.rendered >= 4,
