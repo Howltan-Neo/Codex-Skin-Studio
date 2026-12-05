@@ -13,10 +13,7 @@ const killHook = path.join(here, "theme-import-kill-hook.cjs");
 const fixtureImage = path.join(macosRoot, "assets", "portal-hero.png");
 const crossPlatformFixtureImage = path.join(
   projectRoot,
-  "docs",
-  "images",
-  "gallery",
-  "skin-01.jpg",
+  "windows", "tests", "fixtures", "generated-2308x1572.jpg",
 );
 const tempRoot = await fs.mkdtemp(path.join("/tmp", "codex-dream-skin-publish-"));
 const themesRoot = path.join(tempRoot, "themes");
@@ -620,7 +617,7 @@ try {
   const missingIdStage = await makeStage("missing-id", undefined, fallbackVectorOptions);
   const missingId = await publish(missingIdStage);
   assert.equal(missingId.status, "imported");
-  assert.equal(missingId.id, "import-b009c788e6a9307c35ed281e");
+  assert.equal(missingId.id, "import-3982dfd5821190d749d9e6a8");
   assert.equal(missingId.renamed, true);
 
   const nonStringIdStage = await makeStage("non-string-id", 42, fallbackVectorOptions);

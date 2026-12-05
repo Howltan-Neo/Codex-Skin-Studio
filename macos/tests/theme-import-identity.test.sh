@@ -45,7 +45,7 @@ make_fallback_archive() {
   local id_kind="$3"
   local invalid_appearance="${4:-false}"
   /bin/mkdir -p "$source_dir"
-  /bin/cp "$PROJECT_ROOT/docs/images/gallery/skin-01.jpg" "$source_dir/background.jpg"
+  /bin/cp "$PROJECT_ROOT/windows/tests/fixtures/generated-2308x1572.jpg" "$source_dir/background.jpg"
   "$NODE" -e '
     const fs = require("node:fs");
     const [file, idKind, invalidAppearance] = process.argv.slice(1);
@@ -84,7 +84,7 @@ MISSING_RESULT="$("$NODE" -e '
   const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   process.stdout.write(`${value.status}:${value.id}`);
 ' "$TMP/missing-id-output")"
-[ "$MISSING_RESULT" = 'imported:import-b009c788e6a9307c35ed281e' ] || {
+[ "$MISSING_RESULT" = 'imported:import-3982dfd5821190d749d9e6a8' ] || {
   printf 'missing source theme id did not use the stable cross-platform fallback id.\n' >&2
   exit 1
 }
@@ -97,7 +97,7 @@ NON_STRING_RESULT="$("$NODE" -e '
   const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   process.stdout.write(`${value.status}:${value.id}`);
 ' "$TMP/non-string-id-output")"
-[ "$NON_STRING_RESULT" = 'duplicate:import-b009c788e6a9307c35ed281e' ] || {
+[ "$NON_STRING_RESULT" = 'duplicate:import-3982dfd5821190d749d9e6a8' ] || {
   printf 'semantically identical non-string source id did not resolve as a stable duplicate.\n' >&2
   exit 1
 }

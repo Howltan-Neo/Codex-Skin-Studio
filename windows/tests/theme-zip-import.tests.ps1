@@ -430,7 +430,7 @@ try {
   New-TestZipFromDirectory -Source $missingIdSource -Archive $missingIdArchive
   $missingId = Import-DreamSkinThemeZip -ArchivePath $missingIdArchive -StateRoot $stateRoot
   if ($missingId.Status -cne 'Imported' -or
-    $missingId.Id -cne 'import-b009c788e6a9307c35ed281e' -or -not $missingId.Renamed) {
+    $missingId.Id -cne 'import-3982dfd5821190d749d9e6a8' -or -not $missingId.Renamed) {
     throw 'A missing source theme id did not use the stable cross-platform semantic fallback id.'
   }
 
