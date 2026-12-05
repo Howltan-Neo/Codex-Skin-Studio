@@ -319,9 +319,27 @@ try {
     "Incremental assistant output should not repeatedly scan the whole DOM");
   assert.equal(streaming.dialogPart, "dialog", "A structural dialog in a message still receives its skin part");
   assert.equal(streaming.newMessagePart, "message", "A newly added assistant message still receives its skin part");
+  await command("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: "dark" },
+    { name: "prefers-reduced-motion", value: "no-preference" },
+  ] });
+  await command("Page.bringToFront");
+  await evaluate(`(() => {
+    window.studioTransitionSeen = false;
+    const observer = new MutationObserver(records => {
+      for (const change of records) {
+        if ([...change.addedNodes].some(node => node.id === "codex-skin-studio-wallpaper-transition")) {
+          window.studioTransitionSeen = true;
+          observer.disconnect();
+          break;
+        }
+      }
+    });
+    observer.observe(document.documentElement, { subtree: true, childList: true });
+  })()`);
   await applyToSession(session, blueAlt);
   assert.equal(await evaluate(`${active}.themeId`), "blue-alt");
-  assert.equal(await evaluate("!!document.getElementById('codex-skin-studio-wallpaper-transition')"), true);
+  assert.equal(await evaluate("window.studioTransitionSeen"), true, "Switching wallpapers starts a visible transition");
   await evaluate(`(async () => {
     const transition = document.getElementById("codex-skin-studio-wallpaper-transition");
     await transition?.getAnimations()[0]?.finished;
