@@ -55,7 +55,7 @@ function Write-TestThemePack {
   )
   New-Item -ItemType Directory -Path $Directory -Force | Out-Null
   $projectRoot = Split-Path -Parent $Root
-  Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\images\gallery\skin-01.jpg') `
+  Copy-Item -LiteralPath (Join-Path $projectRoot 'windows\tests\fixtures\generated-2308x1572.jpg') `
     -Destination (Join-Path $Directory 'background.jpg') -Force
   $theme = [ordered]@{
     schemaVersion = 1
@@ -85,7 +85,7 @@ function Write-TestFallbackIdThemePack {
   )
   New-Item -ItemType Directory -Path $Directory -Force | Out-Null
   $projectRoot = Split-Path -Parent $Root
-  Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\images\gallery\skin-01.jpg') `
+  Copy-Item -LiteralPath (Join-Path $projectRoot 'windows\tests\fixtures\generated-2308x1572.jpg') `
     -Destination (Join-Path $Directory 'background.jpg') -Force
   $theme = [ordered]@{
     schemaVersion = 1
@@ -119,7 +119,7 @@ function Write-TestOfficialThemePack {
   New-Item -ItemType Directory -Path $Directory -Force | Out-Null
   $imagePath = Join-Path $Directory 'background.jpg'
   $projectRoot = Split-Path -Parent $Root
-  Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\images\gallery\skin-01.jpg') -Destination $imagePath -Force
+  Copy-Item -LiteralPath (Join-Path $projectRoot 'windows\tests\fixtures\generated-2308x1572.jpg') -Destination $imagePath -Force
   $theme = [ordered]@{
     schemaVersion = 1
     id = $Id
