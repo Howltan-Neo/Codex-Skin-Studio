@@ -26,24 +26,9 @@ this MIT-licensed project. It is the redistributable default artwork included in
 the public macOS and Windows installers. Its name and artwork do not imply
 OpenAI/Codex affiliation or endorsement.
 
-## Arina Hashimoto reference material
+## Excluded reference material
 
-The following user/maintainer-supplied files are excluded from the MIT software license:
-
-- `presets/preset-arina-hashimoto/background.jpg`
-- `../docs/images/presets/arina-hashimoto-source.png`
-- `../docs/images/presets/arina-hashimoto-light.jpg`
-- `../docs/images/presets/arina-hashimoto-dark.jpg`
-
-They are included in the source repository at the maintainer's direction as a
-local reference preset, source archive, and real runtime previews. They are
-excluded from the public v1.3+ DMG and Setup.exe assets. They are not official
-OpenAI/Codex artwork. The preset name is a maintainer label and does not imply
-the named person's participation, approval, or endorsement. Their repository
-inclusion does not certify or grant third-party likeness, model-output, or
-redistribution rights. Downstream redistribution and commercial use require an
-independent rights review; the two runtime screenshots are documentation
-previews and must never be imported as wallpapers.
+Private portrait presets and historic user screenshots are excluded from this independent distribution.
 
 ## Runtime
 
