@@ -4,7 +4,7 @@
 
 ![Codex Skin Studio 应用图标与蓝色玻璃封面](docs/showcase/cover.png)
 
-**Windows 10 / 11 · x64**　｜　[复制 Agent 安装指令](#让-agent-帮你安装)　·　[三步上手](#三步换一张壁纸)　·　[赞赏支持](#赞赏支持)　·　[English](README.en.md)
+**Windows 10 / 11 · x64**　｜　[复制 Agent 安装指令](#让-agent-帮你安装)　·　[功能图册](docs/showcase/README.md)　·　[三步上手](#三步换一张壁纸)　·　[赞赏支持](#赞赏支持)　·　[English](README.en.md)
 
 ![真实 Windows 管理器：中间是本机 Wallpaper Engine 视频壁纸卡片，右侧是当前壁纸预览、播放设置与应用按钮](docs/showcase/wallpaper-library.jpg)
 

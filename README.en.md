@@ -4,7 +4,7 @@ Bring your locally downloaded Wallpaper Engine collection into the Windows Codex
 
 <p><img src="docs/showcase/studio-icon.png" width="64" alt="Blue Codex Skin Studio application icon"></p>
 
-**Windows 10 / 11 · x64**　|　[Install with an agent](#install-with-an-agent) · [First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [Support](#support) · [中文](README.md)
+**Windows 10 / 11 · x64**　|　[Install with an agent](#install-with-an-agent) · [Feature gallery](docs/showcase/README.md) · [First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [Support](#support) · [中文](README.md)
 
 ![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.jpg)
 
