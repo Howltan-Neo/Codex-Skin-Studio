@@ -1,50 +1,78 @@
 # Codex Skin Studio
 
-给 Windows 上的 Codex 和 ChatGPT 桌面端添加 Wallpaper Engine 壁纸、轮播和可读的玻璃外观。
+把 Wallpaper Engine 里已经下载的壁纸带进 Windows 上的 Codex 或 ChatGPT。可以让桌面配色跟着壁纸走，把喜欢的几张设为轮播，写长文时再一键进入专注模式。
 
-[快速开始](#快速开始) · [从源代码构建](#从源代码构建) · [兼容性](#兼容性) · [English](README.en.md)
+![Codex Skin Studio 应用图标与蓝色玻璃封面](docs/showcase/cover.png)
 
-[![MIT](https://img.shields.io/badge/license-MIT-357b76)](LICENSE)
-![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4)
-![Status](https://img.shields.io/badge/status-开发预览-c17a32)
+**Windows 10 / 11 · x64**　｜　[复制 Agent 安装指令](#让-agent-帮你安装)　·　[三步上手](#三步换一张壁纸)　·　[赞赏支持](#赞赏支持)　·　[English](README.en.md)
 
-## 快速开始
+![真实 Windows 管理器：中间是本机 Wallpaper Engine 视频壁纸卡片，右侧是当前壁纸预览、播放设置与应用按钮](docs/showcase/wallpaper-library.jpg)
 
-在 Windows 10 或 11 x64 上，从 [本项目发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest) 下载 Setup.exe，双击按当前用户安装。新电脑需单独安装官方桌面端并准备自己的壁纸。安装包包含公开默认预设，个人素材、会话与配置留在原电脑。
+*实机截图中的缩略图来自使用者已下载的 Workshop 壁纸。安装包附带「哥特虚空远征」公开预设，图中的个人壁纸库需自行准备。*
 
-1. 安装 Microsoft Store 版 Codex 或 ChatGPT 桌面应用。要使用 Steam 壁纸，先在 Wallpaper Engine 中下载壁纸。
-2. 从安装版开始菜单选择「Codex - 带壁纸启动」，或打开构建好的 `CodexSkinStudioManager.exe` 后选择「启动 / 重新应用」。首次建立受管会话时，请在保存编辑内容后关闭普通桌面窗口。
-3. 从首页直接浏览 Wallpaper Engine 缩略图库。点击支持的壁纸即可应用。Codex 里可点会话右上角的壁纸图标，或从「外观 → 壁纸工作区」进入。
-4. 在「外观」调整配色、玻璃或打开 Skin Studio。点击「收藏当前壁纸」后，可从独立的「收藏」页查看并控制收藏轮播。「恢复官方外观」用于暂停皮肤。
+## 让 Agent 帮你安装
 
-管理器是 Windows x64 单文件程序，已内置 .NET 桌面运行时、Node.js 和经过校验的场景引擎。实时 Scene 还需要系统已安装的 Chrome 或 Edge。
+复制下面这段话给能操作本机 PowerShell 的 Agent。**当前是开发预览，1.9.1 的公开安装包尚未发布**。现在可从源码构建；有正式包后，同一段指令会优先使用正式包。[查看公开版本](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases)
 
-## 从源代码构建
+```text
+请在我的 Windows 电脑上安装 Codex Skin Studio，项目地址是
+https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 
-制作安装包还需 Inno Setup 6。输出为 `release/CodexSkinStudio-Setup-v1.9.1.exe`。
+确认是 Windows 10/11 x64，并检查 Microsoft Store 版 Codex 或 ChatGPT。
+优先从这个仓库最新的公开正式 Release 下载 Setup.exe 和 SHA256SUMS.txt，
+用 Get-FileHash -Algorithm SHA256 比对对应文件；校验失败就停止。
+如果尚无公开正式包，在新目录克隆此仓库，记录提交号，按 README 的“从源码构建”
+运行测试并制作 Setup。缺少依赖时列出缺项。构建或测试失败时保留日志。
+安装前若 Codex 或 ChatGPT 正在使用，先让我保存工作；不要强制结束进程。
+运行通过校验或构建的 Setup，按当前用户安装。最后告诉我版本、安装结果和开始菜单入口。
+```
 
-准备 Windows x64、.NET 8 SDK 和 Node.js 22。在克隆目录的 PowerShell 里执行：
+官方桌面客户端需要另行安装。使用本地图片无需 Steam；浏览 Workshop 图库时，需要先在 Wallpaper Engine 下载相应壁纸。首次受管启动前请保存正在编辑的内容。[Windows 安装说明](docs/install-windows.md)
+
+## 三步换一张壁纸
+
+![三个连续操作：从图库选卡片，在右侧确认预览，再点应用到 Codex](docs/showcase/guide.png)
+
+1. **选壁纸。** 从开始菜单打开「Codex - 带壁纸启动」。在管理器左侧选「WE 壁纸」搜索已下载素材；自己的图片或视频可从「添加壁纸」开始。
+2. **看预览。** 选中卡片，右侧显示素材名称与类型。静态图片可点「调整画面」，选择填满或完整显示，再拖动位置、调整缩放。
+3. **应用或收藏。** 点「应用到 Codex」查看桌面效果。心形按钮将当前壁纸加入收藏。已受管的 Codex 窗口也能从右上角壁纸图标或「外观 → 壁纸工作区」再次打开设置。
+
+## 三个使用示例
+
+| 我想…… | 可以这样设置 |
+| --- | --- |
+| 工作时轮换一组壁纸 | 把几张壁纸点成收藏，在「收藏」页选择顺序、间隔并开启轮播。已有 Steam 播单也可以导入。 |
+| 留住背景，又能看清聊天文字 | 在「外观」里选择随壁纸或跟随 Codex 配色，调整壁纸透出程度、面板透明度及顶栏和侧栏玻璃。 |
+| 看动态效果，写作时安静下来 | 选兼容的视频或 Scene，在「播放」里切换暂停或专注模式。需要回到官方外观时，从「外观」选择恢复。 |
+
+<img src="docs/showcase/appearance.png" width="355" alt="管理器外观页实拍：Codex 配色、壁纸透出程度和面板透明度">
+
+**素材兼容性。** 支持本地静态图片、GIF 和兼容的 MP4、WebM。实时 Scene 还需要 Chrome 或 Edge，效果取决于场景使用的素材；网页或幻灯片项目可使用预览图。自定义 SceneScript 和场景音频当前关闭。壁纸文件仍由 Steam 和 Wallpaper Engine 管理。
+
+## 从源码构建
+
+在 Windows x64 上准备 Git、Node.js 22、.NET 8 SDK 和 Inno Setup 6。首次构建需要联网获取依赖。打开 PowerShell，逐行执行；任一步报错就先查看该步输出。
 
 ```powershell
+git clone https://github.com/Howltan-Neo/Codex-Skin-Studio.git
+cd Codex-Skin-Studio
 node tools/build-theme-manager.mjs
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/app/build-manager.ps1
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/build-release.ps1
 ```
 
-输出位于 `windows/dist/CodexSkinStudioManager.exe`，旁边有 SHA-256 文件。脚本会运行 Windows 回归并核对场景引擎与自检结果。开发环境也可用 `-StudioSceneEngine` 指定已有的 WebWallGL 3.1.1 文件，仍会校验摘要。详细步骤见 [Windows 构建与验证](docs/skin-studio/windows-preview.md)。
+- **安装包**在 `release/CodexSkinStudio-Setup-v<版本>.exe`。双击后按当前用户安装。
+- **独立管理器**在 `windows/dist/CodexSkinStudioManager.exe`，旁边有 SHA-256 文件。构建脚本执行 Windows 回归和管理器自检；可用 `-StudioSceneEngine` 指定已有的 WebWallGL 3.1.1 文件，脚本仍会校验摘要。
+- 管理器内置 .NET 桌面运行时和 Node.js，受管连接使用本机回环。设置和缓存保存在当前用户目录。[构建与验证详情](docs/skin-studio/windows-preview.md) · [反馈问题](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)
 
-## 能做什么
+## 赞赏支持
 
-| 场景 | 操作 |
-| --- | --- |
-| 找壁纸 | 从首页搜索并筛选下载的 Workshop 项目。工作区支持完整卡片、叠放和列表 |
-| 切换与轮播 | 单击应用，导入 Steam 播单或创建自己的播单。收藏有独立的下一张、间隔、顺序和自动轮播开关 |
-| 调整画面 | 设置取景、缩放、位置、亮度、饱和度和模糊 |
-| 调整外观 | 随壁纸或跟随 Codex 配色，分别调整顶栏和侧栏玻璃。Studio 支持浅色、深色与跟随 Windows |
-| 动态内容 | 播放兼容的 GIF、MP4、WebM 和 Scene，更新可识别的场景时钟文字 |
+如果 Skin Studio 让你的工作区更合心意，欢迎请作者喝杯咖啡。点击二维码可查看原尺寸。
 
-## 兼容性
+| 微信支付 | 支付宝 |
+| :---: | :---: |
+| <a href="docs/showcase/support-wechat.png"><img src="docs/showcase/support-wechat.png" width="176" alt="微信赞赏二维码"></a> | <a href="docs/showcase/support-alipay.png"><img src="docs/showcase/support-alipay.png" width="176" alt="支付宝赞赏二维码"></a> |
 
-项目处于开发预览阶段，面向 Windows 的 Microsoft Store 客户端。设置和缓存保存在当前用户目录，受管连接限制在本机回环。官方应用包、签名和用户配置保持原样。Scene 的兼容度取决于壁纸使用的素材与效果，网页或幻灯片可使用项目的预览图。自定义 SceneScript 和场景音频当前关闭。壁纸文件仍由 Wallpaper Engine 和 Steam 管理。
+## 许可与致谢
 
-保留了 [Codex Dynamic Skin](https://github.com/CCDawn/Codex-Dynamic-Skin) 的共享渲染器和许可。目录发现部分源自 [DSH Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine)。界面采用 Studio 原生组件，控件组合参考 [21st.dev Base UI](https://dev.21st.dev/%40mui/library/base-ui)。第三方许可见 [运行时依赖](windows/studio-scene/licenses) 和 [DSH 目录许可](windows/studio-catalog/vendor/LICENSE)。
+项目采用 [MIT 许可证](LICENSE)。共享渲染器来自 [Codex Dynamic Skin](https://github.com/CCDawn/Codex-Dynamic-Skin)，目录发现部分源自 [DSH Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine)。Studio 使用原生控件，组件组合参考 [21st.dev Base UI](https://dev.21st.dev/%40mui/library/base-ui)。[场景运行时许可](windows/studio-scene/licenses) · [目录组件许可](windows/studio-catalog/vendor/LICENSE)

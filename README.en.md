@@ -1,35 +1,69 @@
 # Codex Skin Studio
 
-Wallpaper Engine playback, playlists, and glass appearance for the Windows Codex and ChatGPT desktop client.
+Bring your locally downloaded Wallpaper Engine collection into the Windows Codex or ChatGPT desktop app. Match the interface to a wallpaper, rotate through favorites, or pause playback while you write.
 
-[中文](README.md) · [Windows build guide](docs/skin-studio/windows-preview.md) · [MIT license](LICENSE)
+<p><img src="docs/showcase/studio-icon.png" width="64" alt="Blue Codex Skin Studio application icon"></p>
 
-## Quick start
+**Windows 10 / 11 · x64**　|　[Install with an agent](#install-with-an-agent) · [First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [Support](#support) · [中文](README.md)
 
-On Windows 10 or 11 x64, download Setup.exe from [this project’s releases](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest) and run it for your Windows account. Install the official desktop client separately. The installer includes a public default preset. Personal media, chats and settings stay on the original computer.
+![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.jpg)
 
-Open the self-contained `CodexSkinStudioManager.exe` on Windows x64. Install the Microsoft Store desktop client first. Steam and Wallpaper Engine are needed for the locally downloaded Workshop library.
+The screenshot shows a user's downloaded Workshop collection. The installer includes the public Gothic Void Crusade preset. Bring your own media to recreate a personal collection.
 
-After installing, select **Codex - 带壁纸启动** (Codex with wallpapers) from Start. With the portable build, choose **Launch / reapply** in Studio. Close the ordinary desktop window after saving your work if this is your first managed launch.
+## Install with an agent
 
-Choose a wallpaper in the gallery, then click the wallpaper icon at the top right of a managed chat or open **Appearance → Wallpaper Workspace**. The workspace offers full cards, stacked cards, and a list. Favorite the current wallpaper and use the dedicated **Favorites** page for its playback schedule, order, and next-wallpaper button. The **Appearance** menu also opens Studio and can pause the skin.
+**Development preview.** The 1.9.1 installer has not been publicly released. The source build is available now. Copy the following into an agent that can run PowerShell on your Windows PC. [Public releases](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases)
+
+```text
+Install Codex Skin Studio on my Windows PC from https://github.com/Howltan-Neo/Codex-Skin-Studio.
+Check for Windows 10/11 x64 and the Microsoft Store version of Codex or ChatGPT.
+Prefer Setup.exe and SHA256SUMS.txt from this repository's latest public stable release.
+Match the installer's SHA-256 using Get-FileHash before running it. Stop on a mismatch.
+If no stable release exists, clone the repository in a fresh folder, record the commit,
+and follow “Build from source” in README.en.md, including the tests and packaging step.
+Report missing prerequisites or build failures. Give me time to save my work before
+closing a desktop session. Never force-quit it. Run Setup for my Windows account,
+then report the installed version, result, and Start menu entry.
+```
+
+## Your first wallpaper
+
+1. Open **Codex - 带壁纸启动** from Start. Choose **WE 壁纸** to browse downloaded Workshop items or **添加壁纸** to add local media. Steam is optional for local files.
+2. Select a card to see its title, media type and preview. Use **调整画面** on a still image to set the fit, zoom, and position.
+3. Click **应用到 Codex** to apply or the heart to save a favorite. In a managed Codex window, the wallpaper icon and **外观 → 壁纸工作区** reopen the workspace.
+
+![From left to right, selecting a card, checking the preview, and applying the wallpaper](docs/showcase/guide.png)
+
+| Example | Try it |
+| --- | --- |
+| Rotate your collection | Open Favorites, select the order and interval, then turn on rotation. You can also import a Steam playlist. |
+| Make a busy wallpaper easier to read | Match the desktop colors to the wallpaper or Codex, then tune wallpaper visibility, panel opacity and the glass on the title bar and sidebar. |
+| Pause motion while writing | Switch between playback and focus mode. Use **恢复官方外观** to restore the official appearance. |
+
+<img src="docs/showcase/appearance.png" width="355" alt="Appearance controls for the Codex palette, wallpaper visibility, and panel opacity">
+
+The manager supports stills, GIFs, compatible MP4/WebM files and compatible Wallpaper Engine scenes. Live scenes require Chrome or Edge. Web or slideshow items can use their preview image. Scene-author scripts and scene audio are disabled. Steam and Wallpaper Engine manage the original files.
 
 ## Build from source
 
-Packaging also requires Inno Setup 6. The output is `release/CodexSkinStudio-Setup-v1.9.1.exe`。
-
-Install the .NET 8 SDK and Node.js 22. From the checkout, run:
+On Windows x64, install Git, Node.js 22, the .NET 8 SDK and Inno Setup 6. Run these commands in PowerShell, stopping if a step fails. The first build needs network access.
 
 ```powershell
+git clone https://github.com/Howltan-Neo/Codex-Skin-Studio.git
+cd Codex-Skin-Studio
 node tools/build-theme-manager.mjs
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/app/build-manager.ps1
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/build-release.ps1
 ```
 
-Find the executable and its SHA-256 file in `windows/dist/`. The build script checks the pinned scene engine and runs the Windows regression suite and packaged self-test.
+Find the per-user installer under `release/CodexSkinStudio-Setup-v<version>.exe`. The self-contained manager and its SHA-256 file are under `windows/dist/`. The build checks the scene engine, runs Windows regression tests and performs a packaged self-test. An existing WebWallGL 3.1.1 file may be supplied with `-StudioSceneEngine` and is still verified by hash. Managed sessions use a loopback connection. [Build details](docs/skin-studio/windows-preview.md) · [Report an issue](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)
 
-## Scope
+## Support
 
-Studio is a Windows development preview. It supports fitting, zoom, filters, separate title bar and sidebar glass, adaptive desktop colors, and a system, light, or dark theme for Studio itself. GIF, MP4, and WebM playback and compatible Wallpaper Engine scenes are supported. Live scenes require Chrome or Edge. Unsupported scene effects may use the project preview, and scene-author scripts and audio are disabled.
+If you enjoy using Studio, you can support its author. Open either QR code for the full-size image.
 
-Studio uses a loopback connection to the managed desktop session and leaves the Store package intact. Credits and dependency notices are linked from the [Chinese README](README.md#兼容性).
+| WeChat Pay | Alipay |
+| :---: | :---: |
+| <a href="docs/showcase/support-wechat.png"><img src="docs/showcase/support-wechat.png" width="176" alt="WeChat Pay support code"></a> | <a href="docs/showcase/support-alipay.png"><img src="docs/showcase/support-alipay.png" width="176" alt="Alipay support code"></a> |
+
+[MIT license](LICENSE) · [Credits and third-party licenses](README.md#许可与致谢)
