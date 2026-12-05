@@ -1,0 +1,55 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$SetupPath)
+
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+  throw 'Run this installation smoke test only on a disposable GitHub-hosted Windows runner.'
+}
+$setup = Get-Item -LiteralPath $SetupPath
+$app = Join-Path $env:LOCALAPPDATA 'Programs\CodexSkinStudio'
+$engine = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\engine'
+if ((Test-Path $app) -or (Test-Path $engine)) { throw 'An installation already exists on the runner.' }
+
+function Invoke-SmokeProcess([string]$File, [string[]]$Arguments) {
+  $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
+  if (-not $process.WaitForExit(180000)) { throw "Timed out waiting for $([IO.Path]::GetFileName($File))" }
+  return $process.ExitCode
+}
+# Microsoft Store product 9PLM9XGG6VKS registers the OpenAI.Codex package family.
+function Get-OfficialHost {
+  Get-AppxPackage -Name OpenAI.Codex | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0'
+}
+$hostPackage = Get-OfficialHost
+if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+  & winget.exe install --id 9PLM9XGG6VKS --exact --source msstore --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+  Write-Host "Microsoft Store provisioning exit code: $LASTEXITCODE"
+  $hostPackage = Get-OfficialHost
+}
+
+$installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+if (-not $hostPackage) {
+  if ($installResult -eq 0 -or (Test-Path $app)) { throw 'Setup unexpectedly installed without the official desktop client.' }
+  throw "Setup returned $installResult on a clean runner without the required Microsoft Store client. Positive install, launch and uninstall remain unverified."
+}
+if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
+$manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
+foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
+}
+if ((Invoke-SmokeProcess $manager @('--self-test')) -ne 0) { throw 'Installed manager self-test failed.' }
+$studio = Start-Process -FilePath $manager -PassThru
+try {
+  $deadline = [DateTime]::UtcNow.AddSeconds(40)
+  do {
+    Start-Sleep -Milliseconds 250
+    $studio.Refresh()
+  } until ($studio.HasExited -or $studio.MainWindowHandle -ne 0 -or [DateTime]::UtcNow -ge $deadline)
+  if ($studio.HasExited -or $studio.MainWindowTitle -ne 'Codex Skin Studio') { throw 'Installed manager window was not observed.' }
+} finally {
+  if (-not $studio.HasExited) { Stop-Process -Id $studio.Id }
+}
+$uninstaller = @(Get-ChildItem -LiteralPath $app -Filter 'unins*.exe')
+if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
+if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
+if ((Test-Path $manager) -or (Test-Path $engine)) { throw 'Uninstaller left the installed manager or engine.' }
+Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."

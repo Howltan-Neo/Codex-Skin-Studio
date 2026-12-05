@@ -24,3 +24,6 @@ jobs:
         with:
           name: windows-setup
           path: release/
+      - name: Install, launch and uninstall on the disposable runner
+        shell: pwsh
+        run: ./windows/tests/hosted-install-smoke.ps1 -SetupPath (Get-Item release/*-Setup-*.exe).FullName
