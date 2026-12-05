@@ -1,0 +1,43 @@
+name: Star history
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: star-history
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Draw chart from GitHub data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          created_at=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.created_at')
+          dates="$RUNNER_TEMP/star-dates.txt"
+          gh api --paginate -H 'Accept: application/vnd.github.star+json' \
+            "repos/$GITHUB_REPOSITORY/stargazers?per_page=100" --jq '.[].starred_at' > "$dates"
+          node tools/update-star-history.mjs "$created_at" "$dates" docs/showcase/star-history.svg
+      - name: Publish changed chart
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- docs/showcase/star-history.svg; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- docs/showcase/star-history.svg
+          git commit -m 'Update Star history chart'
+          git push

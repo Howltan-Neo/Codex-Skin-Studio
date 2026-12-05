@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="284" viewBox="0 0 800 284" role="img" aria-labelledby="title">
+  <title id="title">GitHub Star history · 1 star</title>
+  <rect width="800" height="284" rx="14" fill="#142137"/>
+  <g fill="#c5d4eb" font-family="system-ui,sans-serif" font-size="15">
+    <text x="74" y="47" fill="#f5f8ff" font-size="26" font-weight="650">GitHub Star history</text>
+    <text x="740" y="46" text-anchor="end" fill="#91c9ff" font-size="21" font-weight="650">1 star</text>
+    <path d="M74 230.0H740" stroke="#536581"/><text x="61" y="235" text-anchor="end">0</text>
+<path d="M74 88.0H740" stroke="#536581"/><text x="61" y="93" text-anchor="end">1</text>
+    <path d="M74 230H407.0V88.0H740" fill="none" stroke="#91c9ff" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="740" cy="88.0" r="4.5" fill="#91c9ff"/>
+    <text x="74" y="258">2026-12-05</text>
+    <text x="400" y="258" text-anchor="middle">Date (UTC)</text>
+  </g>
+</svg>
