@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, realpath, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +22,7 @@ for (const candidate of browserPaths) {
 }
 if (!executable) throw new Error("Chrome or Edge is required for the isolated browser test");
 
-const profile = await mkdtemp(join(tmpdir(), "studio-appearance-browser-"));
+const profile = await mkdtemp(join(await realpath(tmpdir()), "studio-appearance-browser-"));
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
 const browser = spawn(executable, [

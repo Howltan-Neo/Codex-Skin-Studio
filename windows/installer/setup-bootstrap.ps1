@@ -9,6 +9,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Setup and Start menu shortcuts run Windows PowerShell, including when their
+# parent is PowerShell 7. Resolve inbox cmdlets from this host's own modules.
+$inboxModules = Join-Path $PSHOME 'Modules'
+$otherModules = @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ine $inboxModules })
+$env:PSModulePath = (@($inboxModules) + $otherModules) -join ';'
 $payloadRoot = Join-Path $PSScriptRoot 'payload'
 $payloadScripts = Join-Path $payloadRoot 'scripts'
 $commonPath = Join-Path $payloadScripts 'common-windows.ps1'
