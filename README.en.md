@@ -6,7 +6,13 @@ Bring your locally downloaded Wallpaper Engine collection into the Windows Codex
 
 **Windows 10 / 11 · x64**　|　[Install with an agent](#install-with-an-agent) · [Feature gallery](docs/showcase/README.md) · [First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [Support](#support) · [中文](README.md)
 
-![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.jpg)
+[![In Codex, open Appearance → Wallpaper Workspace to adjust frosted glass, edge highlights and sidebar glass](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
+
+**Inside Codex** · [Toolbar menu](docs/showcase/codex-menu.png) · [Wallpaper library](docs/showcase/codex-library.png) · [Glass controls](docs/showcase/codex-glass.png)
+
+## 🖼️ The Windows wallpaper manager
+
+![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.png)
 
 The screenshot shows a user's downloaded Workshop collection. The installer includes the public Gothic Void Crusade preset. Bring your own media to recreate a personal collection.
 
