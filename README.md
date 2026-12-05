@@ -1,8 +1,18 @@
-# Codex Skin Studio
+<p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Codex Skin Studio 蓝色应用图标"></p>
+<h1 align="center">Codex Skin Studio</h1>
+<p align="center"><strong>把 Wallpaper Engine 的动态壁纸带进 Codex，让工作区的玻璃和配色随壁纸一起变。</strong></p>
+<p align="center">适用于 Windows 10 / 11 x64 上的 Codex 和 ChatGPT 桌面端 · 开发预览</p>
 
-<img src="docs/showcase/studio-icon.png" width="36" alt="Skin Studio 图标"> **在 Codex 里直接换壁纸、调玻璃。** 从顶栏「外观」打开侧边工作台，选一张 Wallpaper Engine 壁纸，再调雾化、边缘高光、侧栏或顶栏玻璃。
+| 核心功能 | 在工作区里可以怎么用 |
+| :--- | :--- |
+| 🎛️ **在 Codex 内换肤** | 点顶栏「外观 → 壁纸工作区」，直接在侧栏预览和切换壁纸。 |
+| 🖼️ **静态与动态壁纸** | 搜索已下载的 Wallpaper Engine 场景和视频，也可以添加自己的图片、GIF、MP4 或 WebM。 |
+| 🪟 **玻璃与配色** | 让界面配色跟随壁纸；分别开关顶栏和侧栏玻璃，微调雾化、边缘高光和面板透明度。 |
+| 🎞️ **取景与滤镜** | 调整画面位置、缩放和适配方式，再用亮度、对比度、饱和度和模糊照顾文字可读性。 |
+| 💛 **收藏与轮播** | 把喜欢的壁纸收在一起，导入 Steam 播单，设定切换顺序和间隔。 |
+| 🌙 **专注与恢复** | 写作时暂停动态壁纸或进入专注模式，需要时从菜单恢复官方外观。 |
 
-**Windows 10 / 11 · x64**　｜　[复制 Agent 安装指令](#让-agent-帮你安装)　·　[功能图册](docs/showcase/README.md)　·　[三步上手](#三步换一张壁纸)　·　[赞赏支持](#赞赏支持)　·　[English](README.en.md)
+**快速入口**　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[📷 高清功能图册](docs/showcase/README.md)　·　[🎯 三步上手](#三步换一张壁纸)　·　[☕ 赞赏支持](#赞赏支持)　·　[English](README.en.md)
 
 [![真实 Codex：顶栏「外观」菜单中有「壁纸工作区」，侧边工作台可调整液态玻璃、雾化、边缘高光和侧栏玻璃](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
 

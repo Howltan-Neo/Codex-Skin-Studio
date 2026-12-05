@@ -1,10 +1,18 @@
-# Codex Skin Studio
+<p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Blue Codex Skin Studio app icon"></p>
+<h1 align="center">Codex Skin Studio</h1>
+<p align="center"><strong>Bring Wallpaper Engine into Codex and match your workspace glass and colors to the wallpaper.</strong></p>
+<p align="center">For the Codex and ChatGPT desktop apps on Windows 10 / 11 x64 · Development preview</p>
 
-Bring your locally downloaded Wallpaper Engine collection into the Windows Codex or ChatGPT desktop app. Match the interface to a wallpaper, rotate through favorites, or pause playback while you write.
+| Feature | What you can do |
+| :--- | :--- |
+| 🎛️ **In-app wallpaper workspace** | Open Appearance → Wallpaper Workspace in Codex to preview and switch wallpapers from the sidebar. |
+| 🖼️ **Still and live wallpapers** | Search locally downloaded Workshop scenes and videos, or add your own images, GIFs, MP4s and WebMs. |
+| 🪟 **Glass and color** | Match colors to your wallpaper, toggle title bar and sidebar glass separately, and adjust blur, edge highlights and opacity. |
+| 🎞️ **Framing and filters** | Set the fit, zoom and position. Tune brightness, contrast, saturation and blur to keep text legible. |
+| 💛 **Favorites and playlists** | Save favorites, import Steam playlists, and choose the rotation order and interval. |
+| 🌙 **Focus and restore** | Pause motion or enter focus mode while writing. Restore the official appearance from the menu. |
 
-<p><img src="docs/showcase/studio-icon.png" width="64" alt="Blue Codex Skin Studio application icon"></p>
-
-**Windows 10 / 11 · x64**　|　[Install with an agent](#install-with-an-agent) · [Feature gallery](docs/showcase/README.md) · [First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [Support](#support) · [中文](README.md)
+[⚡ Install with an agent](#install-with-an-agent) · [📷 Feature gallery](docs/showcase/README.md) · [🎯 First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [☕ Support](#support) · [中文](README.md)
 
 [![In Codex, open Appearance → Wallpaper Workspace to adjust frosted glass, edge highlights and sidebar glass](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
 
