@@ -12,6 +12,8 @@
 | 💛 **Favorites and playlists** | Save favorites, import Steam playlists, and choose the rotation order and interval. |
 | 🌙 **Focus and restore** | Pause motion or enter focus mode while writing. Restore the official appearance from the menu. |
 
+**⬇ [Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)** · [Desktop installation and illustrated guide](docs/install-windows.md)
+
 [⚡ Install with an agent](#install-with-an-agent) · [📷 Feature gallery](docs/showcase/README.md) · [🎯 First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [☕ Support](#support) · [中文](README.md)
 
 [![In Codex, open Appearance → Wallpaper Workspace to adjust frosted glass, edge highlights and sidebar glass](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
@@ -26,18 +28,16 @@ The screenshot shows a user's downloaded Workshop collection. The installer incl
 
 ## Install with an agent
 
-**Development preview.** The 1.9.1 installer has not been publicly released. The source build is available now. Copy the following into an agent that can run PowerShell on your Windows PC. [Public releases](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases)
+Under **Assets** on the download page, select `CodexSkinStudio-Setup-v1.9.1.exe`. Run Setup, choose a writable folder and double-click **Codex Skin Studio** on your desktop. If you prefer assisted installation, copy the following into an agent with local Windows access.
 
 ```text
 Install Codex Skin Studio on my Windows PC from https://github.com/Howltan-Neo/Codex-Skin-Studio.
 Check for Windows 10/11 x64 and the Microsoft Store version of Codex or ChatGPT.
 Prefer Setup.exe and SHA256SUMS.txt from this repository's latest public stable release.
 Match the installer's SHA-256 using Get-FileHash before running it. Stop on a mismatch.
-If no stable release exists, clone the repository in a fresh folder, record the commit,
-and follow “Build from source” in README.en.md, including the tests and packaging step.
-Report missing prerequisites or build failures. Give me time to save my work before
-closing a desktop session. Never force-quit it. Run Setup for my Windows account,
-then report the installed version, result, and Start menu entry.
+Report missing prerequisites, assets or a checksum mismatch before proceeding.
+Run Setup for my Windows account and let me choose the installation folder.
+Launch the desktop shortcut, then report the version, path and result. Keep my active work open.
 ```
 
 ## Your first wallpaper

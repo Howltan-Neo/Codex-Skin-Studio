@@ -12,6 +12,8 @@
 | 💛 **收藏与轮播** | 把喜欢的壁纸收在一起，导入 Steam 播单，设定切换顺序和间隔。 |
 | 🌙 **专注与恢复** | 写作时暂停动态壁纸或进入专注模式，需要时从菜单恢复官方外观。 |
 
+**⬇ [下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)**　·　[从桌面图标开始使用](docs/install-windows.md)
+
 **快速入口**　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[📷 高清功能图册](docs/showcase/README.md)　·　[🎯 三步上手](#三步换一张壁纸)　·　[☕ 赞赏支持](#赞赏支持)　·　[English](README.en.md)
 
 [![真实 Codex：顶栏「外观」菜单中有「壁纸工作区」，侧边工作台可调整液态玻璃、雾化、边缘高光和侧栏玻璃](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
@@ -30,7 +32,7 @@
 
 ## ⚡ 让 Agent 帮你安装
 
-复制下面这段话给能操作本机 PowerShell 的 Agent。**当前是开发预览，1.9.1 的公开安装包尚未发布**。现在可从源码构建；有正式包后，同一段指令会优先使用正式包。[查看公开版本](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases)
+自己安装只需三步。从下载页的 **Assets** 选择 `CodexSkinStudio-Setup-v1.9.1.exe`，双击选择安装文件夹，完成后双击桌面的 **Codex Skin Studio** 图标。也可以把下面这段话复制给能操作本机 Windows 的 Agent。
 
 ```text
 请在我的 Windows 电脑上安装 Codex Skin Studio，项目地址是
@@ -39,10 +41,9 @@ https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 确认是 Windows 10/11 x64，并检查 Microsoft Store 版 Codex 或 ChatGPT。
 优先从这个仓库最新的公开正式 Release 下载 Setup.exe 和 SHA256SUMS.txt，
 用 Get-FileHash -Algorithm SHA256 比对对应文件；校验失败就停止。
-如果尚无公开正式包，在新目录克隆此仓库，记录提交号，按 README 的“从源码构建”
-运行测试并制作 Setup。缺少依赖时列出缺项。构建或测试失败时保留日志。
-安装前若 Codex 或 ChatGPT 正在使用，先让我保存工作；不要强制结束进程。
-运行通过校验或构建的 Setup，按当前用户安装。最后告诉我版本、安装结果和开始菜单入口。
+缺少官方客户端、下载缺件或校验失败时，告诉我具体原因。
+用当前账户运行安装向导，让我选择安装位置。双击桌面的 Codex Skin Studio 图标
+确认管理器打开，告诉我版本、安装目录和启动结果。请保留我正在工作的窗口。
 ```
 
 官方桌面客户端需要另行安装。使用本地图片无需 Steam；浏览 Workshop 图库时，需要先在 Wallpaper Engine 下载相应壁纸。首次受管启动前请保存正在编辑的内容。[Windows 安装说明](docs/install-windows.md)
