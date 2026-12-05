@@ -1,5 +1,9 @@
 <p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Blue Codex Skin Studio app icon"></p>
 <h1 align="center">Codex Skin Studio</h1>
+<p align="center">
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat&amp;logo=github&amp;label=Stars&amp;color=805B00"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat&amp;label=v1.9.1%20installer%20downloads&amp;color=2459A6"></a>
+</p>
 <p align="center"><strong>Bring Wallpaper Engine into Codex and match your workspace glass and colors to the wallpaper.</strong></p>
 <p align="center">For the Codex and ChatGPT desktop apps on Windows 10 / 11 x64 · Development preview</p>
 

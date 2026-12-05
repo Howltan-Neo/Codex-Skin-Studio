@@ -1,5 +1,9 @@
 <p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Codex Skin Studio 蓝色应用图标"></p>
 <h1 align="center">Codex Skin Studio</h1>
+<p align="center">
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars 数量" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat&amp;logo=github&amp;label=Stars&amp;color=805B00"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows 安装包下载次数" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat&amp;label=v1.9.1%20%E5%AE%89%E8%A3%85%E5%8C%85%E4%B8%8B%E8%BD%BD&amp;color=2459A6"></a>
+</p>
 <p align="center"><strong>把 Wallpaper Engine 的动态壁纸带进 Codex，让工作区的玻璃和配色随壁纸一起变。</strong></p>
 <p align="center">适用于 Windows 10 / 11 x64 上的 Codex 和 ChatGPT 桌面端 · 开发预览</p>
 
