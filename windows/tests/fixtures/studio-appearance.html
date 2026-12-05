@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>外观模块独立测试页</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+    body { margin: 0; background: #f6f6f6; color: #202020; }
+    header { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px;
+      border-bottom: 1px solid #ddd; background: #fff; }
+    header span { padding: 5px 4px; }
+    main { max-width: 680px; margin: 90px auto; padding: 0 24px; line-height: 1.6; }
+    h1 { font-size: 22px; font-weight: 600; }
+    p { color: #666; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #171717; color: #eee; }
+      header { background: #202020; border-color: #444; }
+      p { color: #aaa; }
+    }
+  </style>
+  <script src="../../assets/studio-appearance.js" defer></script>
+  <script>
+    window.addEventListener("DOMContentLoaded", () => {
+    const state = {
+      paused: false,
+      focused: false,
+      reveal: 90,
+      availableActions: ["pause", "resume", "focus", "unfocus", "restore", "set-reveal", "set-transparency",
+        "set-panel-scale", "set-fit", "set-zoom"],
+    };
+    window.demoAppearance = createStudioAppearance({
+      anchor: document.getElementById("appearance-anchor"),
+      getState: () => state,
+      onAction(action) {
+        if (action === "pause" || action === "resume") state.paused = action === "pause";
+        if (action === "focus" || action === "unfocus") state.focused = action === "focus";
+        if (action === "restore") { state.paused = false; state.focused = false; }
+        if (action.kind === "set-panel-scale") state.panelScale = action.value;
+        if (action.kind === "set-reveal") state.reveal = action.value;
+        if (action.kind === "set-fit") state.fit = action.value;
+        if (action.kind === "set-zoom") state.zoom = action.value;
+      },
+    });
+    });
+  </script>
+</head>
+<body>
+  <header aria-label="测试页导航">
+    <span>文件</span><span>编辑</span><span>视图</span><div id="appearance-anchor"></div><span>帮助</span>
+  </header>
+  <main>
+    <h1>外观模块独立测试页</h1>
+    <p>这里模拟应用栏和状态回调，用于检查外观菜单的布局与交互。</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,579 @@
+import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import { createConnection } from "node:net";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { readImageMetadata } from "./image-metadata.mjs";
+
+// These expressions run only on the verified Codex renderer selected by the injector.
+const stageKey = "__CODEX_SKIN_STUDIO_VIDEO__";
+const controlsKey = "__CODEX_SKIN_STUDIO_CONTROLS__";
+const rendererKey = "__CODEX_DREAM_SKIN_STATE__";
+const applicationMenubar = '[data-app-shell-frame="true"][data-app-shell-application-menu-bar="true"] > * > [role="menubar"][data-orientation="horizontal"]';
+const titlebar = '[data-app-shell-titlebar="true"][data-app-shell-application-menu-bar="true"]';
+const actions = new Set(["pause", "resume", "focus", "unfocus", "restore"]);
+const panelScales = new Set([85, 100, 115, 130, 150]);
+const glassDefaults = { enabled: true, blur: 12, gloss: 80, sidebar: false, titlebar: false };
+const glassFields = { "glass-enabled": "enabled", "glass-blur": "blur", "glass-gloss": "gloss",
+  "glass-sidebar": "sidebar", "glass-titlebar": "titlebar" };
+const effectRanges = { blur: [0, 24], brightness: [25, 175], contrast: [50, 150], saturation: [0, 200], dim: [0, 80], flip: [0, 1] };
+const effectDefaults = { blur: 0, brightness: 100, contrast: 100, saturation: 100, dim: 0, flip: 0 };
+const themeCommands = new Map([
+  ["set-reveal", "SetReveal"],
+  ["set-transparency", "SetPanelTransparency"],
+  ["set-fit", "SetWallpaperFraming"],
+  ["set-zoom", "SetWallpaperFraming"],
+  ["set-x", "SetWallpaperFraming"],
+  ["set-y", "SetWallpaperFraming"],
+]);
+const runProcess = promisify(execFile);
+export const studioDefaults = Object.freeze({ paused: false, focused: false });
+
+const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
+  "select", "auto", "save", "import", "delete", "workshop", "favorite", "favorite-auto",
+  "favorite-next", "favorite-playback", "show"]);
+
+export function requestStudioWorkspace(request) {
+  if (!workspaceOperations.has(request?.operation)) throw new Error("壁纸操作无效");
+  const payload = Buffer.from(JSON.stringify(request), "utf8");
+  if (payload.length < 1 || payload.length > 50_000) throw new Error("壁纸请求超出限制");
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32LE(payload.length);
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(String.raw`\\.\pipe\CodexSkinStudio.Workspace.v1`);
+    let parts = [];
+    let total = 0;
+    let settled = false;
+    const settle = (error, data) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(data);
+    };
+    const timeout = setTimeout(() => settle(new Error("Studio 管理器响应超时")), 36000);
+    socket.once("connect", () => socket.write(Buffer.concat([prefix, payload])));
+    socket.once("error", () => settle(new Error("请先打开新版 Skin Studio 管理器")));
+    socket.once("end", () => settle(new Error("Studio 管理器尚未完成响应")));
+    socket.on("data", (chunk) => {
+      parts.push(chunk);
+      total += chunk.length;
+      if (total > 1_500_004) return settle(new Error("壁纸数据超出限制"));
+      if (total < 4) return;
+      const first = parts[0].length >= 4 ? parts[0] : Buffer.concat(parts, total);
+      const bytes = first.readUInt32LE();
+      if (!bytes || bytes > 1_500_000) return settle(new Error("壁纸数据无效"));
+      if (total < bytes + 4) return;
+      try {
+        if (total !== bytes + 4) throw new Error();
+        const reply = JSON.parse(Buffer.concat(parts, total).subarray(4).toString("utf8"));
+        if (reply?.success === true) settle(null, reply.data);
+        else settle(new Error(typeof reply?.error === "string" ? reply.error.slice(0, 180) : "壁纸工作区响应无效"));
+      } catch { settle(new Error("壁纸工作区响应无效")); }
+    });
+  });
+}
+
+let hintPending;
+let hintSending = false;
+export function requestStudioHint(id) {
+  if (id !== null && (typeof id !== "string" || id.length < 1 || id.length > 64)) return;
+  hintPending = id;
+  if (hintSending) return;
+  hintSending = true;
+  void (async () => {
+    while (hintPending !== undefined) {
+      const current = hintPending;
+      hintPending = undefined;
+      const payload = Buffer.from(JSON.stringify({ id: current }), "utf8");
+      const prefix = Buffer.alloc(4);
+      prefix.writeUInt32LE(payload.length);
+      await new Promise((resolve) => {
+        const socket = createConnection(String.raw`\\.\pipe\CodexSkinStudio.Hint.v1`);
+        const timer = setTimeout(() => socket.destroy(), 1500);
+        socket.once("connect", () => socket.write(Buffer.concat([prefix, payload])));
+        socket.once("data", () => {});
+        socket.once("end", () => socket.end());
+        socket.once("error", () => {});
+        socket.once("close", () => { clearTimeout(timer); resolve(); });
+      });
+    }
+    hintSending = false;
+  })();
+}
+
+function normalizeAction(action) {
+  if (actions.has(action)) return action;
+  if (!action || typeof action !== "object" || !Number.isInteger(action.value)) return null;
+  const { kind, value } = action;
+  const effect = typeof kind === "string" && kind.startsWith("effect-") ? kind.slice(7) : "";
+  if (Object.hasOwn(effectRanges, effect)) {
+    const [min, max] = effectRanges[effect];
+    return value >= min && value <= max ? { kind, value } : null;
+  }
+  const allowed = kind === "set-panel-scale" ? panelScales.has(value)
+    : kind === "palette-mode" ? value >= 0 && value <= 3
+    : kind === "scene-fps" ? [15, 30, 60].includes(value)
+    : ["glass-enabled", "glass-sidebar", "glass-titlebar"].includes(kind) ? value === 0 || value === 1
+    : kind === "glass-blur" ? value >= 0 && value <= 24
+    : kind === "glass-gloss" ? value >= 0 && value <= 100
+    : kind === "set-fit" ? value === 0 || value === 1
+    : kind === "set-zoom" ? value >= 100 && value <= 300
+    : themeCommands.has(kind) && value >= 0 && value <= 100;
+  if (allowed) return { kind, value };
+  return null;
+}
+
+async function verifyManagedFile(file) {
+  const directory = path.dirname(file);
+  if (path.relative(directory, await fs.realpath(directory)) !== "") {
+    throw new Error("Studio settings directory cannot be a link");
+  }
+  const stats = await fs.lstat(file).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (stats && (!stats.isFile() || stats.size > 1024)) {
+    throw new Error("Studio settings must be a small regular file");
+  }
+  return stats;
+}
+
+export async function readStudioPreferences(pauseFile) {
+  if (!pauseFile) return studioDefaults;
+  const file = path.join(path.dirname(pauseFile), "studio-appearance.json");
+  if (!await verifyManagedFile(file)) return studioDefaults;
+  let saved;
+  try { saved = JSON.parse(await fs.readFile(file, "utf8")); }
+  catch (error) { if (error instanceof SyntaxError) return studioDefaults; throw error; }
+  if (saved?.version !== 1) return studioDefaults;
+  const value = { paused: saved.paused === true, focused: saved.focused === true };
+  if (panelScales.has(saved.panelScale)) value.panelScale = saved.panelScale;
+  if ([0, 1, 2, 3].includes(saved.paletteMode)) value.paletteMode = saved.paletteMode;
+  if ([15, 30, 60].includes(saved.sceneFps)) value.sceneFps = saved.sceneFps;
+  const glass = saved.glass;
+  if (glass && typeof glass.enabled === "boolean" && Number.isInteger(glass.blur) && glass.blur >= 0 && glass.blur <= 24 &&
+      Number.isInteger(glass.gloss) && glass.gloss >= 0 && glass.gloss <= 100 && typeof glass.sidebar === "boolean") {
+    value.glass = { enabled: glass.enabled, blur: glass.blur, gloss: glass.gloss, sidebar: glass.sidebar,
+      ...(typeof glass.titlebar === "boolean" ? { titlebar: glass.titlebar } : {}) };
+  }
+  if (saved.effects && typeof saved.effects === "object") {
+    value.effects = Object.fromEntries(Object.entries(effectRanges).map(([field, [min, max]]) => {
+      const setting = saved.effects[field];
+      return [field, Number.isInteger(setting) && setting >= min && setting <= max ? setting : effectDefaults[field]];
+    }));
+  }
+  return value;
+}
+
+async function writeManagedFile(file, content) {
+  await verifyManagedFile(file);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+  try {
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
+export async function applyStudioAction(pauseFile, action) {
+  action = normalizeAction(action);
+  if (!pauseFile || !action) throw new Error("Unknown Studio action");
+  if (action === "restore") {
+    await writeManagedFile(pauseFile, "paused\r\n");
+    return studioDefaults;
+  }
+  if (themeCommands.has(action.kind)) {
+    const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const script = fileURLToPath(new URL("./manager-command.ps1", import.meta.url));
+    const argumentsForAction = action.kind === "set-fit" ? ["-FramingMode", action.value ? "contain" : "cover"]
+      : action.kind === "set-zoom" ? ["-FramingZoom", String(action.value / 100)]
+      : action.kind === "set-x" ? ["-FramingX", String(action.value / 100)]
+      : action.kind === "set-y" ? ["-FramingY", String(action.value / 100)]
+      : ["-Percent", String(action.value)];
+    await runProcess(powershell, [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", script,
+      "-Action", themeCommands.get(action.kind), ...argumentsForAction, "-StateRoot", path.dirname(pauseFile),
+    ], { windowsHide: true, timeout: 10000, maxBuffer: 64 * 1024 });
+    return readStudioPreferences(pauseFile);
+  }
+  const file = path.join(path.dirname(pauseFile), "studio-appearance.json");
+  const lockDirectory = `${file}.lock`;
+  await verifyManagedFile(file);
+  for (let attempt = 0; ; attempt++) {
+    try { await fs.mkdir(lockDirectory); break; }
+    catch (error) { if (error.code !== "EEXIST" || attempt === 10) throw error; }
+    await delay(40);
+  }
+  try {
+    const value = { ...await readStudioPreferences(pauseFile) };
+    if (action === "pause" || action === "resume") value.paused = action === "pause";
+    else if (action.kind === "set-panel-scale") value.panelScale = action.value;
+    else if (action.kind === "palette-mode") value.paletteMode = action.value;
+    else if (action.kind === "scene-fps") value.sceneFps = action.value;
+    else if (Object.hasOwn(glassFields, action.kind)) {
+      const field = glassFields[action.kind];
+      value.glass = { ...(value.glass ?? glassDefaults),
+        [field]: typeof glassDefaults[field] === "boolean" ? Boolean(action.value) : action.value };
+    }
+    else if (action.kind?.startsWith("effect-")) {
+      value.effects = { ...(value.effects ?? effectDefaults), [action.kind.slice(7)]: action.value };
+    }
+    else value.focused = action === "focus";
+    await writeManagedFile(file, JSON.stringify({ version: 1, ...value }));
+    return value;
+  } finally {
+    await fs.rmdir(lockDirectory);
+  }
+}
+
+export function prepareImage(session, dataUrl) {
+  if (!dataUrl) return Promise.resolve(true);
+  return session.evaluate(`(async () => {
+    const image = new Image();
+    image.src = ${JSON.stringify(dataUrl)};
+    let timer;
+    try {
+      return await Promise.race([
+        image.decode().then(() => image.naturalWidth > 0 && image.naturalHeight > 0),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2500); }),
+      ]);
+    } catch { return false; }
+    finally { clearTimeout(timer); }
+  })()`);
+}
+
+export async function beginVideoStage(session, revision, expectedSize) {
+  await session.evaluate(`(() => {
+    const key = ${JSON.stringify(stageKey)};
+    window[key]?.dispose?.();
+    let input = null;
+    let objectUrl = null;
+    let probe = null;
+    let decoded = false;
+    let timer;
+    const releaseProbe = () => {
+      if (!probe) return;
+      probe.removeAttribute('src');
+      probe.load();
+      probe = null;
+    };
+    const stage = {
+      beginMedia({mime, size}) {
+        if (input || !['video/mp4', 'video/webm'].includes(mime) ||
+            !Number.isSafeInteger(size) || size < 1 || size !== ${JSON.stringify(expectedSize)}) return false;
+        input = {mime, size, chunks: [], received: 0};
+        return true;
+      },
+      appendMedia(encoded) {
+        if (!input || typeof encoded !== 'string' || encoded.length > 1024 * 1024) return false;
+        const bytes = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(encoded)
+          : Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
+        if (input.received + bytes.length > input.size) return false;
+        input.received += bytes.length;
+        input.chunks.push(bytes);
+        return true;
+      },
+      async commitMedia() {
+        if (!input || input.received !== input.size || objectUrl) return false;
+        objectUrl = URL.createObjectURL(new Blob(input.chunks, {type: input.mime}));
+        input = null;
+        probe = document.createElement('video');
+        probe.muted = true;
+        probe.preload = 'auto';
+        let readyTimer;
+        try {
+          const readiness = new Promise((resolve) => {
+            probe.addEventListener('loadeddata', () => resolve(probe.videoWidth > 0), {once: true});
+            probe.addEventListener('error', () => resolve(false), {once: true});
+            readyTimer = setTimeout(() => resolve(false), 4500);
+          });
+          probe.src = objectUrl;
+          decoded = await readiness && window[key] === stage;
+          return decoded;
+        } finally {
+          clearTimeout(readyTimer);
+          if (!decoded) releaseProbe();
+        }
+      },
+      take(revision) {
+        if (revision !== ${JSON.stringify(revision)} || !decoded || !objectUrl || !probe) return null;
+        const result = { url: objectUrl, element: probe };
+        objectUrl = null;
+        probe = null;
+        stage.dispose();
+        return result;
+      },
+      dispose() {
+        clearTimeout(timer);
+        releaseProbe();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+        input = null;
+        if (window[key] === stage) delete window[key];
+      },
+    };
+    timer = setTimeout(() => stage.dispose(), 60000);
+    window[key] = stage;
+  })()`);
+  return `window.${stageKey}`;
+}
+
+export function disposeVideoStage(session) {
+  return session.evaluate(`window.${stageKey}?.dispose?.()`);
+}
+
+export function mountControls(session, source, preferences) {
+  const version = createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
+  return session.evaluate(`(() => {
+    const key = ${JSON.stringify(controlsKey)};
+    const version = ${JSON.stringify(version)};
+    const visible = (element) => {
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility === 'visible';
+    };
+    const locate = () => {
+      const bars = [...document.querySelectorAll(${JSON.stringify(applicationMenubar)})].filter(visible);
+      if (bars.length === 1) {
+        const bar = bars[0];
+        const triggers = [...bar.children].filter((child) =>
+          child.matches('button[role="menuitem"][aria-haspopup="menu"]') && visible(child));
+        if (triggers.length) {
+          const help = triggers.find((button) => /^(?:帮助|幫助|说明|說明|Help)$/i.test(button.textContent.trim()));
+          return { anchor: bar, before: help ?? null, inMenubar: true };
+        }
+      }
+      const slots = [...document.querySelectorAll(${JSON.stringify(`${titlebar} > [data-app-shell-header-slot="start"]`)})].filter(visible);
+      if (slots.length !== 1) return null;
+      const slot = slots[0];
+      // A bare grid item creates a new row in Codex. Use its existing action row.
+      const anchor = getComputedStyle(slot).display === 'grid'
+        ? slot.querySelector(':scope > * > .no-drag.pointer-events-auto') : slot;
+      return anchor ? { anchor, before: null, inMenubar: false } : null;
+    };
+    const placement = locate();
+    const anchor = placement?.anchor;
+    const previous = window[key];
+    if (!anchor || previous?.version !== version || previous.anchor !== anchor || !previous.isCurrent()) previous?.destroy();
+    const preferences = ${JSON.stringify(preferences)};
+    window.${rendererKey}?.setStudioPlayback?.(preferences);
+    if (!anchor) return false;
+    if (window[key]) { window[key].update(preferences); return true; }
+    const create = (() => {
+      const scope = {};
+      (function (globalThis) { ${source}\n }).call(undefined, scope);
+      return scope.createStudioAppearance;
+    })();
+    let selected = preferences;
+    let pending = null;
+    let workspace = null;
+    let hint;
+    let preview = null;
+    let previewFrame = 0;
+    const defaults = ${JSON.stringify(glassDefaults)};
+    const effectDefaults = ${JSON.stringify(effectDefaults)};
+    const fields = ${JSON.stringify(glassFields)};
+    const syncGlass = () => {
+      const glass = { ...(selected.glass ?? defaults) };
+      const field = fields[preview?.kind];
+      if (field) glass[field] = typeof defaults[field] === 'boolean' ? Boolean(preview.value) : preview.value;
+      window.${rendererKey}?.setStudioGlass?.(glass);
+      window.${rendererKey}?.setStudioPaletteMode?.(selected.paletteMode ?? 0);
+      const effects = { ...(selected.effects ?? effectDefaults) };
+      if (preview?.kind.startsWith('effect-')) effects[preview.kind.slice(7)] = preview.value;
+      window.${rendererKey}?.setStudioEffects?.(effects);
+    };
+    const paint = () => {
+      previewFrame = 0;
+      syncGlass();
+      if (!Number.isFinite(selected.reveal)) return;
+      if (preview && !['set-reveal', 'set-transparency', 'set-zoom', 'set-x', 'set-y'].includes(preview.kind)) return;
+      let framing = selected.framing;
+      if (preview?.kind === 'set-zoom') framing = { x: .5, y: .5, ...framing, mode: 'cover', zoom: preview.value / 100 };
+      if (preview?.kind === 'set-x' || preview?.kind === 'set-y') {
+        framing = { x: .5, y: .5, zoom: 1, ...framing, mode: 'cover', [preview.kind.at(-1)]: preview.value / 100 };
+      }
+      window.${rendererKey}?.setWallpaperPresentation?.({
+        framing,
+        opacity: (preview?.kind === 'set-reveal' ? preview.value : selected.reveal) / 100,
+        transparency: (preview?.kind === 'set-transparency' ? preview.value : selected.transparency) ?? null,
+      }, true);
+    };
+    syncGlass();
+    const view = create({
+      ...placement,
+      getState: () => ({
+        ...selected,
+        glass: selected.glass ?? defaults,
+        effects: selected.effects ?? effectDefaults,
+        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields),
+          ...(Number.isFinite(selected.reveal) ? ['set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
+            ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
+      }),
+      onPreview(action) {
+        preview = action;
+        if (!previewFrame) previewFrame = requestAnimationFrame(paint);
+      },
+      onWorkspace(request) {
+        return new Promise((resolve, reject) => {
+          if (workspace) { reject(new Error('正在处理上一个壁纸操作')); return; }
+          const timer = setTimeout(() => {
+            workspace = null;
+            reject(new Error('Studio 管理器响应超时'));
+          }, 38000);
+          workspace = { request, resolve, reject, timer, sent: false };
+          console.debug('skin-studio:request-ready');
+        });
+      },
+      onHint(id) {
+        hint = id;
+        console.debug('skin-studio:request-ready');
+      },
+      onAction: (action) => new Promise((resolve, reject) => {
+        if (pending) { reject(new Error('正在应用上一项设置')); return; }
+        const timer = setTimeout(() => {
+          pending = null;
+          preview = null;
+          paint();
+          reject(new Error('外观服务未响应'));
+        }, 15000);
+        pending = {action, timer, resolve, reject, sent: false};
+        console.debug('skin-studio:request-ready');
+      }),
+    });
+    if (!view) return false;
+    const settle = (error) => {
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      if (error) pending.reject(new Error(error));
+      else pending.resolve();
+      pending = null;
+    };
+    window[key] = {
+      anchor,
+      version,
+      take() {
+        if (!pending || pending.sent) return null;
+        pending.sent = true;
+        return pending.action;
+      },
+      takeWorkspace() {
+        if (!workspace || workspace.sent) return null;
+        workspace.sent = true;
+        return workspace.request;
+      },
+      takeHint() {
+        const value = hint;
+        hint = undefined;
+        return value === undefined ? null : { id: value };
+      },
+      finishWorkspace(value, error) {
+        if (!workspace) return;
+        const previous = workspace;
+        workspace = null;
+        clearTimeout(previous.timer);
+        if (error) previous.reject(new Error(error));
+        else previous.resolve(value);
+      },
+      isCurrent() {
+        const current = locate();
+        return current?.anchor === anchor && current.before === placement.before && view.isMounted();
+      },
+      update(value, applied = false, error = null) {
+        selected = value;
+        window.${rendererKey}?.setStudioPlayback?.(value);
+        if (applied) {
+          const hadPreview = preview !== null;
+          preview = null;
+          if (previewFrame) cancelAnimationFrame(previewFrame);
+          previewFrame = 0;
+          if (hadPreview && error) paint();
+          settle(error);
+        }
+        syncGlass();
+        view.refresh();
+      },
+      destroy() {
+        if (previewFrame) cancelAnimationFrame(previewFrame);
+        if (preview) { preview = null; paint(); }
+        settle('外观服务已关闭');
+        this.finishWorkspace(null, '壁纸工作区已关闭');
+        view.destroy();
+        delete window[key];
+      },
+    };
+    return true;
+  })()`);
+}
+
+export async function readControlAction(session) {
+  const pending = await session.evaluate(`(() => {
+    const controls = window.${controlsKey};
+    if (!controls?.isCurrent()) return null;
+    const workspace = controls.takeWorkspace();
+    const hint = controls.takeHint?.();
+    return {action: controls.take(), ...(workspace ? { workspace } : {}), ...(hint ? { hint } : {})};
+  })()`);
+  return pending ? { action: normalizeAction(pending.action), ...(pending.workspace ? { workspace: pending.workspace } : {}),
+    ...(pending.hint ? { hint: pending.hint } : {}) } : null;
+}
+
+export function finishStudioWorkspace(session, value, error = null) {
+  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)})`);
+}
+
+export function updateControls(session, preferences, applied = false, error = null) {
+  return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)})`);
+}
+
+// A cold switch starts the trusted metadata process while Chromium renders.
+// Hash exactly the bounded bytes checked here. The commit verifies the staged copy.
+async function validateGeneratedPoster(file, stateRoot) {
+  const sceneRoot = path.resolve(stateRoot, "scene-live");
+  const relative = path.relative(sceneRoot, file).split(path.sep);
+  if (relative.length !== 2 || !/^[a-f0-9]{32}$/.test(relative[0]) || relative[1] !== "first.jpg" ||
+      !path.isAbsolute(file)) throw new Error("Invalid scene poster location");
+  const deadline = Date.now() + 20000;
+  while (true) {
+    try {
+      if (path.relative(file, await fs.realpath(file))) throw new Error("Invalid scene poster path");
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT" || Date.now() >= deadline) throw error;
+      await delay(20);
+    }
+  }
+  const handle = await fs.open(file, "r");
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size < 16 || info.size > 1_500_000) throw new Error("Invalid scene poster size");
+    const bytes = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw new Error("Incomplete scene poster");
+      offset += bytesRead;
+    }
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || !readImageMetadata(bytes, ".jpg")) throw new Error("Invalid scene poster");
+    return createHash("sha256").update(bytes).digest("base64");
+  } finally { await handle.close(); }
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
+    process.argv[2] === "validate-generated-poster") {
+  console.log(await validateGeneratedPoster(process.argv[3], process.argv[4]));
+} else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const [command, pauseFile, action, value] = process.argv.slice(2);
+  const requested = command === "setting" && /^\d{1,3}$/.test(value)
+    ? { kind: action, value: Number(value) }
+    : command === "apply" && action !== "restore" && actions.has(action) ? action : null;
+  if (!pauseFile || !requested || !normalizeAction(requested)) {
+    throw new Error("A Studio playback action is required");
+  }
+  console.log(JSON.stringify(await applyStudioAction(pauseFile, requested)));
+}

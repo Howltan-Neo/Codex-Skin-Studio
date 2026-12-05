@@ -1,0 +1,26 @@
+name: Build Windows release candidate
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '8.0.x'
+      - run: node tools/build-theme-manager.mjs
+      - run: ./windows/app/build-manager.ps1
+      - run: ./windows/installer/build-release.ps1
+      - shell: pwsh
+        run: |
+          $setup = Get-Item release/*-Setup-*.exe
+          "$((Get-FileHash $setup).Hash.ToLowerInvariant())  $($setup.Name)" | Set-Content release/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-setup
+          path: release/

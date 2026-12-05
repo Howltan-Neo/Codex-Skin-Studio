@@ -1,0 +1,240 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace CodexDreamSkin.Manager;
+
+internal enum WallpaperKind
+{
+  Image,
+  Video,
+  Scene,
+}
+
+internal enum WallpaperSource
+{
+  Library,
+  WallpaperEngine,
+}
+
+internal sealed class WallpaperEngineReference
+{
+  public string WorkshopId { get; set; } = string.Empty;
+  public string WorkshopRoot { get; set; } = string.Empty;
+  public string RelativePath { get; set; } = string.Empty;
+  public string Name { get; set; } = string.Empty;
+}
+
+internal sealed record WallpaperItem(
+  string Path,
+  string Name,
+  string Extension,
+  WallpaperKind Kind,
+  long Length,
+  DateTime LastWriteTime,
+  WallpaperSource Source = WallpaperSource.Library,
+  WallpaperEngineReference? WallpaperEngineReference = null)
+{
+  public string TypeLabel => Kind switch
+  {
+    WallpaperKind.Video => "动态壁纸",
+    WallpaperKind.Scene => "场景壁纸",
+    _ => "静态壁纸",
+  };
+  public string SourceLabel => Source == WallpaperSource.WallpaperEngine
+    ? $"Wallpaper Engine · {TypeLabel}"
+    : TypeLabel;
+  public string SizeLabel => Length >= 1024L * 1024L
+    ? $"{Length / 1024d / 1024d:0.#} MB"
+    : $"{Math.Max(1, Length / 1024d):0} KB";
+}
+
+internal sealed record SavedTheme(string Id, string Name, WallpaperKind Kind)
+{
+  public string TypeLabel => Kind switch
+  {
+    WallpaperKind.Video => "动态壁纸",
+    WallpaperKind.Scene => "场景壁纸",
+    _ => "静态壁纸",
+  };
+
+  public override string ToString() => $"{Name} · {TypeLabel}";
+}
+
+internal sealed record WallpaperEngineItem(
+  string WorkshopId,
+  string Name,
+  string WorkshopRoot,
+  string ProjectDirectory,
+  string RelativePath,
+  string MediaPath,
+  WallpaperKind Kind,
+  long Length)
+{
+  public string TypeLabel => Kind switch
+  {
+    WallpaperKind.Video => "动态壁纸",
+    WallpaperKind.Scene => "场景壁纸",
+    _ => "静态壁纸",
+  };
+
+  public string SizeLabel => Length >= 1024L * 1024L
+    ? $"{Length / 1024d / 1024d:0.#} MB"
+    : $"{Math.Max(1, Length / 1024d):0} KB";
+
+  public override string ToString() => $"{Name} · {TypeLabel} · {SizeLabel}";
+}
+
+internal sealed record WallpaperEngineGalleryItem(
+  string Id, string Title, string Type, string ProjectDirectory,
+  string? PreviewPath, string? ApplyPath, string? ApplyMode, string? ScenePath = null,
+  string? Source = null, string? Rating = null)
+{
+  public bool CanApply => ApplyMode is not null || ScenePath is not null;
+  public string TypeLabel => Type switch
+  {
+    "video" => "视频",
+    "scene" => "场景",
+    "web" => "网页",
+    "slideshow" => "幻灯片",
+    "application" => "应用程序",
+    _ => "图片",
+  };
+}
+
+internal sealed record WallpaperPlaylist(string Id, string Name, string[] WallpaperIds, int IntervalMinutes, bool Shuffle)
+{
+  internal const string FavoritesId = "studio-favorites";
+
+  public override string ToString() => $"{Name} · {WallpaperIds.Length} 张";
+}
+
+internal sealed record WallpaperEngineLibrary(WallpaperEngineGalleryItem[] Items, WallpaperPlaylist[] Playlists);
+
+internal sealed record DreamSkinStatus(
+  bool WatcherRunning,
+  bool CodexRunning,
+  bool Paused,
+  string? ActiveTheme,
+  string? MediaPath,
+  WallpaperKind? MediaKind,
+  int RevealPercent,
+  int? PanelTransparencyPercent = null,
+  string? FramingIdentity = null)
+{
+  public string Summary => Paused
+    ? CodexRunning
+      ? "Codex 已打开 · 壁纸已暂停"
+      : "Codex 未打开 · 壁纸已暂停"
+    : WatcherRunning
+      ? CodexRunning
+        ? "Codex 已连接 · 壁纸运行中"
+        : "Codex 未打开 · 壁纸服务运行中"
+      : CodexRunning
+        ? "Codex 已打开 · 壁纸未启动"
+        : "Codex 未打开 · 壁纸未启动";
+
+  public string CurrentWallpaperLabel => !string.IsNullOrWhiteSpace(ActiveTheme)
+    ? ActiveTheme
+    : !string.IsNullOrWhiteSpace(MediaPath)
+      ? Path.GetFileNameWithoutExtension(MediaPath)
+      : "未设置";
+}
+
+internal sealed class AppSettings
+{
+  public string LibraryPath { get; set; } = string.Empty;
+  public string WallpaperSourcePath { get; set; } = string.Empty;
+  public bool StartWithWindows { get; set; }
+  public int InterfaceTheme { get; set; }
+  public List<WallpaperEngineReference> WallpaperEngineImports { get; set; } = new();
+  public List<WallpaperPlaylist> WallpaperPlaylists { get; set; } = new();
+  public WallpaperPlaylist? FavoriteWallpapers { get; set; }
+  public string? ActiveWallpaperPlaylist { get; set; }
+  public bool WallpaperRotationEnabled { get; set; }
+  public bool FavoriteRotationEnabled { get; set; }
+}
+
+internal sealed class SettingsStore
+{
+  private static readonly JsonSerializerOptions JsonOptions = new()
+  {
+    WriteIndented = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+  };
+
+  public SettingsStore()
+  {
+    SettingsPath = Path.Combine(
+      Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+      "CodexSkinStudio",
+      "manager-settings.json");
+  }
+
+  public string SettingsPath { get; }
+
+  public AppSettings Load()
+  {
+    try
+    {
+      var file = new FileInfo(SettingsPath);
+      if (!file.Exists || file.Length > 4 * 1024 * 1024 || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+      {
+        return new AppSettings();
+      }
+
+      var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions)
+        ?? new AppSettings();
+      if (string.IsNullOrWhiteSpace(settings.LibraryPath))
+      {
+        settings.LibraryPath = string.Empty;
+      }
+      settings.WallpaperEngineImports ??= new List<WallpaperEngineReference>();
+      settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
+        .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&
+          item.Id != WallpaperPlaylist.FavoritesId &&
+          item.Name is { Length: > 0 and <= 80 } && item.WallpaperIds is { Length: > 0 and <= 1000 } &&
+          item.WallpaperIds.All(id => id is { Length: > 0 and <= 64 }) && item.IntervalMinutes is >= 1 and <= 1440)
+        .DistinctBy(item => item.Id).Take(60).ToList();
+      if (settings.FavoriteWallpapers is { } favorites)
+      {
+        settings.FavoriteWallpapers = new WallpaperPlaylist(WallpaperPlaylist.FavoritesId, "收藏",
+          (favorites.WallpaperIds ?? []).Where(id => id is { Length: > 0 and <= 64 })
+            .Distinct(StringComparer.Ordinal).Take(1000).ToArray(),
+          Math.Clamp(favorites.IntervalMinutes, 1, 1440), favorites.Shuffle);
+      }
+      if (settings.ActiveWallpaperPlaylist == WallpaperPlaylist.FavoritesId)
+      {
+        settings.FavoriteRotationEnabled = settings.WallpaperRotationEnabled;
+        settings.ActiveWallpaperPlaylist = null;
+        settings.WallpaperRotationEnabled = false;
+      }
+      if (settings.FavoriteRotationEnabled && settings.FavoriteWallpapers is { WallpaperIds.Length: > 0 })
+        settings.WallpaperRotationEnabled = false;
+      else settings.FavoriteRotationEnabled = false;
+      return settings;
+    }
+    catch
+    {
+      return new AppSettings();
+    }
+  }
+
+  public void Save(AppSettings settings)
+  {
+    var directory = Path.GetDirectoryName(SettingsPath)!;
+    Directory.CreateDirectory(directory);
+    var temporary = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    try
+    {
+      File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
+      File.Move(temporary, SettingsPath, true);
+    }
+    finally
+    {
+      if (File.Exists(temporary))
+      {
+        File.Delete(temporary);
+      }
+    }
+  }
+}

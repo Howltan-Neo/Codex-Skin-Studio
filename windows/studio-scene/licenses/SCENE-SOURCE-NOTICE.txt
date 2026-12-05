@@ -1,0 +1,12 @@
+Codex Skin Studio includes the unmodified WebWallGL 3.1.1 browser bundle.
+
+WebWallGL 3.1.1 (MIT) source and build files:
+https://github.com/oneincase/webwallgl/tree/fe44b66c3231c626c029d22ae180cb5345bc2772
+
+The lockfile for the distributed WebWallGL bundle selects Mediabunny 1.56.0.
+Mediabunny is licensed under the Mozilla Public License 2.0. Its source code
+is available without charge from the upstream v1.56.0 release:
+https://github.com/Vanilagy/mediabunny/releases/tag/v1.56.0
+
+The license texts accompany this notice in the Studio runtime. The MPL is
+also available at https://www.mozilla.org/MPL/2.0/.

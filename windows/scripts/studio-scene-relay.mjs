@@ -1,0 +1,147 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { readImageMetadata } from "./image-metadata.mjs";
+
+async function readPacketFile(directory, name, limit) {
+  const filename = path.join(directory, name);
+  const info = await fs.lstat(filename).catch(() => null);
+  if (!info?.isFile() || info.size < 1 || info.size > limit || Date.now() - info.mtimeMs > 4500) return null;
+  const data = await fs.readFile(filename, "utf8");
+  return data.length <= limit ? JSON.parse(data) : null;
+}
+
+export async function relayStudioScene(pauseFile, snapshot, isStopping) {
+  if (!pauseFile) return;
+  const root = path.dirname(pauseFile);
+  const ticketPath = path.join(root, "studio-scene-active.json");
+  let ticket;
+  let auditAfter = 0;
+  let lastTime = 0;
+  let lastActivity = 0;
+  let activityCheck = 0;
+  let checkingActivity = null;
+  const delivered = new WeakMap();
+  const retryAfter = new WeakMap();
+  const encoded = new WeakMap();
+  const sending = new WeakSet();
+  let activeSessions = [];
+  let activeTicket;
+  let observedRevision;
+  let switchingUntil = 0;
+  while (!isStopping()) {
+    let interval = 350;
+    try {
+      const now = Date.now();
+      const { payload, sessions, paused, sceneFps } = snapshot();
+      if (observedRevision !== payload?.mediaRevision) {
+        observedRevision = payload?.mediaRevision;
+        switchingUntil = now + 1500;
+        auditAfter = 0;
+      }
+      const switching = !paused && now < switchingUntil;
+      if (switching) interval = 40;
+      if (now >= auditAfter) {
+        auditAfter = now + (switching ? 65 : 400);
+        ticket = null;
+        const info = await fs.lstat(ticketPath).catch(() => null);
+        if (info?.isFile() && info.size <= 1024 && info.size > 0) {
+          const stored = JSON.parse(await fs.readFile(ticketPath, "utf8"));
+          if (/^[a-f0-9]{32}$/.test(stored.id) && /^[a-f0-9]{64}$/.test(stored.sha256)) {
+            const directory = path.join(root, "scene-live", stored.id);
+            if (!path.relative(directory, await fs.realpath(directory))) ticket = { ...stored, directory };
+          }
+        }
+      }
+      if (ticket && !paused && payload?.mediaRevision === ticket.sha256 && sessions.length) {
+        interval = 22;
+        if (activeTicket !== ticket.id) {
+          activityCheck = 0;
+          checkingActivity = null;
+          activeSessions = [];
+          activeTicket = ticket.id;
+        }
+        const { id: ticketId, directory } = ticket;
+        const revision = JSON.stringify(payload.revision);
+        if (now >= activityCheck && !checkingActivity) {
+          activityCheck = now + (switching && !activeSessions.length ? 70 : 550);
+          const check = Promise.all(sessions.map(session => session.evaluate(
+            `window.__CODEX_DREAM_SKIN_STATE__?.revision === ${revision} &&
+              typeof VideoDecoder === "function" && window.__CODEX_DREAM_SKIN_STATE__.isStudioSceneActive?.()`
+          ).catch(() => false))).then(async (visible) => {
+            if (isStopping() || activeTicket !== ticketId) return;
+            activeSessions = sessions.filter((_, idx) => visible[idx]);
+            if (activeSessions.length) await fs.writeFile(path.join(directory, "playing"),
+              [15, 30, 60].includes(sceneFps) ? String(sceneFps) : "60").catch(() => {});
+          }).finally(() => { if (checkingActivity === check) checkingActivity = null; });
+          checkingActivity = check;
+        }
+        const index = await readPacketFile(directory, "packet-index.json", 128);
+        if (Number.isSafeInteger(index?.n) && index.n > 0) {
+          const targets = activeSessions.filter((session) => sessions.includes(session));
+          const keyPacket = Number.isSafeInteger(index.keyPacket) && index.keyPacket > 0 &&
+            index.keyPacket <= index.n ? index.keyPacket : index.n - 2;
+          const packets = new Map();
+          const readPacket = (n) => {
+            if (!packets.has(n)) packets.set(n, readPacketFile(directory, `packet-${n % 32}.json`, 2_500_100));
+            return packets.get(n);
+          };
+          for (const session of targets) {
+            if (sending.has(session)) continue;
+            const previous = encoded.get(session);
+            const next = previous?.id === ticketId && previous.revision === revision ? previous.n + 1 : keyPacket;
+            // Catch up from a newer keyframe after a blocked renderer, but
+            // retain the intervening packets during normal, short delays.
+            const start = Math.max(1, index.n - 5, index.n - next >= 3 ? Math.max(next, keyPacket) : next);
+            if (start > index.n) continue;
+            sending.add(session);
+            void (async () => {
+              for (let n = start; n <= index.n && !isStopping() && activeTicket === ticketId; n++) {
+                const packet = await readPacket(n);
+                if (isStopping() || activeTicket !== ticketId) break;
+                if (packet?.n !== n || !packet.config || !Array.isArray(packet.frames)) continue;
+                const input = JSON.stringify([ticketId, n, packet.config, packet.frames]);
+                const expression = `window.__CODEX_DREAM_SKIN_STATE__?.revision === ${revision} &&
+                  window.__CODEX_DREAM_SKIN_STATE__.setStudioScenePacket?.(...${input})`;
+                if (!await session.evaluate(expression)) break;
+                encoded.set(session, { id: ticketId, revision, n });
+              }
+            })().catch(() => {}).finally(() => sending.delete(session));
+          }
+          lastTime = now;
+          await delay(interval);
+          continue;
+        }
+        const filename = path.join(ticket.directory, "latest.jpg");
+        const info = await fs.lstat(filename).catch(() => null);
+        if (info?.isFile() && info.size <= 260_000 && info.size > 0 && now - info.mtimeMs < 4500) {
+          const needsFrame = sessions.filter(session => delivered.get(session) !== info.mtimeMs &&
+            (retryAfter.get(session) ?? 0) <= now);
+          if (needsFrame.length) {
+            const bytes = await fs.readFile(filename);
+            if (bytes.length <= 260_000 && readImageMetadata(bytes, ".jpg")) {
+              lastTime = info.mtimeMs;
+              const input = JSON.stringify(`data:image/jpeg;base64,${bytes.toString("base64")}`);
+              const results = await Promise.all(needsFrame.map(async (session) => {
+                const success = await session.evaluate(`window.__CODEX_DREAM_SKIN_STATE__?.revision === ${JSON.stringify(payload.revision)}
+                  && window.__CODEX_DREAM_SKIN_STATE__?.setStudioSceneFrame?.(${input})`).catch(() => false);
+                if (success) delivered.set(session, info.mtimeMs);
+                else retryAfter.set(session, now + 400);
+                return success;
+              }));
+              if (results.some(Boolean) && now - lastActivity >= 500) {
+                lastActivity = now;
+                await fs.writeFile(path.join(ticket.directory, "playing"), "").catch(() => {});
+              }
+            }
+          }
+        } else if (lastTime && now - lastTime >= 4500) {
+          lastTime = 0;
+          await Promise.all(sessions.map(session => session.evaluate(
+            "window.__CODEX_DREAM_SKIN_STATE__?.clearStudioSceneFrame?.()").catch(() => {})));
+        }
+      }
+    } catch { /* An absent or invalid frame leaves the already applied wallpaper in place. */ }
+    await delay(interval);
+  }
+}

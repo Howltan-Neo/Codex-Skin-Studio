@@ -1,0 +1,385 @@
+using System.Drawing.Drawing2D;
+
+namespace CodexDreamSkin.Manager;
+
+internal enum ActionGlyph
+{
+  Play,
+  Pause,
+  Add,
+  ChangeLibrary,
+  OpenFolder,
+  SavedThemes,
+  Workshop,
+  Apply,
+  Adjust,
+  Reset,
+  Back,
+  Close,
+  Trash,
+  Settings,
+  Window,
+  Search,
+  Next,
+  Refresh,
+  List,
+  Heart,
+  HeartFilled,
+  Appearance,
+}
+
+internal sealed class ActionButton : Button
+{
+  private ActionGlyph _glyph;
+  private bool _pointerInside;
+  private bool _pressed;
+  private bool _studioMaterial;
+  private bool _iconOnly;
+  private Bitmap? _studioIcon;
+  private Bitmap? _tintedIcon;
+  private (ActionGlyph Glyph, int Ink, int Dpi)? _tintKey;
+  private (ActionGlyph Glyph, int Ink, int Dpi, bool IncludeGap)? _imageKey;
+  public bool StudioMaterial
+  {
+    get => _studioMaterial;
+    set { if (_studioMaterial != value) { _studioMaterial = value; UpdateImage(); } }
+  }
+  public bool StudioNavigation { get; set; }
+  public bool StudioIconOnly
+  {
+    get => _iconOnly;
+    set { if (_iconOnly != value) { _iconOnly = value; Invalidate(); } }
+  }
+  public Color StudioSelectionColor { get; set; }
+  public Color StudioFocusColor { get; set; }
+  private bool _selected;
+  public bool StudioSelected
+  {
+    get => _selected;
+    set
+    {
+      if (_selected == value) return;
+      _selected = value;
+      AccessibleDescription = value ? "当前视图" : null;
+      Invalidate();
+    }
+  }
+
+  public ActionButton(ActionGlyph glyph)
+  {
+    _glyph = glyph;
+    SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    TextImageRelation = TextImageRelation.ImageBeforeText;
+    UpdateImage();
+  }
+
+  public ActionGlyph Glyph
+  {
+    get => _glyph;
+    set
+    {
+      if (_glyph == value)
+      {
+        return;
+      }
+      _glyph = value;
+      UpdateImage();
+    }
+  }
+
+  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _pointerInside = true; Invalidate(); }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _pointerInside = false; Invalidate(); }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+  protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+
+  public override Size GetPreferredSize(Size proposedSize)
+  {
+    if (!StudioMaterial) return base.GetPreferredSize(proposedSize);
+    var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+    var padding = (int)Math.Ceiling(10 * DeviceDpi / 96d);
+    return new Size((_iconOnly ? 0 : text.Width + IconGap) + (_studioIcon?.Width ?? 0) + padding * 2,
+      Math.Max(34 * DeviceDpi / 96, text.Height + padding));
+  }
+
+  private int IconGap => (int)Math.Round(6 * DeviceDpi / 96d);
+
+  protected override void OnPaint(PaintEventArgs e)
+  {
+    if (!StudioMaterial || Width < 12 || Height < 12)
+    {
+      base.OnPaint(e);
+      return;
+    }
+    var graphics = e.Graphics;
+    graphics.Clear(Parent?.BackColor ?? BackColor);
+    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+    var scale = DeviceDpi / 96f;
+    var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
+    var fill = BackColor;
+    if (_selected && !StudioSelectionColor.IsEmpty) fill = StudioSelectionColor;
+    bool favorite = _glyph == ActionGlyph.HeartFilled;
+    var red = BackColor.GetBrightness() < .5f ? Color.FromArgb(255, 127, 147) : Color.FromArgb(193, 40, 68);
+    if (favorite) fill = Blend(BackColor, red, .12f);
+    if (!Enabled) fill = Blend(fill, Parent?.BackColor ?? fill, .7f);
+    else if (_pressed && _pointerInside) fill = Blend(fill, ForeColor, .14f);
+    else if (_pointerInside) fill = _selected ? Blend(fill, ForeColor, .05f) : FlatAppearance.MouseOverBackColor;
+    if (SystemInformation.HighContrast)
+      fill = (_selected || _pointerInside) && Enabled ? SystemColors.Highlight : SystemColors.Control;
+    using var shape = Round(bounds, Math.Min(Math.Min(bounds.Width, bounds.Height), (int)(17 * scale)));
+    using var brush = new SolidBrush(fill);
+    graphics.FillPath(brush, shape);
+    if (Focused && ShowFocusCues || FlatAppearance.BorderSize > 0 || _selected)
+    {
+      var highlighted = Focused && ShowFocusCues || _selected;
+      var highlight = StudioFocusColor.IsEmpty ? ForeColor : StudioFocusColor;
+      if (favorite && !SystemInformation.HighContrast && !(Focused && ShowFocusCues)) highlight = Blend(fill, red, .55f);
+      using var rim = new Pen(highlighted ? highlight : FlatAppearance.BorderColor);
+      graphics.DrawPath(rim, shape);
+    }
+    var ink = Enabled ? ForeColor : Blend(ForeColor, fill, .55f);
+    if (SystemInformation.HighContrast)
+      ink = !Enabled ? SystemColors.GrayText : fill == SystemColors.Highlight ? SystemColors.HighlightText : SystemColors.ControlText;
+    else if (StudioNavigation && _selected) ink = StudioFocusColor;
+    var padding = (int)Math.Round((StudioNavigation ? 9 : 5) * scale);
+    var iconWidth = _studioIcon?.Width ?? 0;
+    const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+    var gap = _iconOnly ? 0 : IconGap;
+    var textWidth = _iconOnly ? 0 : TextRenderer.MeasureText(graphics, Text, Font, Size.Empty, flags).Width;
+    var start = StudioNavigation && !_iconOnly ? padding : Math.Max(0, (Width - iconWidth - textWidth - gap) / 2);
+    if (!_iconOnly) start = Math.Max(start, padding);
+    if (_studioIcon is { } icon)
+    {
+      var y = (Height - icon.Height) / 2;
+      if (SystemInformation.HighContrast || StudioNavigation && _selected || favorite)
+      {
+        if (favorite && Enabled && !SystemInformation.HighContrast) ink = red;
+        var key = (_glyph, ink.ToArgb(), DeviceDpi);
+        if (_tintedIcon == null || _tintKey != key)
+        {
+          _tintedIcon?.Dispose();
+          _tintedIcon = DrawGlyph(_glyph, ink, DeviceDpi);
+          _tintKey = key;
+        }
+        graphics.DrawImageUnscaled(_tintedIcon, start, y);
+      }
+      else if (Enabled) graphics.DrawImageUnscaled(icon, start, y);
+      else ControlPaint.DrawImageDisabled(graphics, icon, start, y, fill);
+    }
+    if (_iconOnly) return;
+    var left = start + iconWidth + gap;
+    var right = Width - padding;
+    TextRenderer.DrawText(graphics, Text, Font, new Rectangle(left, 0, Math.Max(0, right - left), Height),
+      ink, flags | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+  }
+
+  private static Color Blend(Color start, Color end, float amount) => Color.FromArgb(
+    (int)(start.R + (end.R - start.R) * amount), (int)(start.G + (end.G - start.G) * amount),
+    (int)(start.B + (end.B - start.B) * amount));
+
+  internal static GraphicsPath Round(Rectangle box, int diameter)
+  {
+    var path = new GraphicsPath();
+    path.AddArc(box.Left, box.Top, diameter, diameter, 180, 90);
+    path.AddArc(box.Right - diameter, box.Top, diameter, diameter, 270, 90);
+    path.AddArc(box.Right - diameter, box.Bottom - diameter, diameter, diameter, 0, 90);
+    path.AddArc(box.Left, box.Bottom - diameter, diameter, diameter, 90, 90);
+    path.CloseFigure();
+    return path;
+  }
+
+  protected override void OnForeColorChanged(EventArgs e)
+  {
+    base.OnForeColorChanged(e);
+    UpdateImage();
+  }
+
+  protected override void OnDpiChangedAfterParent(EventArgs e)
+  {
+    base.OnDpiChangedAfterParent(e);
+    UpdateImage();
+  }
+
+  protected override void OnHandleCreated(EventArgs e)
+  {
+    base.OnHandleCreated(e);
+    UpdateImage();
+  }
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing)
+    {
+      _studioIcon?.Dispose();
+      _tintedIcon?.Dispose();
+      var previous = Image;
+      Image = null;
+      previous?.Dispose();
+    }
+    base.Dispose(disposing);
+  }
+
+  private void UpdateImage()
+  {
+    var key = (_glyph, ForeColor.ToArgb(), DeviceDpi, !StudioMaterial);
+    if (_imageKey == key) return;
+    _imageKey = key;
+    var previous = Image;
+    _studioIcon?.Dispose();
+    _studioIcon = null;
+    if (StudioMaterial)
+    {
+      if (previous != null) Image = null;
+      _studioIcon = DrawGlyph(_glyph, ForeColor, DeviceDpi);
+    }
+    else Image = DrawGlyph(_glyph, ForeColor, DeviceDpi, includeGap: true);
+    previous?.Dispose();
+    Invalidate();
+  }
+
+  internal static Bitmap DrawGlyph(ActionGlyph glyph, Color color, int dpi, bool includeGap = false)
+  {
+    const int size = 18;
+    var scale = dpi / 96f;
+    var width = includeGap ? size + 6 : size;
+    var image = new Bitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(size * scale));
+    using var graphics = Graphics.FromImage(image);
+    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+    graphics.ScaleTransform(scale, scale);
+    using var solid = new SolidBrush(color);
+    using var pen = new Pen(color, 1.45f)
+    {
+      StartCap = LineCap.Round,
+      EndCap = LineCap.Round,
+      LineJoin = LineJoin.Round,
+    };
+
+    void Line(params PointF[] points) => graphics.DrawLines(pen, points);
+    void Folder() => Line(new(2, 14), new(2, 4), new(7, 4), new(9, 6), new(16, 6));
+    switch (glyph)
+    {
+      case ActionGlyph.Play:
+        graphics.DrawEllipse(pen, 2, 2, 14, 14);
+        graphics.FillPolygon(solid, [new PointF(7.5f, 5.6f), new PointF(12.6f, 9), new PointF(7.5f, 12.4f)]);
+        break;
+      case ActionGlyph.Pause:
+        using (var left = Round(new Rectangle(4, 3, 3, 12), 2))
+        using (var right = Round(new Rectangle(11, 3, 3, 12), 2))
+        {
+          graphics.FillPath(solid, left);
+          graphics.FillPath(solid, right);
+        }
+        break;
+      case ActionGlyph.Add:
+        Line(new(10, 14), new(3, 14), new(3, 3), new(14, 3), new(14, 9));
+        Line(new(4.5f, 11.5f), new(7.5f, 8.2f), new(10, 10.4f));
+        graphics.FillEllipse(solid, 9.5f, 5, 2, 2);
+        Line(new(11, 13.5f), new(16, 13.5f));
+        Line(new(13.5f, 11), new(13.5f, 16));
+        break;
+      case ActionGlyph.ChangeLibrary:
+        Folder();
+        Line(new(5, 15), new(16, 15), new(16, 11), new(9, 11));
+        Line(new(11, 9), new(9, 11), new(11, 13));
+        break;
+      case ActionGlyph.OpenFolder:
+        Line(new(2, 13), new(2, 4), new(6.5f, 4), new(8.4f, 6), new(14, 6));
+        Line(new(2, 14), new(4.4f, 8.2f), new(16, 8.2f), new(13.6f, 14), new(2, 14));
+        break;
+      case ActionGlyph.SavedThemes:
+        graphics.DrawPolygon(pen, [new PointF(2, 6.5f), new PointF(9, 3), new PointF(16, 6.5f), new PointF(9, 10)]);
+        Line(new(2.5f, 10), new(9, 13.2f), new(15.5f, 10));
+        Line(new(3.5f, 13.6f), new(9, 16), new(14.5f, 13.6f));
+        break;
+      case ActionGlyph.Workshop:
+        using (var monitor = Round(new Rectangle(1, 2, 16, 11), 4))
+          graphics.DrawPath(pen, monitor);
+        Line(new(4, 10), new(7, 7), new(9, 8.8f), new(12.6f, 5.5f));
+        Line(new(9, 13), new(9, 15.8f));
+        Line(new(5.8f, 16), new(12.2f, 16));
+        break;
+      case ActionGlyph.Appearance:
+        graphics.DrawEllipse(pen, 2, 2, 14, 14);
+        graphics.FillPie(solid, 3, 3, 12, 12, 90, 180);
+        break;
+      case ActionGlyph.Apply:
+        Line(new(3.5f, 9), new(7, 12.5f), new(14.5f, 5));
+        break;
+      case ActionGlyph.Adjust:
+        Line(new(5, 2), new(5, 13), new(16, 13));
+        Line(new(2, 5), new(13, 5), new(13, 16));
+        break;
+      case ActionGlyph.Reset:
+        graphics.DrawArc(pen, 3, 3, 12, 12, -127, 290);
+        Line(new(3, 3), new(3, 8), new(8, 8));
+        break;
+      case ActionGlyph.Back:
+        Line(new(4, 9), new(14, 9));
+        Line(new(8, 5), new(4, 9), new(8, 13));
+        break;
+      case ActionGlyph.Close:
+        Line(new(4, 4), new(14, 14));
+        Line(new(14, 4), new(4, 14));
+        break;
+      case ActionGlyph.Trash:
+        Line(new(3, 5), new(15, 5));
+        Line(new(7, 5), new(7, 3), new(11, 3), new(11, 5));
+        Line(new(5, 5), new(6, 15), new(12, 15), new(13, 5));
+        break;
+      case ActionGlyph.Settings:
+        Line(new(2.5f, 5.5f), new(5.3f, 5.5f));
+        Line(new(9.7f, 5.5f), new(15.5f, 5.5f));
+        graphics.DrawEllipse(pen, 5.4f, 3.4f, 4.2f, 4.2f);
+        Line(new(2.5f, 12.5f), new(9.2f, 12.5f));
+        Line(new(13.5f, 12.5f), new(15.5f, 12.5f));
+        graphics.DrawEllipse(pen, 9.3f, 10.4f, 4.2f, 4.2f);
+        break;
+      case ActionGlyph.Window:
+        graphics.DrawRectangle(pen, 2, 3, 14, 12);
+        Line(new(2, 7), new(16, 7));
+        break;
+      case ActionGlyph.Search:
+        graphics.DrawEllipse(pen, 3, 3, 9, 9);
+        Line(new(11, 11), new(15, 15));
+        break;
+      case ActionGlyph.Next:
+        Line(new(4, 5), new(10, 9), new(4, 13));
+        Line(new(14, 5), new(14, 13));
+        break;
+      case ActionGlyph.Refresh:
+        graphics.DrawArc(pen, 3, 3, 12, 12, 201, 131);
+        Line(new(14.3f, 2.8f), new(14.3f, 6.2f), new(10.8f, 6.2f));
+        graphics.DrawArc(pen, 3, 3, 12, 12, 21, 131);
+        Line(new(3.7f, 15.2f), new(3.7f, 11.8f), new(7.2f, 11.8f));
+        break;
+      case ActionGlyph.List:
+        Line(new(3, 5), new(4, 5));
+        Line(new(7, 5), new(15, 5));
+        Line(new(3, 9), new(4, 9));
+        Line(new(7, 9), new(15, 9));
+        Line(new(3, 13), new(4, 13));
+        Line(new(7, 13), new(15, 13));
+        break;
+      case ActionGlyph.Heart:
+      case ActionGlyph.HeartFilled:
+        using (var heart = new GraphicsPath())
+        {
+          heart.AddBezier(9, 15, 7, 13, 2.4f, 10.3f, 2.4f, 6.7f);
+          heart.AddBezier(2.4f, 6.7f, 2.4f, 3, 7, 2.4f, 9, 5.5f);
+          heart.AddBezier(9, 5.5f, 11, 2.4f, 15.6f, 3, 15.6f, 6.7f);
+          heart.AddBezier(15.6f, 6.7f, 15.6f, 10.3f, 11, 13, 9, 15);
+          heart.CloseFigure();
+          if (glyph == ActionGlyph.HeartFilled)
+          {
+            using var brush = new SolidBrush(color);
+            graphics.FillPath(brush, heart);
+          }
+          graphics.DrawPath(pen, heart);
+        }
+        break;
+    }
+
+    return image;
+  }
+}

@@ -1,0 +1,308 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.IO.Pipes;
+using System.Text.Json;
+
+namespace CodexDreamSkin.Manager;
+
+internal sealed class WallpaperWorkspace : IDisposable
+{
+  private const string PipeName = "CodexSkinStudio.Workspace.v1";
+  private const string HintPipeName = "CodexSkinStudio.Hint.v1";
+  private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+  private readonly DreamSkinService _service;
+  private readonly WallpaperRotation _rotation;
+  private readonly SynchronizationContext _dispatcher;
+  private readonly Action _showManager;
+  private readonly Action _openCodex;
+  private readonly CancellationTokenSource _lifetime;
+  private WallpaperEngineLibrary _library = new([], []);
+  private DateTime _loaded;
+  private readonly Dictionary<string, string> _covers = new();
+  private bool _busy;
+
+  public WallpaperWorkspace(DreamSkinService service, WallpaperRotation rotation,
+    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex)
+  {
+    _service = service;
+    _rotation = rotation;
+    _dispatcher = dispatcher;
+    _showManager = showManager;
+    _openCodex = openCodex;
+    _lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+    _ = ListenAsync(_lifetime.Token);
+    _ = ListenForHintsAsync(_lifetime.Token);
+  }
+
+  private async Task ListenForHintsAsync(CancellationToken lifetime)
+  {
+    while (!lifetime.IsCancellationRequested)
+    {
+      try
+      {
+        await using var pipe = new NamedPipeServerStream(HintPipeName, PipeDirection.InOut, 1,
+          PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.WaitForConnectionAsync(lifetime).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var prefix = new byte[4];
+        await pipe.ReadExactlyAsync(prefix, timeout.Token).ConfigureAwait(false);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+        if (length is < 1 or > 512) continue;
+        var bytes = new byte[length];
+        await pipe.ReadExactlyAsync(bytes, timeout.Token).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
+        var value = document.RootElement.GetProperty("id");
+        var id = value.ValueKind == JsonValueKind.Null ? null : value.GetString();
+        if (id?.Length > 64) continue;
+        _dispatcher.Post(_ => { if (!lifetime.IsCancellationRequested) _rotation.HintWallpaper(id); }, null);
+        await pipe.WriteAsync(new byte[] { 1 }, timeout.Token).ConfigureAwait(false);
+      }
+      catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+      catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException
+          or JsonException or InvalidOperationException or KeyNotFoundException) { }
+    }
+  }
+
+  private async Task ListenAsync(CancellationToken lifetime)
+  {
+    while (!lifetime.IsCancellationRequested)
+    {
+      try
+      {
+        await using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
+          PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.WaitForConnectionAsync(lifetime).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        await ReplyAsync(pipe, timeout.Token).ConfigureAwait(false);
+      }
+      catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+      catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException)
+      {
+        if (!lifetime.IsCancellationRequested)
+          try { await Task.Delay(80, lifetime).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+      }
+    }
+  }
+
+  private async Task ReplyAsync(NamedPipeServerStream pipe, CancellationToken token)
+  {
+    var prefix = new byte[4];
+    await pipe.ReadExactlyAsync(prefix, token).ConfigureAwait(false);
+    var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+    if (length is <= 0 or > 50_000) return;
+    var request = new byte[length];
+    await pipe.ReadExactlyAsync(request, token).ConfigureAwait(false);
+    byte[] reply;
+    try
+    {
+      using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 8 });
+      var ready = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+      _dispatcher.Post(async _ =>
+      {
+        try { ready.TrySetResult(await DispatchAsync(document.RootElement, token)); }
+        catch (Exception error) { ready.TrySetException(error); }
+      }, null);
+      // The dispatcher can complete after a cancelled pipe, so its JSON input
+      // must outlive the scheduled operation.
+      reply = JsonSerializer.SerializeToUtf8Bytes(new { success = true, data = await ready.Task.ConfigureAwait(false) }, Json);
+    }
+    catch (Exception error) when (error is not OperationCanceledException)
+    {
+      reply = JsonSerializer.SerializeToUtf8Bytes(new { success = false, error = error is WorkspaceError
+        ? error.Message : "壁纸工作区暂时不可用，请刷新后重试。" }, Json);
+    }
+    if (reply.Length > 1_500_000) return;
+    BinaryPrimitives.WriteInt32LittleEndian(prefix, reply.Length);
+    await pipe.WriteAsync(prefix, token).ConfigureAwait(false);
+    await pipe.WriteAsync(reply, token).ConfigureAwait(false);
+  }
+
+  private async Task<object?> DispatchAsync(JsonElement request, CancellationToken token)
+  {
+    token.ThrowIfCancellationRequested();
+    var operation = ReadString(request, "operation", 20);
+    if (operation == "show" || operation == "open-codex")
+    {
+      if (operation == "show") _showManager();
+      else _openCodex();
+      return true;
+    }
+    if (operation is "list" or "refresh")
+    {
+      if (operation == "refresh" || DateTime.UtcNow - _loaded > TimeSpan.FromMinutes(3))
+      {
+        _library = await _rotation.LoadLibraryAsync(token);
+        _covers.Clear();
+        _loaded = DateTime.UtcNow;
+      }
+      return Snapshot(includeLibrary: true);
+    }
+    if (operation == "status") return Snapshot();
+    if (operation == "covers") return await LoadCoversAsync(request, token);
+    if (operation == "workshop")
+    {
+      Process.Start(new ProcessStartInfo("https://steamcommunity.com/app/431960/workshop/") { UseShellExecute = true })?.Dispose();
+      return null;
+    }
+    if (_busy) throw new WorkspaceError("正在切换壁纸，请稍候。");
+    _busy = true;
+    try
+    {
+      switch (operation)
+      {
+        case "apply":
+          var id = ReadString(request, "id", 64);
+          var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id && entry.CanApply)
+            ?? throw new WorkspaceError("这张壁纸当前不可播放。");
+          if (await _rotation.ApplyAsync(item, token) is null) throw new WorkspaceError("正在准备另一张壁纸。");
+          break;
+        case "next":
+          if (await _rotation.NextAsync() is null) throw new WorkspaceError("选中的列表中没有可切换的壁纸。");
+          break;
+        case "next-active":
+          if (await _rotation.NextAsync(favorites: _rotation.FavoriteEnabled) is null)
+            throw new WorkspaceError("没有找到可切换的下一张壁纸。");
+          break;
+        case "favorite-next":
+          if (await _rotation.NextAsync(favorites: true) is null)
+            throw new WorkspaceError("收藏中没有其他可切换的壁纸。");
+          break;
+        case "clear":
+          await _service.ClearWallpaperAsync(token);
+          _rotation.ClearCurrent();
+          _rotation.StopRotation();
+          break;
+        case "select":
+          var selected = ReadString(request, "id", 80);
+          if (selected.Length != 0 && !_rotation.Lists.Any(entry => entry.Id == selected)) throw new WorkspaceError("列表已移动。");
+          _rotation.Select(selected.Length == 0 ? null : selected);
+          break;
+        case "auto":
+          _rotation.SetEnabled(request.GetProperty("enabled").GetBoolean());
+          break;
+        case "favorite":
+          var favoriteId = ReadString(request, "id", 64);
+          _rotation.SetFavorite(favoriteId, request.GetProperty("enabled").GetBoolean());
+          break;
+        case "favorite-auto":
+          _rotation.SetFavoriteEnabled(request.GetProperty("enabled").GetBoolean());
+          break;
+        case "favorite-playback":
+          var interval = request.GetProperty("minutes").GetInt32();
+          if (interval is < 1 or > 1440) throw new WorkspaceError("请填写 1 到 1440 分钟的间隔。");
+          _rotation.SetFavoritePlayback(interval, request.GetProperty("shuffle").GetBoolean());
+          break;
+        case "save":
+          SavePlaylist(request);
+          break;
+        case "import":
+          var importId = ReadString(request, "id", 80);
+          var playlist = _library.Playlists.FirstOrDefault(entry => entry.Id == importId)
+            ?? throw new WorkspaceError("找不到这个 Wallpaper Engine 播放列表。");
+          _rotation.SavePlaylist(playlist);
+          break;
+        case "delete":
+          var deleteId = ReadString(request, "id", 80);
+          if (_rotation.Lists.FirstOrDefault(entry => entry.Id == deleteId) is { } existing)
+            _rotation.RemovePlaylist(existing);
+          break;
+        default:
+          throw new WorkspaceError("未知的壁纸操作。");
+      }
+      return Snapshot();
+    }
+    finally { _busy = false; }
+  }
+
+  private void SavePlaylist(JsonElement request)
+  {
+    var name = ReadString(request, "name", 80).Trim();
+    var id = ReadString(request, "id", 80);
+    var minutes = request.GetProperty("minutes").GetInt32();
+    if (name.Length == 0 || minutes is < 1 or > 1440 ||
+      (id.Length > 0 && id != WallpaperPlaylist.FavoritesId && !_rotation.Lists.Any(list => list.Id == id)))
+      throw new WorkspaceError("请检查列表名称与间隔。");
+    if (id == WallpaperPlaylist.FavoritesId)
+    {
+      _rotation.SavePlaylist(_rotation.Favorites with { IntervalMinutes = minutes, Shuffle = request.GetProperty("shuffle").GetBoolean() });
+      return;
+    }
+    var valid = _rotation.Inventory.Where(item => item.CanApply).Select(item => item.Id).ToHashSet();
+    var ids = ReadIds(request, 1000).Distinct().ToArray();
+    if (ids.Length == 0 || !ids.All(valid.Contains)) throw new WorkspaceError("请至少选择一张可播放的壁纸。");
+    _rotation.SavePlaylist(new WallpaperPlaylist(id.Length == 0 ? Guid.NewGuid().ToString("N") : id, name, ids,
+      minutes, request.GetProperty("shuffle").GetBoolean()));
+  }
+
+  private object Snapshot(bool includeLibrary = false)
+  {
+    var status = _service.GetStatus();
+    var active = _rotation.ResolveCurrent(status);
+    var mode = active?.ApplyMode;
+    return new
+    {
+      current = new { id = active?.Id, title = status.ActiveTheme, type = active?.TypeLabel, mode,
+        cover = active?.PreviewPath is not null, canFavorite = active?.CanApply == true,
+        favorite = _rotation.IsFavorite(active?.Id) },
+      favoriteListId = WallpaperPlaylist.FavoritesId,
+      favoritePlaylist = _rotation.Favorites,
+      favoriteRotating = _rotation.FavoriteEnabled,
+      lists = _rotation.Lists,
+      imported = includeLibrary ? _library.Playlists.Select(list => new { list.Id, list.Name }) : null,
+      selected = _rotation.SelectedPlaylist?.Id,
+      rotating = _rotation.StandardEnabled,
+      items = includeLibrary ? _rotation.Inventory.Take(5000).Select(item => new
+        { item.Id, item.Title, item.Type, item.Source, item.Rating, item.CanApply,
+          cover = item.PreviewPath is not null, live = item.ScenePath is not null, item.ApplyMode }) : null,
+    };
+  }
+
+  private async Task<object> LoadCoversAsync(JsonElement request, CancellationToken token)
+  {
+    var result = new Dictionary<string, string>();
+    foreach (var id in ReadIds(request, 10).Distinct())
+    {
+      var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id && entry.PreviewPath is not null);
+      if (item is null) continue;
+      if (!_covers.TryGetValue(id, out var data))
+      {
+        data = await Task.Run(() =>
+        {
+          using var cover = WallpaperEngineDialog.LoadCover(item, new Size(236, 152));
+          if (cover is null) return "";
+          using var bytes = new MemoryStream();
+          cover.Save(bytes, ImageFormat.Jpeg);
+          return bytes.Length <= 44_000 ? "data:image/jpeg;base64," + Convert.ToBase64String(bytes.ToArray()) : "";
+        }, token);
+        if (_covers.Count >= 512) _covers.Remove(_covers.Keys.First());
+        _covers[id] = data;
+      }
+      if (data.Length > 0) result[id] = data;
+    }
+    return result;
+  }
+
+  private static string ReadString(JsonElement document, string key, int max)
+  {
+    var value = document.GetProperty(key).GetString();
+    return value is not null && value.Length <= max ? value : throw new WorkspaceError("壁纸请求无效。");
+  }
+
+  private static IEnumerable<string> ReadIds(JsonElement request, int limit)
+  {
+    var values = request.GetProperty("ids");
+    if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() > limit) throw new WorkspaceError("壁纸数量超出限制。");
+    return values.EnumerateArray().Select(value => value.GetString() ?? "").Where(value => value.Length is > 0 and <= 64);
+  }
+
+  public void Dispose()
+  {
+    _lifetime.Cancel();
+    _lifetime.Dispose();
+  }
+
+  private sealed class WorkspaceError(string message) : Exception(message);
+}

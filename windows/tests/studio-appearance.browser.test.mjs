@@ -1,0 +1,1543 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { applyToSession, isWallpaperPresentationChange, loadPayload, removeFromSession,
+  setWallpaperPresentationOnSession } from "../scripts/injector.mjs";
+import {
+  applyStudioAction, finishStudioWorkspace, mountControls, readControlAction, readStudioPreferences, updateControls,
+} from "../scripts/studio-session.mjs";
+
+const browserPaths = [
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+];
+let executable;
+for (const candidate of browserPaths) {
+  try { await access(candidate); executable = candidate; break; } catch { /* Try the next browser. */ }
+}
+if (!executable) throw new Error("Chrome or Edge is required for the isolated browser test");
+
+const profile = await mkdtemp(join(tmpdir(), "studio-appearance-browser-"));
+const evidence = resolve(".local-evidence/studio-appearance");
+await mkdir(evidence, { recursive: true });
+const browser = spawn(executable, [
+  "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
+  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
+], { stdio: "ignore", windowsHide: true });
+let socket;
+let fixtureServer;
+let processExited = false;
+browser.once("exit", () => { processExited = true; });
+try {
+  let port;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { port = Number((await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]); break; }
+    catch { await new Promise((resolveDelay) => setTimeout(resolveDelay, 100)); }
+  }
+  assert.ok(port, "The independent browser did not expose its test endpoint");
+  const target = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" }).then((response) => response.json());
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolveOpen, reject) => {
+    socket.addEventListener("open", resolveOpen, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (!message.id || !pending.has(message.id)) return;
+    const { resolve: resolveCommand, reject } = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) reject(new Error(message.error.message));
+    else resolveCommand(message.result);
+  });
+  function command(method, params = {}) {
+    const id = ++sequence;
+    return new Promise((resolveCommand, reject) => {
+      pending.set(id, { resolve: resolveCommand, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    return result.result.value;
+  }
+  async function screenshot(name) {
+    const result = await command("Page.captureScreenshot", { format: "png", fromSurface: true });
+    await writeFile(join(evidence, name), Buffer.from(result.data, "base64"));
+  }
+  async function checkPanelName(name) {
+    const { nodes } = await command("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(node => node.role?.value === "group" && node.name?.value === name), name);
+    assert.ok(nodes.some(node => node.role?.value === "heading" && node.name?.value === name), name);
+  }
+  await command("Page.enable");
+  await command("Emulation.setDeviceMetricsOverride", { width: 1100, height: 740, deviceScaleFactor: 1, mobile: false });
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await command("Page.navigate", { url: pathToFileURL(resolve("windows/tests/fixtures/studio-appearance.html")).href });
+  let ready = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    ready = await evaluate("Boolean(window.demoAppearance)");
+    if (ready) break;
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+  }
+  assert.equal(ready, true, "Fixture did not initialize");
+  const root = `document.querySelector('[data-codex-skin-studio]').shadowRoot`;
+  await evaluate(`${root}.querySelector('.trigger').click()`);
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
+  assert.equal(await evaluate(`${root}.querySelector('.trigger').getAttribute('aria-expanded')`), "true");
+  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[aria-label="外观菜单"]')).backgroundColor`), "rgb(255, 255, 255)");
+  await screenshot("light-menu.png");
+  await evaluate(`${root}.querySelectorAll('[aria-label="外观菜单"] button')[1].click()`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 0))");
+  assert.equal(await evaluate(`${root}.querySelectorAll('[aria-label="外观菜单"] button')[1].textContent`), "恢复壁纸");
+  await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
+  assert.equal(await evaluate(`${root}.activeElement === ${root}.querySelector('.trigger')`), true);
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await evaluate(`${root}.querySelector('.trigger').click()`);
+  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[aria-label="外观菜单"]')).backgroundColor`), "rgb(36, 36, 36)");
+  await screenshot("dark-menu.png");
+  await command("Emulation.setDeviceMetricsOverride", { width: 760, height: 740, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`${root}.querySelector('[aria-label="外观菜单"] button').click()`);
+  const panelInfo = await evaluate(`(() => {
+    const panel = ${root}.querySelector('[aria-labelledby="studio-panel-heading"]');
+    const rect = panel.getBoundingClientRect();
+    return { visible: !panel.hidden, left: rect.left, right: rect.right, width: innerWidth,
+      popupWidth: rect.width, fontSize: parseFloat(getComputedStyle(panel).fontSize),
+      transparency: !!panel.querySelector('[data-setting="set-transparency"]') };
+  })()`);
+  assert.ok(panelInfo.visible && panelInfo.transparency && panelInfo.left >= 0 && panelInfo.right <= panelInfo.width);
+  await checkPanelName("个性化设置");
+  assert.equal(panelInfo.fontSize, await evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize) * .75"));
+  assert.equal(await evaluate(`(() => {
+    const fit = ${root}.querySelector('[data-setting="set-fit"]');
+    fit.value = "1";
+    fit.dispatchEvent(new Event("change"));
+    return ${root}.querySelector('[data-setting="set-zoom"]').disabled;
+  })()`), true);
+  const scaleControl = `${root}.querySelector('[data-setting="set-panel-scale"]')`;
+  await evaluate(`(() => {
+    const scale = ${scaleControl};
+    scale.value = "150";
+    scale.dispatchEvent(new Event("change"));
+  })()`);
+  assert.ok(await evaluate(`(() => {
+    const popup = ${root}.querySelector('.settings');
+    return parseFloat(getComputedStyle(popup).fontSize) === ${panelInfo.fontSize} * 1.5 &&
+      popup.getBoundingClientRect().width > ${panelInfo.popupWidth};
+  })()`), "Text and popup width should scale together");
+  await screenshot("dark-panel-760.png");
+  await command("Emulation.setDeviceMetricsOverride", { width: 350, height: 260, deviceScaleFactor: 2, mobile: false });
+  await evaluate("document.documentElement.style.fontSize = '20px'");
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  const narrow = await evaluate(`(() => {
+    const panel = ${root}.querySelector('.settings');
+    const box = panel.getBoundingClientRect();
+    return { text: parseFloat(getComputedStyle(panel).fontSize), box: box.toJSON(),
+      width: innerWidth, height: innerHeight, scrolls: panel.scrollHeight > panel.clientHeight };
+  })()`);
+  assert.ok(narrow.text === 22.5 && narrow.box.left >= 0 && narrow.box.right <= narrow.width &&
+    narrow.box.top >= 0 && narrow.box.bottom <= narrow.height && narrow.scrolls, JSON.stringify(narrow));
+  await screenshot("dark-panel-350-150.png");
+  console.log(`Browser checks passed. Screenshots: ${evidence}`);
+
+  fixtureServer = createServer((request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.setHeader("Content-Security-Policy", "default-src 'none'; img-src data: blob:; media-src blob:; worker-src blob:; style-src 'unsafe-inline'");
+    response.end(`<!doctype html>
+    <html data-theme="light"><style>
+      body{margin:0}
+      html[data-theme="light"]{--color-text:#101010;--color-text-primary-ghost:#101010;--color-text-prose:#101010;--color-text-user-message:#101010}
+      html[data-theme="dark"]{--color-text:#fff;--color-text-primary-ghost:#fff;--color-text-prose:#fff;--color-text-user-message:#fff}
+      #root{position:relative;height:100vh;color:var(--color-text)}
+      #assistant p{color:var(--color-text-prose)}
+      #assistant a{color:var(--color-token-text-link-foreground)}
+      #structured[data-theme="light"]{--fixture-prose:#1a1c1f;--fixture-card:#f7f8fa;--fixture-link:#145592}
+      #structured[data-theme="dark"]{--fixture-prose:#f0f1f3;--fixture-card:#22242a;--fixture-link:#b8d8f7}
+      #structured{--color-text:var(--fixture-prose);--color-text-prose:var(--fixture-prose);
+        --color-text-emphasis:var(--fixture-prose);--color-token-text-link-foreground:var(--fixture-link);
+        color:var(--color-text)}
+      #structured [data-d-text-flow]{color:var(--color-text)}
+      #structured strong{color:var(--color-text-emphasis)}
+      #structured-card, #structured-badge{background:var(--fixture-card)}
+      #structured-badge span{color:var(--color-text-tertiary)}
+      #structured-badge strong{color:var(--color-text-secondary)}
+      #structured-box{background:var(--smoothing-background-color)}
+      [data-d-stream-run]{color:var(--d-stream-ink)}
+      #settings-description{color:var(--color-text-secondary)}
+      button.bg-background-neutral-soft-alpha{background:var(--color-background-neutral-soft-alpha,#f7f8fa);color:var(--color-text)}
+      #settings-input{color:var(--color-text);background:var(--color-background-primary-soft,#f7f8fa)}
+      #structured-progress{color:#004f99;background:rgb(2 133 255/.13)}
+      [data-d-component="radio-group"]{--radio-group-indicator-border-color:rgb(26 28 31/.117)}
+      #structured-radio{color:var(--radio-group-indicator-border-color);
+        box-shadow:0 0 0 1px var(--radio-group-indicator-border-color) inset}
+      #structured-submit:disabled{color:rgb(26 28 31/.495);background:transparent}
+      #user{color:var(--color-text-user-message)}
+      html[data-theme="light"] aside{--wallpaper-sidebar-text:#101010}
+      html[data-theme="dark"] aside{--wallpaper-sidebar-text:#fff}
+      aside,.nav-label{--color-text:var(--wallpaper-sidebar-text)}
+      .nav-label,aside button{color:var(--color-text)}
+      #draft{color:var(--color-text-primary-ghost)}
+      input::placeholder{color:var(--color-text-tertiary)}
+      .text-secondary{color:var(--color-text-secondary)}
+      .bg-background-mode-toggle-track{background:var(--color-background-mode-toggle-track,#f6f6f6)}
+      #mode-indicator{background:var(--color-background-mode-toggle-selected,#fff)}
+      .text-mode-toggle-primary{color:var(--color-text-mode-toggle-primary,var(--color-text-primary-ghost))}
+      .text-mode-toggle-inactive{color:var(--color-text-mode-toggle-inactive,#303030)}
+      .text-codex-description{color:var(--color-codex-description,#343434)}
+      .text-default{color:var(--color-text)}
+      .text-warning{color:var(--color-text-warning,#e25507)}
+      .bg-primary-soft{background:var(--color-background-primary-soft,#f6f6f6)}
+      .bg-background-neutral-soft-alpha{background:var(--color-background-neutral-soft-alpha,#f6f6f6)}
+      .bg-background-neutral-soft-alpha[data-state="open"]{background:var(--color-background-secondary-ghost-hover,#eee)}
+      #rename-save{background:var(--color-background-primary-solid,#222);color:var(--color-text-primary-solid,#fff)}
+      [data-app-shell-surface-backing]::after{content:"";position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 .5px rgb(255 255 255 / .08);pointer-events:none}
+    </style>
+    <div id="root" data-app-shell-frame="true" data-app-shell-application-menu-bar="true" style="--app-shell-titlebar-top-inset:8px">
+      <div id="menu-row" style="display:flex;align-items:center;height:36px;padding-left:100px">
+        <div id="native-menu" role="menubar" data-orientation="horizontal" style="display:none;gap:2px">
+          <button role="menuitem" aria-haspopup="menu">文件</button>
+          <button role="menuitem" aria-haspopup="menu">编辑</button>
+          <button role="menuitem" aria-haspopup="menu">视图</button>
+          <button role="menuitem" aria-haspopup="menu">帮助</button>
+        </div>
+      </div>
+      <div data-app-shell-workspace-row style="position:relative;height:34px">
+        <div data-app-shell-surface-backing style="position:absolute;inset:0 0 0 290px"></div>
+        <div data-app-shell-titlebar="true" data-app-shell-application-menu-bar="true" style="position:absolute;top:8px;left:290px;right:0;margin-right:4px;z-index:30">
+          <div data-app-shell-header-slot="start" style="display:grid;min-height:26px;pointer-events:none">
+            <div></div><div><div id="legacy-actions" class="no-drag pointer-events-auto" style="display:inline-flex;pointer-events:auto"></div></div>
+          </div>
+        </div>
+      </div>
+      <aside class="app-shell-left-panel"><span class="nav-label">Library</span>
+        <nav data-app-navigation-rail><button data-variant="ghost" data-selected>Home</button></nav>
+      </aside>
+      <main data-app-shell-main-surface>
+        <div id="scroll" style="overflow:auto;height:80px"><div style="height:400px"></div></div>
+        <div id="assistant" data-message-author-role="assistant"><p>Example <a href="#">link</a></p></div>
+        <div id="user" class="bg-user-message">Example user message</div>
+        <div class="ComposerLayoutRoot" style="border-radius:0">
+          <div class="ComposerLayoutBody" id="composer" style="--composer-surface-border-radius:22px">
+          <textarea id="draft">unsent text</textarea>
+          <button id="send" style="background:var(--color-background-primary-solid,#fff);color:var(--color-text-primary-solid,#000)">Send</button>
+          <button id="send-active" style="background:var(--color-background-primary-solid-active,#eee);color:var(--color-text-primary-solid,#000)">Send</button>
+        </div></div>
+        <div role="menu" id="popup">Menu surface</div>
+        <div data-app-shell-focus-area="main"><div class="contents"><div class="contents">
+          <div data-settings-panel="true">
+            <section id="settings" class="h-full electron:bg-surface">
+              Settings surface
+              <div data-settings-search-entry="general-language">
+                <p id="settings-description">Application language</p>
+                <button id="settings-dropdown" class="bg-background-neutral-soft-alpha" aria-haspopup="dialog">Automatic</button>
+                <input id="settings-input" aria-label="Filter languages" placeholder="Search">
+              </div>
+            </section>
+          </div>
+        </div></div></div>
+      </main>
+    </div>`);
+  });
+  await new Promise((ready, reject) => {
+    fixtureServer.once("error", reject);
+    fixtureServer.listen(0, "127.0.0.1", ready);
+  });
+  const fixtureUrl = `http://127.0.0.1:${fixtureServer.address().port}/`;
+  await command("Emulation.setDeviceMetricsOverride", { width: 760, height: 640, deviceScaleFactor: 1, mobile: false });
+  await command("Page.navigate", { url: fixtureUrl });
+  for (let attempt = 0; attempt < 100 && !await evaluate("Boolean(document.getElementById('draft'))"); attempt++) {
+    await new Promise((ready) => setTimeout(ready, 50));
+  }
+  await evaluate(`(() => {
+    window.documentMarker = 42;
+    window.draftMarker = document.getElementById('draft');
+    document.getElementById('scroll').scrollTop = 130;
+  })()`);
+  const fixtureStore = join(profile, "themes");
+  await mkdir(fixtureStore);
+  const makePayload = async (id, name, bytes, media = {}, extras = {}) => {
+    const dir = join(fixtureStore, id);
+    await mkdir(dir);
+    await writeFile(join(dir, name), bytes);
+    await writeFile(join(dir, "theme.json"), JSON.stringify({ schemaVersion: 1, id, image: name, media, ...extras }));
+    return loadPayload(dir, null);
+  };
+  const picture = (color) => evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 36;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = ${JSON.stringify(color)};
+    ctx.fillRect(0, 0, 64, 36);
+    return canvas.toDataURL().split(',')[1];
+  })()`);
+  const blue = await makePayload("blue", "bg.png", Buffer.from(await picture("#3676aa"), "base64"));
+  const blueAlt = await makePayload("blue-alt", "bg.png", Buffer.from(await picture("#c46a2a"), "base64"));
+  const session = { evaluate, send: async (method) => assert.fail(`Unneeded CDP command ${method}`) };
+  const active = "window.__CODEX_DREAM_SKIN_STATE__";
+  await applyToSession(session, blue);
+  session.studioPayload = blue;
+  const streaming = await evaluate(`(async () => {
+    const state = window.__CODEX_DREAM_SKIN_STATE__;
+    const paragraph = document.querySelector("#assistant p");
+    await new Promise(resolve => setTimeout(resolve, 140));
+    const before = { parts: state.metrics.partPasses, routes: state.metrics.routePasses };
+    for (let i = 0; i < 20; i++) {
+      const word = document.createElement("span");
+      word.textContent = String(i);
+      paragraph.appendChild(word);
+      await new Promise(resolve => setTimeout(resolve, 90));
+    }
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const after = { parts: state.metrics.partPasses, routes: state.metrics.routePasses };
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    paragraph.appendChild(dialog);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const dialogPart = dialog.getAttribute("data-ds-part");
+    dialog.remove();
+    paragraph.querySelectorAll("span").forEach(node => node.remove());
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const message = document.createElement("div");
+    message.setAttribute("data-message-author-role", "assistant");
+    document.querySelector("main").appendChild(message);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const newMessagePart = message.getAttribute("data-ds-part");
+    message.remove();
+    return { before, after, dialogPart, newMessagePart };
+  })()`);
+  assert.deepEqual(streaming.after, streaming.before,
+    "Incremental assistant output should not repeatedly scan the whole DOM");
+  assert.equal(streaming.dialogPart, "dialog", "A structural dialog in a message still receives its skin part");
+  assert.equal(streaming.newMessagePart, "message", "A newly added assistant message still receives its skin part");
+  await applyToSession(session, blueAlt);
+  assert.equal(await evaluate(`${active}.themeId`), "blue-alt");
+  assert.equal(await evaluate("!!document.getElementById('codex-skin-studio-wallpaper-transition')"), true);
+  await evaluate(`(async () => {
+    const transition = document.getElementById("codex-skin-studio-wallpaper-transition");
+    await transition?.getAnimations()[0]?.finished;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  })()`);
+  assert.equal(await evaluate("!!document.getElementById('codex-skin-studio-wallpaper-transition')"), false);
+  session.studioPayload = null;
+  assert.deepEqual(await evaluate(`(async () => {
+    const source = document.createElement('canvas');
+    source.width = 64;
+    source.height = 36;
+    const context = source.getContext('2d');
+    const frames = [];
+    const encoder = new VideoEncoder({
+      output(chunk) {
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        frames.push([Number(chunk.type === "key"), chunk.timestamp, btoa(String.fromCharCode(...bytes))]);
+      },
+      error(error) { throw error; },
+    });
+    encoder.configure({ codec: "vp8", width: 64, height: 36, framerate: 60, bitrate: 200000 });
+    for (let index = 0; index < 6; index++) {
+      context.fillStyle = index % 2 ? "#900" : "#090";
+      context.fillRect(0, 0, 64, 36);
+      const frame = new VideoFrame(source, { timestamp: 17000 * index });
+      encoder.encode(frame, { keyFrame: index === 0 });
+      frame.close();
+    }
+    await encoder.flush();
+    encoder.close();
+    const state = ${active};
+    const originalWorker = window.Worker;
+    window.Worker = undefined;
+    const accepted = state.setStudioScenePacket("0".repeat(32), 1,
+      { codec: "vp8", width: 64, height: 36, description: "" }, frames);
+    let stats;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      stats = state.getStudioSceneStats();
+      if (stats?.rendered >= 4 && stats.buffered === 0) break;
+    }
+    const nativeRequestFrame = window.requestAnimationFrame;
+    const delayed = [];
+    const prior = stats;
+    let caughtUp;
+    try {
+      window.requestAnimationFrame = callback => delayed.push(callback);
+      const offset = frames.at(-1)[1] + 17000;
+      const nextFrames = frames.map(([key, timestamp, data]) => [key, timestamp + offset, data]);
+      state.setStudioScenePacket("0".repeat(32), 2,
+        { codec: "vp8", width: 64, height: 36, description: "" }, nextFrames);
+      for (let i = 0; i < 30 && state.getStudioSceneStats()?.buffered !== frames.length; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      window.requestAnimationFrame = nativeRequestFrame;
+      const resumedAt = performance.now() + 240;
+      for (const callback of delayed) callback(resumedAt);
+      const recovered = state.getStudioSceneStats();
+      caughtUp = recovered?.rendered === prior.rendered + 1 &&
+        recovered.buffered === 0 && recovered.dropped === prior.dropped + frames.length - 1;
+    } finally {
+      window.requestAnimationFrame = nativeRequestFrame;
+      window.Worker = originalWorker;
+    }
+    state.clearStudioSceneFrame();
+    const cleared = !state.getStudioSceneStats() && !document.getElementById('codex-skin-studio-scene');
+    const workerTicket = "1".repeat(32);
+    for (let i = 0; i < 3; i++) {
+      const replay = frames.map(([key, timestamp, data]) => [key, timestamp + i * frames.length * 17000, data]);
+      state.setStudioScenePacket(workerTicket, i === 2 ? 4 : i + 1,
+        { codec: "vp8", width: 64, height: 36, description: "" }, replay);
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    for (let i = 0; i < 70 && !state.getStudioSceneStats()?.worker; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const beforeBlock = state.getStudioSceneStats();
+    const waitUntil = performance.now() + 140;
+    while (performance.now() < waitUntil) { /* Simulate a native layout stall. */ }
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const afterBlock = state.getStudioSceneStats();
+    const threaded = Boolean(beforeBlock?.worker && beforeBlock.buffered >= 12 &&
+      afterBlock?.batch === 4 && afterBlock.rendered >= beforeBlock.rendered + 3 && afterBlock.maxFrameGap < 110);
+    state.clearStudioSceneFrame();
+    return { accepted, advanced: stats?.rendered >= 4,
+      caughtUp, cleared, threaded: threaded || { beforeBlock, afterBlock },
+      workerCleared: !state.getStudioSceneStats() && !document.getElementById('codex-skin-studio-scene') };
+  })()`), { accepted: true, advanced: true, caughtUp: true, cleared: true, threaded: true, workerCleared: true });
+  async function screenPixel(x = 745, y = 605) {
+    const png = await command("Page.captureScreenshot", { format: "png", fromSurface: true,
+      clip: { x, y, width: 1, height: 1, scale: 1 } });
+    return evaluate(`(async () => {
+      const image = new Image();
+      image.src = "data:image/png;base64,${png.data}";
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    })()`);
+  }
+  await evaluate(`(async () => {
+    for (let frame = 0; frame < 30; frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (Number(getComputedStyle(document.body, "::before").opacity) >= .99) return;
+    }
+    throw new Error("The static wallpaper did not return after removing the scene");
+  })()`);
+  const fullPixel = await screenPixel();
+  const reframed = { ...blueAlt, revision: "presentation-test", theme: { ...blueAlt.theme, artKey: "changed",
+    media: { ...blueAlt.theme.media, opacity: 0 }, userTransparency: 100,
+    wallpaperFraming: { mode: "contain", zoom: 1, x: 0.5, y: 0.5 } } };
+  assert.equal(isWallpaperPresentationChange(blueAlt, reframed), true);
+  assert.equal(isWallpaperPresentationChange(blue, reframed), false);
+  await setWallpaperPresentationOnSession(session, reframed);
+  assert.equal(await evaluate(`${active}.revision`), "presentation-test");
+  const withoutWallpaper = await screenPixel();
+  assert.ok(withoutWallpaper[0] > fullPixel[0] + 5 && withoutWallpaper[2] > fullPixel[2] + 12,
+    JSON.stringify({ fullPixel, withoutWallpaper }));
+  assert.match(await evaluate("getComputedStyle(document.body, '::before').backgroundSize"), /contain$/);
+  async function surfacePixels() {
+    return evaluate(`(() => {
+      const context = document.createElement("canvas").getContext("2d");
+      return ["root", "composer", "popup", "assistant"].map((id) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = getComputedStyle(document.getElementById(id)).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data];
+      });
+    })()`);
+  }
+  const lightMaterials = await surfacePixels();
+  assert.equal(lightMaterials[0][3], 0);
+  assert.ok(lightMaterials[1][0] >= 220 && lightMaterials[1][3] >= 130 && lightMaterials[3][3] >= 165);
+  assert.equal(lightMaterials[2][3], 255);
+  await evaluate("document.documentElement.setAttribute('data-theme','dark')");
+  await evaluate("new Promise(resolve => setTimeout(resolve, 100))");
+  const darkMaterials = await surfacePixels();
+  assert.ok(darkMaterials.every((material) => material[0] <= 65), JSON.stringify(darkMaterials));
+  assert.equal(darkMaterials[2][3], 255);
+  assert.ok(await evaluate(`(() => {
+    const active = ${active};
+    active.setStudioEffects({ brightness: 80, contrast: 110, saturation: 150, dim: 0, blur: 2, flip: 1 });
+    active.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 });
+    const pane = getComputedStyle(document.getElementById('root'), '::before');
+    const titlebar = document.querySelector('[data-app-shell-titlebar]');
+    return getComputedStyle(document.body, '::before').filter.includes('brightness(0.8)')
+      && getComputedStyle(document.body, '::before').transform.startsWith('matrix(-1.01')
+      && getComputedStyle(document.getElementById('root')).filter === 'none'
+      && getComputedStyle(document.getElementById('composer')).backdropFilter.includes('blur(15px)')
+      && pane.backdropFilter.includes('blur(12px)') && getComputedStyle(titlebar).backdropFilter === 'none';
+  })()`));
+  const composerRadii = await evaluate(`(() => {
+    const composer = document.getElementById("composer");
+    const wrapper = composer.parentElement;
+    const readRadius = () => getComputedStyle(composer).borderRadius;
+    const home = readRadius();
+    composer.style.setProperty("--composer-surface-border-radius", "28px");
+    const homeExpanded = readRadius();
+    wrapper.classList.add("ComposerSurface");
+    composer.style.setProperty("--composer-surface-border-radius", "0px");
+    wrapper.style.borderRadius = "9999px";
+    const threadCompact = readRadius();
+    wrapper.style.borderRadius = "22px";
+    const threadExpanded = readRadius();
+    wrapper.classList.remove("ComposerSurface");
+    wrapper.style.borderRadius = "0px";
+    composer.style.setProperty("--composer-surface-border-radius", "22px");
+    return {home, homeExpanded, threadCompact, threadExpanded};
+  })()`);
+  assert.deepEqual(composerRadii, {home:"22px",homeExpanded:"28px",threadCompact:"9999px",threadExpanded:"22px"},
+    "The glass follows whichever composer element owns the native radius");
+  const composerMismatches = await evaluate(`(() => {
+    const active = ${active};
+    const main = document.querySelector("main");
+    const glass = {sidebar: true, titlebar: true, blur: 15, gloss: 90};
+    const mismatches = [];
+    const states = [
+      {name:"home compact", root:0, body:9999, width:650},
+      {name:"home multiline", root:0, body:22, width:650},
+      {name:"thread compact", root:9999, body:0, width:650},
+      {name:"thread multiline", root:22, body:0, width:650},
+      {name:"thread with attachment", root:28, body:0, width:470, attachment:true},
+      {name:"docked thread", root:22, body:0, width:300, dock:true},
+      {name:"document composer", root:8, body:0, width:300},
+    ];
+    const scales = Array.from({length: 26}, (_, index) => (index + 5) / 10);
+    for (const enabled of [true, false]) {
+      active.setStudioGlass({ ...glass, enabled });
+      for (const zoom of scales) {
+        for (const state of states) {
+          const panel = document.createElement("div");
+          panel.style.zoom = zoom;
+          if (state.dock) panel.dataset.appShellTabPanelController = "right";
+          const wrapper = document.createElement("div");
+          wrapper.className = state.root ? "ComposerLayoutRoot ComposerSurface" : "ComposerLayoutRoot";
+          wrapper.style.width = state.width + "px";
+          wrapper.style.borderRadius = state.root + "px";
+          const body = document.createElement("div");
+          body.className = state.root ? "ComposerLayoutBody" : "ComposerLayoutBody ComposerSurface";
+          body.style.setProperty("--composer-surface-border-radius", state.body + "px");
+          if (state.attachment) {
+            const attachment = document.createElement("div");
+            attachment.className = "ComposerLayoutAttachments";
+            attachment.textContent = "Local test attachment";
+            body.append(attachment);
+          }
+          const editor = document.createElement("textarea");
+          editor.style.width = "100%";
+          body.append(editor);
+          wrapper.append(body);
+          panel.append(wrapper);
+          main.append(panel);
+          const rounded = getComputedStyle(body);
+          const outer = getComputedStyle(wrapper);
+          if (rounded.borderRadius !== (state.root || state.body) + "px" ||
+              outer.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+              rounded.backgroundColor === "rgba(0, 0, 0, 0)" ||
+              editor.getBoundingClientRect().width <= 0) {
+            mismatches.push([state.name, zoom, enabled, rounded.borderRadius, outer.backgroundColor]);
+          }
+          panel.remove();
+        }
+      }
+    }
+    active.setStudioGlass({ ...glass, enabled: true });
+    return mismatches;
+  })()`);
+  assert.deepEqual(composerMismatches, [], "Each composer has one rounded glass surface through state and zoom changes");
+  assert.match(await evaluate(`(() => {
+    window.dispatchEvent(new Event("resize"));
+    return getComputedStyle(document.getElementById("root"), "::before").backdropFilter;
+  })()`), /blur\(12px\)/);
+  await evaluate(`(() => {
+    window.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), "none");
+  await evaluate("new Promise(resolve => setTimeout(resolve, 220))");
+  assert.match(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), /blur\(12px\)/);
+  assert.deepEqual(await evaluate(`(() => {
+    const row = document.getElementById('menu-row');
+    const layer = getComputedStyle(document.getElementById('root'), '::before');
+    const backing = document.querySelector('[data-app-shell-surface-backing]');
+    return [row.getBoundingClientRect().height, getComputedStyle(row, '::before').content,
+      layer.height, layer.pointerEvents, getComputedStyle(backing, '::after').boxShadow];
+  })()`), [36, "none", "70px", "none", "none"]);
+  const coveredSeam = await screenPixel(745, 40);
+  assert.deepEqual(coveredSeam, await screenPixel(745, 32));
+  assert.deepEqual(coveredSeam, await screenPixel(291, 56));
+  assert.deepEqual(coveredSeam, await screenPixel(758, 56));
+  assert.notDeepEqual(coveredSeam, await screenPixel(288, 56));
+  await evaluate("document.querySelector('[data-app-shell-titlebar]').style.left = '320px'");
+  await evaluate("new Promise(resolve => setTimeout(resolve, 70))");
+  assert.notDeepEqual(coveredSeam, await screenPixel(291, 56));
+  assert.deepEqual(coveredSeam, await screenPixel(321, 56));
+  await evaluate("document.querySelector('[data-app-shell-titlebar]').style.left = '290px'");
+  await evaluate(`(() => {
+    const frame = document.getElementById('root');
+    frame.setAttribute('data-app-shell-sidebar-open', 'true');
+    frame.setAttribute('data-app-shell-responsive-sidebar', 'false');
+    frame.setAttribute('data-app-shell-docking-peek', 'false');
+    const sidebar = document.createElement('aside');
+    sidebar.className = 'app-shell-left-panel';
+    sidebar.id = 'docked-sidebar';
+    sidebar.style.cssText = 'position:absolute;inset:0 auto auto 0;width:290px;height:100px;box-sizing:border-box;margin-top:8px';
+    const content = document.createElement('span');
+    content.style.cssText = 'position:absolute;inset:0';
+    sidebar.append(content);
+    const wrapper = document.createElement('div');
+    wrapper.style.display = 'contents';
+    wrapper.append(sidebar);
+    frame.querySelector('[data-app-shell-workspace-row]').prepend(wrapper);
+  })()`);
+  const sidebarTop = `(() => {
+    const panel = document.getElementById('docked-sidebar');
+    return [panel.getBoundingClientRect().top, panel.firstElementChild.getBoundingClientRect().top];
+  })()`;
+  const [originalSidebarTop, sidebarContentTop] = await evaluate(sidebarTop);
+  const nativeHeader = "document.querySelector('[data-app-shell-titlebar]')";
+  const featureHeader = await evaluate(`(() => {
+    const header = ${nativeHeader};
+    const original = header.style.cssText;
+    Object.assign(header.style, { top: "0px", height: "8px", boxShadow: "inset 0 -1px red" });
+    return original;
+  })()`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
+  assert.deepEqual(await screenPixel(48, 40), await screenPixel(745, 32),
+    "The short feature header and menu cover the inset above the sidebar together");
+  assert.equal(await evaluate(`getComputedStyle(${nativeHeader}).boxShadow`), "none");
+  await evaluate(`${nativeHeader}.style.cssText = ${JSON.stringify(featureHeader)}`);
+  await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: false, blur: 15, gloss: 90 })`);
+  assert.deepEqual(await evaluate(sidebarTop), [originalSidebarTop - 8, sidebarContentTop]);
+  await evaluate("document.getElementById('root').setAttribute('data-app-shell-sidebar-open','false')");
+  assert.deepEqual(await evaluate(sidebarTop), [originalSidebarTop - 8, sidebarContentTop]);
+  await evaluate(`document.querySelector('#docked-sidebar > span').innerHTML = '<div data-sidebar-navigation-root><div data-slate-sidebar-content></div></div>'`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
+  assert.deepEqual(await evaluate(`(() => {
+    const panel = document.querySelector('[data-slate-sidebar-content]');
+    const css = getComputedStyle(panel);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.fillStyle = css.backgroundColor;
+    canvas.fillRect(0, 0, 1, 1);
+    return [getComputedStyle(document.getElementById('docked-sidebar')).backdropFilter,
+      css.backdropFilter, canvas.getImageData(0, 0, 1, 1).data[3] >= 234];
+  })()`), ["none", "blur(18px) saturate(1.12)", true]);
+  const floatingReading = await evaluate(`(() => {
+    const fixture = document.createElement("div");
+    fixture.innerHTML = '<div data-placement="right" data-anchor-positioning class="bg-surface-elevated-secondary [--native-hover-card-width:21rem]" style="border-radius:12px"></div>' +
+      '<div data-placement="right" data-anchor-positioning class="bg-surface-elevated-secondary" style="position-anchor:--chat-preview-fixture;border-radius:12px"><span>会话标题</span></div>' +
+      '<div data-placement="right" data-anchor-positioning class="bg-surface-elevated-secondary" style="position-anchor:--unrelated-fixture"></div>' +
+      '<div data-pip-obstacle="quick-chat" data-state="open" role="region" style="border-radius:22px"><div data-floating-chat-surface></div></div>';
+    document.body.append(fixture);
+    const ctx = document.createElement("canvas").getContext("2d");
+    const swatches = [...fixture.children].map(el => {
+      const css = getComputedStyle(el);
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css.backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return { radius: css.borderRadius, blurred: css.backdropFilter.includes("blur"), alpha: ctx.getImageData(0, 0, 1, 1).data[3] };
+    });
+    fixture.remove();
+    return swatches;
+  })()`);
+  const [projectPreview, chatPreview, unrelatedAnchor, quickChat] = floatingReading;
+  for (const [surface, radius] of [[projectPreview, "12px"], [chatPreview, "12px"], [quickChat, "22px"]]) {
+    assert.equal(surface.radius, radius);
+    assert.ok(surface.blurred && surface.alpha >= 239, JSON.stringify(surface));
+  }
+  assert.deepEqual(unrelatedAnchor, { radius: "0px", blurred: false, alpha: 0 });
+  await evaluate("document.getElementById('root').setAttribute('data-app-shell-responsive-sidebar','true')");
+  assert.deepEqual(await evaluate(sidebarTop), [originalSidebarTop, sidebarContentTop]);
+  await evaluate("document.getElementById('docked-sidebar').remove()");
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), "none");
+  const flatHeader = await screenPixel(745, 56);
+  assert.deepEqual(flatHeader, await screenPixel(758, 56));
+  assert.deepEqual(flatHeader, await screenPixel(758, 40));
+  assert.notDeepEqual(flatHeader, await screenPixel(758, 32));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'), '::after').boxShadow"), "none");
+  await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
+  const contrastOf = (checks, wallpaper) => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const pixel = (value) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = value;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const luminance = (rgb) => rgb.slice(0, 3).reduce((total, channel, i) => {
+      const c = channel / 255;
+      return total + [.2126, .7152, .0722][i] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+    }, 0);
+    return checks.map(([foreground, background, pseudo, backingPseudo]) => {
+      const ink = luminance(pixel(getComputedStyle(document.querySelector(foreground), pseudo).color));
+      const paper = pixel(getComputedStyle(document.querySelector(background), backingPseudo).backgroundColor);
+      const alpha = paper[3] / 255;
+      const surface = luminance(paper.slice(0, 3).map((c) => c * alpha + wallpaper * (1 - alpha)));
+      return (Math.max(ink, surface) + .05) / (Math.min(ink, surface) + .05);
+    });
+  };
+  const checks = [["#assistant p", "#assistant"], ["#assistant a", "#assistant"],
+    ["#user", "#user"], [".nav-label", "aside"], ["aside button", "aside"], ["#draft", "#composer"]];
+  const messagingFixture = `
+    <section id="messaging-fixture" class="messaging-root messaging-embedded">
+      <article class="message-row" data-message-id="assistant" data-dot-message>
+        <div id="pet-reply" class="message-bubble" style="background-color:rgb(180 180 180 / .05);color:white">
+          <div class="message-text"><div data-markdown-text-style="assistant-message" data-markdown-text-tone="inherit" style="color:white">
+            <p>Reply over mixed wallpaper</p><pre style="color:#222;background:#fff">Sample code</pre>
+          </div></div>
+        </div>
+      </article>
+      <article class="message-row self" data-message-id="user">
+        <div id="pet-user" class="message-bubble" style="background:#7c9cc3;color:white">
+          <div class="message-text"><div data-markdown-text-tone="inherit" style="color:white">User message</div></div>
+        </div>
+      </article>
+      <div class="timestamp-divider"><time id="pet-time">19:29</time></div>
+    </section>`;
+  await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(messagingFixture)})`);
+  const messagingChecks = [["#pet-reply p", "#pet-reply"], ["#pet-reply pre", "#pet-reply pre"],
+    ["#pet-user [data-markdown-text-tone]", "#pet-user"], ["#pet-time", "#pet-time"]];
+  const processFixture = `
+    <div id="process-fixture" data-turn-transcript>
+      <div id="process-window" data-turn-activity-window data-open="true">
+        <section id="process-history" data-history-section data-open="true">
+          <div data-transcript-key="draft"><p id="process-comment">查看现有实现</p></div>
+          <div data-local-conversation-item-target-ids><code id="process-command">node --check</code></div>
+          <div id="process-history-note" data-message-author-role="assistant">已核对结果</div>
+        </section>
+      </div>
+      <section id="process-tail" data-history-section data-open="true">准备验证</section>
+      <div id="process-live" data-live-response-surface>
+        <div class="group/activity-header"><span id="process-status" data-shimmer-visibility-root style="color:transparent">正在检查</span></div>
+      </div>
+      <div id="process-standalone" class="group/activity-header">运行了命令</div>
+      <div id="process-reply" data-local-conversation-final-assistant><div id="process-reply-text">检查已完成</div></div>
+    </div>`;
+  await evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(processFixture)})`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
+  const processChecks = [["#process-comment", "#process-window"], ["#process-command", "#process-window"],
+    ["#process-history-note", "#process-window"], ["#process-status", "#process-live"],
+    ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]];
+  assert.match(await evaluate("getComputedStyle(document.getElementById('process-window')).backdropFilter"), /blur/);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#process-live > div')).backdropFilter"), "none");
+  assert.deepEqual(await evaluate(`(() => {
+    const style = id => getComputedStyle(document.getElementById(id));
+    const bounds = id => document.getElementById(id).getBoundingClientRect();
+    const activity = style("process-window");
+    const tail = style("process-tail");
+    const frame = bounds("process-window");
+    return {
+      painted: ["process-window", "process-tail", "process-live", "process-standalone", "process-reply"].every(id =>
+        style(id).backgroundColor !== "rgba(0, 0, 0, 0)" && style(id).boxShadow === "none"),
+      nested: ["process-history", "process-history-note"].every(id => style(id).backgroundColor === "rgba(0, 0, 0, 0)"),
+      joined: activity.borderBottomLeftRadius === "0px" && tail.borderTopLeftRadius === "0px" &&
+        activity.borderTopLeftRadius !== "0px" && tail.borderBottomLeftRadius !== "0px" &&
+        Math.abs(frame.bottom - bounds("process-tail").top) < 1,
+      leftGutter: frame.left < bounds("process-fixture").left &&
+        Math.abs(bounds("process-history-note").left - bounds("process-fixture").left) < 1,
+      replyGutter: Math.abs(bounds("process-reply").left - frame.left) < 1 &&
+        Math.abs(bounds("process-reply").right - frame.right) < 1 &&
+        Math.abs(bounds("process-reply-text").left - bounds("process-fixture").left) < 1,
+      standaloneReply: style("assistant").boxShadow !== "none",
+    };
+  })()`), { painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  const nativeControlFixture = `
+    <div id="native-control-fixture">
+      <div>
+        <div id="mode-track" class="bg-background-mode-toggle-track"></div><div id="mode-indicator"></div>
+        <button id="mode-chat" class="text-mode-toggle-primary" aria-pressed="true">聊天</button>
+        <button id="mode-work" class="text-mode-toggle-inactive" aria-pressed="false">工作</button>
+      </div>
+      <div id="rename" class="codex-dialog text-default" role="dialog">
+        <h2>重命名聊天</h2>
+        <p class="text-codex-description">保持简短且易于识别</p>
+        <input class="bg-primary-soft text-default" value="示例聊天" placeholder="标题">
+        <button id="rename-cancel" class="bg-background-neutral-soft-alpha text-default">取消</button>
+        <button id="rename-save">保存</button>
+      </div>
+      <div id="turn-review" class="group/turn-diff-header text-default">
+        <button id="turn-undo" class="text-default" style="background:transparent">撤销</button>
+        <button id="review-changes" class="bg-background-neutral-soft-alpha" style="color:inherit">查看变更</button>
+        <button id="review-open" class="bg-background-neutral-soft-alpha" style="color:inherit" data-state="open">查看变更</button>
+      </div>
+      <div id="approval-card" data-codex-approval-surface="true" class="@container/approval-card bg-surface text-default"
+        style="border-radius:18px">
+        <h2>允许这项操作？</h2>
+        <p class="text-codex-description">此操作需要你的授权。</p>
+        <div id="approval-details" data-codex-approval-surface="true" class="bg-surface">
+          <code>工作区 · 只读</code>
+        </div>
+        <button class="bg-background-neutral-soft-alpha text-default">拒绝</button>
+        <button class="text-default">允许一次</button>
+      </div>
+      <div id="approval-group" data-codex-approval-surface="true" role="group">
+        <p class="text-secondary">请确认请求的权限。</p>
+      </div>
+      <div id="approval-dialog" class="@container/approval-card" role="dialog" aria-modal="false" data-state="open"
+        style="border-radius:12px">
+        <p class="text-codex-description">此操作需要确认。</p>
+      </div>
+    </div>`;
+  await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(nativeControlFixture)})`);
+  assert.deepEqual(await evaluate(`(() => {
+    const css = id => getComputedStyle(document.getElementById(id));
+    return ["approval-card", "approval-group", "approval-dialog", "approval-details"].map(id => {
+      const style = css(id);
+      return [style.backdropFilter.includes("blur"), style.borderRadius, style.backgroundColor === "rgba(0, 0, 0, 0)"];
+    });
+  })()`), [[true, "18px", false], [true, "12px", false], [true, "12px", false], [false, "0px", true]]);
+  const approvalChecks = [
+    ["#approval-card h2", "#approval-card"], ["#approval-card p", "#approval-card"],
+    ["#approval-details code", "#approval-card"],
+    ["#approval-card button:first-of-type", "#approval-card button:first-of-type"],
+    ["#approval-card button:last-of-type", "#approval-card"],
+    ["#approval-group p", "#approval-group"], ["#approval-dialog p", "#approval-dialog"],
+  ];
+  const nativeControlChecks = [
+    ["#mode-chat", "#mode-indicator"], ["#mode-work", "#mode-track"],
+    ["#rename h2", "#rename"], ["#rename p", "#rename"],
+    ["#rename input", "#rename input"], ["#rename input", "#rename input", "::placeholder"],
+    ["#rename-cancel", "#rename-cancel"], ["#rename-save", "#rename-save"],
+    ["#review-changes", "#review-changes"], ["#review-open", "#review-open"], ["#turn-undo", "#turn-review"],
+  ];
+  const featureFixture = `
+    <section id="feature-fixture" data-app-shell-main-content-layout="default">
+      <div data-app-shell-inline-page-header="true">
+        <div id="feature-description" class="text-secondary">Browse your workspace</div>
+        <button id="feature-expand" class="text-codex-description" style="background:transparent">Show more</button>
+        <input id="feature-search" class="text-default bg-primary-soft" value="Project" placeholder="Search">
+      </div>
+      <div id="feature-fade" aria-hidden="true" style="background-image:linear-gradient(black,transparent)"
+        class="pointer-events-none absolute inset-x-0 top-0 z-20 bg-[image:var(--app-shell-content-fade,inherit)]"></div>
+    </section>`;
+  await evaluate(`document.querySelector("main").insertAdjacentHTML("beforeend", ${JSON.stringify(featureFixture)})`);
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('feature-fade')).backgroundImage"), "none");
+  const featureChecks = [
+    ["#feature-description", "#feature-fixture", null, "::before"],
+    ["#feature-expand", "#feature-fixture", null, "::before"],
+    ["#feature-search", "#feature-search"], ["#feature-search", "#feature-search", "::placeholder"],
+  ];
+  const structuredFixture = `
+    <div id="structured-fixture" data-markdown-text-style="assistant-message">
+      <div id="structured" data-theme="light"><div data-dil-response>
+        <h2 id="structured-heading" data-d-text-flow data-d-component="title">Heading</h2>
+        <p id="structured-paragraph" data-d-text-flow data-d-component="text">Prose <strong>emphasis</strong> <a href="#">link</a></p>
+        <ul id="structured-list" data-d-component="list"><li>Item</li></ul>
+        <div data-d-component="table"><table id="structured-table" style="width:calc(100% + 32px)">
+          <tbody><tr><th id="structured-table-heading" data-d-component="table-cell">Header</th>
+          <td id="structured-cell" data-d-component="table-cell">Entry</td></tr></tbody>
+        </table></div>
+        <div id="structured-box" data-d-component="box" style="--smoothing-background-color:#f7f8fa">
+          <h2 data-d-text-flow style="color:#2563eb">Tinted box
+            <span data-d-text-flow="run" data-d-stream-run style="--d-stream-ink:#2563eb">heading</span>
+          </h2>
+        </div>
+        <div id="structured-card" data-d-component="card"><p data-d-text-flow>Quiz option</p></div>
+        <div id="structured-badge" data-d-component="badge"><strong data-d-text-flow>Label</strong> <span data-d-text-flow>Counter</span></div>
+        <div id="structured-progress" data-d-component="badge" data-variant="soft">0/4</div>
+        <div id="structured-radio-group" data-d-component="radio-group" role="radiogroup">
+          <div data-d-component="radio"><label id="structured-quiz-label">
+            <button id="structured-radio" role="radio" aria-checked="false"></button>Option
+          </label></div>
+        </div>
+        <button id="structured-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" disabled>Submit</button>
+        <div data-d-component="math"><span class="katex"><span id="structured-formula" class="base">2 + 2</span></span></div>
+      </div></div>
+    </div>`;
+  await evaluate(`(() => {
+    const assistant = document.getElementById("assistant");
+    assistant.style.width = "calc(100% - 64px)";
+    assistant.insertAdjacentHTML("beforeend", ${JSON.stringify(structuredFixture)});
+  })()`);
+  const structuredChecks = ["#structured-heading", "#structured-paragraph", "#structured-paragraph strong",
+    "#structured-paragraph a", "#structured-list li", "#structured-quiz-label", "#structured-formula"].map(selector => [selector, "#assistant"]);
+  structuredChecks.push(["#structured-box h2", "#structured-box"], ["#structured-box span", "#structured-box"],
+    ["#structured-card p", "#structured-card"], ["#structured-badge span", "#structured-badge"],
+    ["#structured-badge strong", "#structured-badge"], ["#structured-progress", "#structured-progress"],
+    ["#structured-table-heading", "#structured-table"], ["#structured-cell", "#structured-table"],
+    ["#structured-submit", "#structured-submit"]);
+  for (const [index, [native, palette, color]] of [
+    ["dark", "light", "#fdfdfd"], ["light", "dark", "#090909"],
+    ["dark", "light", "#a2eec2"], ["light", "dark", "#9c2820"],
+  ].entries()) {
+    const wallpaper = await makePayload(`auto-${index}`, "bg.png", Buffer.from(await picture(color), "base64"));
+    await evaluate(`document.documentElement.dataset.theme = '${native}';
+      document.getElementById('structured').dataset.theme = '${native}'`);
+    await applyToSession(session, wallpaper);
+    await evaluate(`(async () => {
+      ${active}.setStudioPaletteMode(0);
+      ${active}.setWallpaperPresentation({ opacity: 1, framing: null, transparency: 100 }, true);
+      for (let i = 0; i < 40 && !${active}.analysis; i++) await new Promise(r => setTimeout(r, 25));
+    })()`);
+    assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), palette);
+    assert.equal(await evaluate("document.documentElement.dataset.theme"), native);
+    const themedChecks = [...checks, ...structuredChecks, ["#send", "#send"], ["#send-active", "#send-active"],
+      ["#settings", "#settings"], ["#settings-description", "#settings"], ["#settings-dropdown", "#settings-dropdown"],
+      ["#settings-input", "#settings-input", "::placeholder"]];
+    const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(themedChecks)}, ${palette === "light" ? 0 : 255})`);
+    assert.ok(ratios.every((ratio) => ratio >= 4.5), `${palette} palette contrast: ${ratios}`);
+    const [radioContrast] = await evaluate(`(${contrastOf})([["#structured-radio", "#assistant"]], ${palette === "light" ? 0 : 255})`);
+    assert.ok(radioContrast >= 3, `The radio outline has ${radioContrast} contrast`);
+    assert.equal(await evaluate(`(() => {
+      const table = document.getElementById("structured-table");
+      const outside = table.getBoundingClientRect().right > document.getElementById("assistant").getBoundingClientRect().right;
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = getComputedStyle(table).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return outside && ctx.getImageData(0, 0, 1, 1).data[3] === 255;
+    })()`), true, "The table backing follows the cells beyond the message");
+    assert.equal(await evaluate("document.getElementById('structured-submit').disabled"), true);
+    const nativeRatios = await evaluate(`(${contrastOf})(${JSON.stringify(nativeControlChecks)}, ${palette === "light" ? 0 : 255})`);
+    assert.ok(nativeRatios.every((ratio) => ratio >= 4.5), `${palette} native control contrast: ${nativeRatios}`);
+    const featureRatios = await evaluate(`(${contrastOf})(${JSON.stringify(featureChecks)}, ${palette === "light" ? 0 : 255})`);
+    for (const backdrop of [0, 255]) {
+      const messagingRatios = await evaluate(`(${contrastOf})(${JSON.stringify([...messagingChecks, ...processChecks])}, ${backdrop})`);
+      assert.ok(messagingRatios.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, messagingRatios }));
+      const approvalRatios = await evaluate(`(${contrastOf})(${JSON.stringify(approvalChecks)}, ${backdrop})`);
+      assert.ok(approvalRatios.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, approvalRatios }));
+    }
+    assert.ok(featureRatios.every((ratio) => ratio >= 4.5), `${palette} feature page contrast: ${featureRatios}`);
+    await evaluate(`${active}.setStudioPaletteMode(1)`);
+    assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-palette')"), false);
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
+      native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('root')).color"),
+      native === "dark" ? "rgb(255, 255, 255)" : "rgb(16, 16, 16)");
+  }
+  await evaluate(`document.getElementById("structured-fixture").remove();
+    document.getElementById("messaging-fixture").remove();
+    document.getElementById("process-fixture").remove();
+    document.getElementById("assistant").style.removeProperty("width")`);
+  const appliedColors = [];
+  for (const wallpaper of [blue, blueAlt]) {
+    await applyToSession(session, wallpaper);
+    appliedColors.push(await evaluate(`(async () => {
+      ${active}.setStudioPaletteMode(0);
+      for (let i = 0; i < 40 && !${active}.analysis; i++) await new Promise(r => setTimeout(r, 25));
+      return {
+        shell: document.documentElement.dataset.dreamWallpaperPalette,
+        colors: ["#composer", "aside", "aside button", "#send", "#popup", "#settings"].map(selector => {
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        }),
+        text: getComputedStyle(document.getElementById("root")).color,
+      };
+    })()`));
+    session.studioPayload = wallpaper;
+  }
+  assert.deepEqual(appliedColors.map(({ shell }) => shell), ["dark", "dark"]);
+  for (const [[red1, , blue1], [red2, , blue2]] of appliedColors[0].colors.map((color, index) => [color, appliedColors[1].colors[index]])) {
+    assert.ok(blue1 > red1 + 10 && red2 > blue2 + 10, JSON.stringify(appliedColors));
+  }
+  assert.notEqual(appliedColors[0].text, appliedColors[1].text);
+  assert.equal(await evaluate("window.draftMarker === document.getElementById('draft')"), true);
+  const homeFixture = `
+    <div id="home-readability-fixture" role="main">
+      <span data-testid="home-icon"></span>
+      <div class="heading-xl"><span id="home-greeting" class="group/title text-default">What are we building?</span></div>
+      <button id="home-project" class="text-default" data-composer-navigation-target="workspace-project">Project</button>
+      <button id="home-permissions" data-composer-navigation-target="permissions"><span class="text-warning">Full access</span></button>
+    </div>`;
+  await evaluate(`document.querySelector("main").insertAdjacentHTML("beforeend", ${JSON.stringify(homeFixture)})`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
+  const homeChecks = [
+    ["#home-greeting", "#home-greeting"],
+    ["#home-project", "#home-project"],
+    ["#home-permissions span", "#home-permissions"],
+  ];
+  for (const [mode, shell] of [[2, "light"], [3, "dark"]]) {
+    await evaluate(`${active}.setStudioPaletteMode(${mode})`);
+    assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), shell);
+    assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), true);
+    const ratios = await evaluate(`(${contrastOf})(${JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...featureChecks, ...homeChecks])}, ${shell === "light" ? 0 : 255})`);
+    assert.ok(ratios.every((ratio) => ratio >= 4.5), `Fixed ${shell} color contrast: ${ratios}`);
+  }
+  await evaluate(`${active}.setStudioPaletteMode(1)`);
+  assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), false);
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('send')).backgroundColor"), "rgb(255, 255, 255)");
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('mode-track')).backgroundColor"), "rgb(246, 246, 246)");
+  await evaluate("document.getElementById('native-control-fixture').remove()");
+  await evaluate("document.getElementById('home-readability-fixture').remove()");
+  await evaluate(`(() => {
+    const frame = document.getElementById("root");
+    const automation = document.createElement("button");
+    automation.setAttribute("data-sidebar-destination", "builtin:automations");
+    automation.setAttribute("data-selected", "");
+    frame.prepend(automation);
+    document.querySelector("[data-app-shell-inline-page-header]").removeAttribute("data-app-shell-inline-page-header");
+  })()`);
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('feature-fixture'), '::before').content"), '""');
+  await evaluate("document.getElementById('feature-fixture').setAttribute('data-app-shell-workspace-layout', 'split')");
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('feature-fixture'), '::before').content"), "none");
+  await evaluate("document.getElementById('feature-fixture').remove();document.querySelector('[data-sidebar-destination=\\'builtin:automations\\']').remove()");
+  const themed = await makePayload("full-appearance", "bg.png", Buffer.from(await picture("#56c452"), "base64"),
+    { opacity: 0.5 }, { ui: "full" });
+  await applyToSession(session, themed);
+  assert.ok(await evaluate(`(() => {
+    const art = document.documentElement.style.getPropertyValue("--dream-skin-art");
+    return art.startsWith("-webkit-cross-fade") && CSS.supports("background-image", art);
+  })()`));
+  await applyToSession(session, blueAlt);
+  // Two 1×1 frames with a looping GIF animation. Sample rendered pixels
+  // rather than assuming an accepted image URL animated.
+  const gif = Buffer.from("47494638396101000100800000ff00000000ff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000100010000020244010021f904000a0000002c00000000010001000002024c01003b", "hex");
+  const animated = await makePayload("animated-image", "bg.gif", gif);
+  await applyToSession(session, animated);
+  const frames = new Set();
+  for (let n = 0; n < 8 && frames.size < 2; n++) {
+    frames.add((await screenPixel()).join(","));
+    await new Promise((ready) => setTimeout(ready, 65));
+  }
+  assert.equal(frames.size, 2, "The wallpaper should keep the GIF's animation");
+  await applyToSession(session, blueAlt);
+  await assert.rejects(() => applyToSession(session, {
+    ...blue, artDataUrl: "data:image/png;base64,eA==",
+  }), /wallpaper could not be decoded/);
+  assert.equal(await evaluate(`${active}.themeId`), "blue-alt");
+  // Synthetic 64x36 VP8 test pattern, generated with FFmpeg testsrc2 (no user media).
+  const video = await readFile(resolve("windows/tests/fixtures/studio-color-bars.webm"));
+  const moving = await makePayload("moving", "bg.webm", video, { type: "video" });
+  const badVideo = await makePayload("bad-video", "bg.webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), { type: "video" });
+  await applyToSession(session, moving);
+  assert.equal(await evaluate(`${active}.themeId`), "moving");
+  assert.match(await evaluate(`${active}.mediaUrl`), /^blob:/);
+  assert.ok(await evaluate(`(async () => {
+    const renderer = ${active};
+    renderer.setStudioPaletteMode(0);
+    for (let i = 0; i < 40 && !renderer.analysis; i++) await new Promise(r => setTimeout(r, 25));
+    return renderer.analysis?.accentRgb && document.documentElement.hasAttribute('data-dream-wallpaper-colors');
+  })()`), "The decoded video frame should supply a wallpaper palette");
+  const videoBefore = await evaluate(`${active}.mediaUrl`);
+  const zoomed = { ...moving, revision: "video-zoom-test", theme: { ...moving.theme,
+    wallpaperFraming: { mode: "cover", zoom: 2, x: 0.25, y: 0.65 } } };
+  await setWallpaperPresentationOnSession(session, zoomed);
+  assert.equal(await evaluate(`${active}.mediaUrl`), videoBefore);
+  assert.ok(await evaluate(`(() => {
+    const movie = document.getElementById('codex-dream-skin-media');
+    const transform = new DOMMatrix(getComputedStyle(movie).transform);
+    return Math.abs(transform.a - 2) < .01 && Math.abs(transform.d - 2) < .01 && transform.e > 0 && transform.f < 0;
+  })()`));
+  await assert.rejects(() => applyToSession(session, badVideo), /rejected the completed video/);
+  assert.equal(await evaluate(`${active}.themeId`), "moving");
+
+  const preferencePath = join(fixtureStore, "paused");
+  const preference = await readStudioPreferences(preferencePath);
+  const previewPreferences = { ...preference, reveal: 100, transparency: null, framing: null };
+  const appearanceSource = await readFile(resolve("windows/assets/studio-appearance.js"), "utf8");
+  assert.equal(await mountControls(session, appearanceSource, previewPreferences), true);
+  assert.equal(await evaluate("document.querySelector('[data-codex-skin-studio]').parentElement.id"), "legacy-actions");
+  await evaluate("document.getElementById('native-menu').style.display = 'flex'");
+  assert.equal(await readControlAction(session), null, "Replace the fallback when Codex creates its application menu");
+  assert.equal(await mountControls(session, appearanceSource, previewPreferences), true);
+  assert.deepEqual(await evaluate(`Array.from(document.getElementById('native-menu').children,
+    node => node.shadowRoot?.querySelector('.trigger')?.textContent ?? node.textContent)`),
+  ["文件", "编辑", "视图", "外观", "帮助"]);
+  assert.equal(await evaluate("document.querySelectorAll('[data-codex-skin-studio]').length"), 1);
+  const addNativeToolbar = () => {
+    const controls = document.createElement("div");
+    controls.setAttribute("data-app-shell-header-slot", "end");
+    controls.style.cssText = "position:absolute;inset:0 0 0 auto;display:flex;align-items:center;gap:4px;--color-background-secondary-ghost-hover:rgba(120,140,180,.19)";
+    controls.innerHTML = `
+      <style>
+        #workspace-layout-toggle { display:grid;place-items:center;width:32px;height:32px;padding:0;
+          border:1px solid transparent;border-radius:9999px;color:var(--color-text);background:transparent }
+        #workspace-layout-toggle:is(:hover,[aria-pressed="true"]) { background:var(--color-background-secondary-ghost-hover) }
+      </style>
+      <button aria-label="摘要">摘要</button>
+      <button id="workspace-layout-toggle" data-app-shell-workspace-layout-toggle="main" aria-label="显示标签页" aria-pressed="false">
+        <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12h-12z"/></svg>
+      </button>`;
+    document.querySelector("[data-app-shell-titlebar]").append(controls);
+  };
+  await evaluate(`(() => {
+    document.querySelector('aside').style.cssText = 'position:fixed;inset:36px auto 0 0;width:min(350px, 42vw);z-index:2147483647';
+    const row = document.createElement('div');
+    row.setAttribute('data-app-shell-tab-row', 'true');
+    row.style.cssText = 'position:fixed;left:50%;right:0;top:36px;height:36px;display:flex;align-items:center';
+    const focusArea = document.createElement('div');
+    focusArea.style.cssText = 'display:flex;flex:1;min-width:0;align-items:center';
+    const strip = document.createElement('div');
+    strip.setAttribute('data-app-shell-tab-strip-controller', 'true');
+    strip.style.cssText = 'display:flex;min-width:0;overflow:hidden';
+    const nativeTab = document.createElement('button');
+    nativeTab.textContent = '新标签页';
+    nativeTab.id = 'native-tab';
+    nativeTab.style.minWidth = '144px';
+    strip.appendChild(nativeTab);
+    focusArea.appendChild(strip);
+    const trailing = document.createElement('button');
+    trailing.id = 'native-window-control';
+    trailing.style.cssText = 'width:72px;flex:none';
+    trailing.textContent = '窗口';
+    row.append(focusArea, trailing);
+    const pane = document.createElement('div');
+    pane.setAttribute('data-app-shell-tab-panel-controller', 'right');
+    pane.style.cssText = 'position:fixed;left:50%;right:0;top:72px;bottom:0';
+    pane.innerHTML = '<div data-new-tab-scroll-root><div id="launcher"><div data-menu-overlay-surface>' +
+      '<input data-browser-sidebar-address-input placeholder="Search" style="color:var(--color-text);background:var(--color-background-viewer-control,#262626)"></div></div></div>';
+    document.getElementById('root').append(row, pane);
+    (${addNativeToolbar})();
+  })()`);
+  await updateControls(session, previewPreferences, true);
+  await evaluate(`(async () => {
+    for (let i = 0; i < 40 && !getComputedStyle(document.getElementById('launcher'))
+      .getPropertyValue('--ds-launcher-surface'); i++) await new Promise(r => setTimeout(r, 25));
+  })()`);
+  for (const mode of [2, 3]) {
+    await evaluate(`${active}.setStudioPaletteMode(${mode})`);
+    const ratios = await evaluate(`(${contrastOf})([["#launcher", "#launcher"],
+      ["#launcher input", "#launcher input", "::placeholder"]], ${mode === 2 ? 0 : 255})`);
+    const swatches = await evaluate(`Array.from(document.querySelectorAll('#root, #launcher, #launcher input'),
+      node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor,
+        node.matches('input') && getComputedStyle(node, '::placeholder').color])`);
+    assert.ok(ratios.every((ratio) => ratio >= 4.5), `Right launcher contrast in mode ${mode}: ${ratios} ${JSON.stringify(swatches)}`);
+  }
+  const dock = `document.querySelector('[data-codex-skin-studio-dock]').shadowRoot.querySelector('button')`;
+  const measureToolbar = `(() => {
+    const read = (button) => {
+      const style = getComputedStyle(button);
+      const rect = button.getBoundingClientRect();
+      const icon = button.querySelector("svg").getBoundingClientRect();
+      return [rect.width, rect.height, icon.width, icon.height, style.borderRadius, style.color, style.backgroundColor];
+    };
+    return [read(${dock}), read(document.getElementById("workspace-layout-toggle"))];
+  })()`;
+  await command("Emulation.setDeviceMetricsOverride", { width: 470, height: 520, deviceScaleFactor: 1.25, mobile: false });
+  const triggerBox = await evaluate(`${dock}.getBoundingClientRect().toJSON()`);
+  assert.ok(await evaluate(`(() => {
+    const host = ${dock}.getRootNode().host;
+    const box = host.getBoundingClientRect();
+    const toggle = document.getElementById('workspace-layout-toggle');
+    const trailing = toggle.getBoundingClientRect();
+    return host.nextElementSibling === toggle && box.right <= trailing.left &&
+      Math.abs(box.top + box.height / 2 - trailing.top - trailing.height / 2) < 1 &&
+      ${dock}.getAttribute('aria-label') === '壁纸工作区' && !!${dock}.querySelector('svg');
+  })()`), "The wallpaper icon aligns with the native titlebar actions");
+  const [wallpaperButton, nativeButton] = await evaluate(measureToolbar);
+  assert.deepEqual(wallpaperButton, nativeButton, "The wallpaper button uses the native size, icon size, radius and color");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved",
+    x: triggerBox.left + triggerBox.width / 2, y: triggerBox.top + triggerBox.height / 2 });
+  await evaluate("new Promise(resolve => setTimeout(resolve, 460))");
+  assert.deepEqual(await evaluate(`(() => {
+    const button = ${dock};
+    const hint = button.nextElementSibling;
+    const box = button.getBoundingClientRect();
+    const tip = hint.getBoundingClientRect();
+    return [hint.matches(':popover-open'), hint.textContent, getComputedStyle(button).borderRadius,
+      tip.bottom < box.top, Math.abs(tip.x + tip.width / 2 - box.x - box.width / 2) < 1,
+      getComputedStyle(hint).pointerEvents];
+  })()`), [true, "壁纸工作区", "9999px", true, true, "none"]);
+  const [hoverButton] = await evaluate(measureToolbar);
+  await evaluate("document.getElementById('workspace-layout-toggle').setAttribute('aria-pressed', 'true')");
+  const [, selectedNative] = await evaluate(measureToolbar);
+  assert.deepEqual(hoverButton, selectedNative, "The wallpaper hover fill matches the native active fill");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 240, y: 98 });
+  assert.equal(await evaluate(`${dock}.nextElementSibling.matches(':popover-open')`), false);
+  await command("Input.dispatchMouseEvent", { type: "mousePressed",
+    x: triggerBox.left + triggerBox.width / 2, y: triggerBox.top + triggerBox.height / 2, button: "left", clickCount: 1 });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased",
+    x: triggerBox.left + triggerBox.width / 2, y: triggerBox.top + triggerBox.height / 2, button: "left", clickCount: 1 });
+  assert.deepEqual(await evaluate(`(() => {
+    const panel = ${root}.querySelector('.settings');
+    const pane = document.querySelector('[data-app-shell-tab-panel-controller="right"]');
+    const box = panel.getBoundingClientRect();
+    return { open: panel.matches(':popover-open'), fits: box.left === pane.offsetLeft && box.width === pane.offsetWidth,
+      selected: ${dock}.getAttribute('aria-pressed'), nativeTab: !!document.getElementById('native-tab') };
+  })()`), { open: true, fits: true, selected: "true", nativeTab: true });
+  assert.deepEqual((await evaluate(measureToolbar))[0], selectedNative, "The open wallpaper button uses the native active fill");
+  const selectedTab = `${root}.querySelector('[role=tab][aria-selected=true]').textContent`;
+  const workspaceHeaderOrder = `[...${root}.querySelector('.dock-content').children].slice(0, 3).map(node => node.className)`;
+  assert.deepEqual(await evaluate(workspaceHeaderOrder), ["dock-heading", "studio-bar", "studio-tabs"]);
+  await checkPanelName("壁纸设置");
+  assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('[role=tab]')].map(tab => tab.textContent)`),
+    ["播放", "外观", "收藏", "壁纸库"]);
+  assert.equal(await evaluate(selectedTab), "播放");
+  assert.equal(await evaluate(`(() => {
+    const fps = ${root}.querySelector('[data-setting="scene-fps"]');
+    const panel = fps.closest('[role=tabpanel]');
+    return [...panel.children].findIndex(group => group.contains(fps));
+  })()`), 1, "Scene FPS is in the second playback section");
+  const measureWorkspaceGlass = `(() => {
+    const panel = ${root}.querySelector('.settings');
+    const material = getComputedStyle(panel);
+    const group = getComputedStyle(panel.querySelector('.studio-controls-group'));
+    return { layered: material.backgroundImage.startsWith('linear-gradient'),
+      opaque: material.backgroundImage === 'none' && /^rgb\\(/.test(material.backgroundColor),
+      filter: material.backdropFilter, readingSurface: group.backgroundColor !== 'rgba(0, 0, 0, 0)' };
+  })()`;
+  await updateControls(session, { ...previewPreferences, glass: { ...previewPreferences.glass, enabled: true } }, true);
+  const material = await evaluate(measureWorkspaceGlass);
+  assert.equal(material.layered, true);
+  assert.equal(material.readingSurface, true);
+  assert.match(material.filter, /blur\(/);
+  await screenshot("workspace-playback-glass.png");
+  await updateControls(session, { ...previewPreferences, glass: { ...previewPreferences.glass, enabled: false } }, true);
+  assert.deepEqual(await evaluate(measureWorkspaceGlass), {
+    layered: false, opaque: true, filter: "none", readingSurface: true,
+  });
+  await updateControls(session, previewPreferences, true);
+  await evaluate("document.getElementById('workspace-layout-toggle').setAttribute('aria-pressed', 'false')");
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "list" } });
+  const favoritesId = "studio-favorites";
+  const favorites = { id: favoritesId, name: "收藏", wallpaperIds: [], intervalMinutes: 5, shuffle: false };
+  const normalList = { id: "ordinary", name: "日常", wallpaperIds: ["fixture-other"], intervalMinutes: 10, shuffle: false };
+  const fixtureScene = { id: "fixture-scene", title: "Clock scene", type: "场景", canFavorite: true, favorite: false };
+  await finishStudioWorkspace(session, {
+    current: fixtureScene, favoritePlaylist: favorites, favoriteRotating: false,
+    items: [{ id: "fixture-scene", type: "scene", title: "Clock scene", canApply: true },
+      { id: "fixture-other", type: "picture", title: "Another wallpaper", canApply: true }],
+    lists: [normalList], selected: "ordinary", rotating: true, imported: [],
+  });
+  const visibleIds = `[...${root}.querySelectorAll('.studio-tile')].map(tile => tile.dataset.id)`;
+  assert.deepEqual(await evaluate(visibleIds), ["fixture-other"]);
+  for (const [id, expected] of [["", ["fixture-scene", "fixture-other"]], ["ordinary", ["fixture-other"]]]) {
+    await evaluate(`(() => {
+      const select = ${root}.querySelector('[aria-label="图库播放列表"]');
+      select.value = ${JSON.stringify(id)};
+      select.dispatchEvent(new Event('change'));
+    })()`);
+    assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "select", id } });
+    await finishStudioWorkspace(session, { selected: id || null, rotating: Boolean(id) });
+    assert.deepEqual(await evaluate(visibleIds), expected);
+  }
+  await evaluate(`${root}.querySelector('#studio-tab-library').click()`);
+  await evaluate(`${root}.querySelector('[data-id="fixture-other"]').focus()`);
+  await new Promise((ready) => setTimeout(ready, 450));
+  assert.deepEqual(await readControlAction(session), { action: null, hint: { id: "fixture-other" } },
+    "Keyboard focus hints the target without occupying the workspace request");
+  await evaluate(`${root}.querySelector('#studio-tab-play').focus()`);
+  await new Promise((ready) => setTimeout(ready, 30));
+  assert.deepEqual(await readControlAction(session), { action: null, hint: { id: null } });
+  await evaluate(`${root}.querySelector('[aria-label="收藏当前壁纸"]').click()`);
+  assert.deepEqual(await readControlAction(session), {
+    action: null, workspace: { operation: "favorite", id: "fixture-scene", enabled: true },
+  });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, favorite: true },
+    favoritePlaylist: { ...favorites, wallpaperIds: ["fixture-scene"] } });
+  await evaluate(`[...${root}.querySelectorAll('[role=tab]')].find(tab => tab.textContent === '收藏').click()`);
+  assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.studio-tile')].map(tile => tile.dataset.id)`), ["fixture-scene"]);
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${root};
+    const panel = root.querySelector('.settings');
+    const form = root.querySelector('[aria-label="收藏轮播"]');
+    const center = ({ top, height }) => top + height / 2;
+    const aligned = [...form.querySelectorAll('label')].every(label => {
+      const range = document.createRange();
+      const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+      range.selectNodeContents(text);
+      return Math.abs(center(range.getBoundingClientRect()) - center(label.querySelector('input').getBoundingClientRect())) < 2;
+    });
+    const corners = getComputedStyle(panel);
+    return [aligned, parseFloat(corners.borderTopLeftRadius) > 0, parseFloat(corners.borderBottomLeftRadius) > 0,
+      corners.borderTopRightRadius, corners.borderBottomRightRadius];
+  })()`), [true, true, true, "0px", "0px"]);
+  for (const [width, dpi] of [[380, 1], [380, 1.25], [419, 1.25], [470, 1.5], [525, 1.75],
+    [380, 2], [601, 2], [711, 2.25], [867, 2.5], [380, 3], [1024, 3]]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height: 520, deviceScaleFactor: dpi, mobile: false });
+    for (const scale of [85, 100, 115, 130, 150]) {
+      const result = await evaluate(`(async () => {
+        const root = ${root};
+        root.host.setAttribute('data-studio-scale', '${scale}');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const [panel, native] = [root.querySelector('.settings'), document.querySelector('[data-app-shell-tab-panel-controller=right]')];
+        const panelRect = panel.getBoundingClientRect(), nativeRect = native.getBoundingClientRect();
+        const error = Math.max(...['top','left','right','bottom'].map(edge => Math.abs(panelRect[edge] - nativeRect[edge])));
+        const controls = [...root.querySelectorAll('.studio-tabs, .studio-bar, .studio-list-tools, .studio-filters')];
+        const overflow = controls.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className);
+        const button = ${dock}.getBoundingClientRect();
+        const toggle = document.getElementById('workspace-layout-toggle').getBoundingClientRect();
+        return { error, overflow, center: Math.abs(button.top + button.height / 2 - toggle.top - toggle.height / 2),
+          height: Math.abs(button.height - toggle.height), overlap: button.right > toggle.left };
+      })()`);
+      assert.deepEqual(result, { error: 0, overflow: [], center: 0, height: 0, overlap: false },
+        `Alignment at width ${width}, DPI ${dpi}, workspace scale ${scale}%`);
+    }
+  }
+  await command("Emulation.setDeviceMetricsOverride", { width: 470, height: 520, deviceScaleFactor: 1.25, mobile: false });
+  await evaluate(`${root}.host.setAttribute('data-studio-scale', '100')`);
+  // Codex's View menu uses CSS zoom inside the renderer, independently of DPR.
+  await command("Emulation.setDeviceMetricsOverride", { width: 1100, height: 660, deviceScaleFactor: 1.25, mobile: false });
+  await updateControls(session, previewPreferences, true);
+  assert.deepEqual(await evaluate(`(async () => {
+    ${active}.setStudioGlass({ enabled:true, sidebar:true, titlebar:true, blur:15, gloss:90 });
+    const frame = document.getElementById('root');
+    const shellStyle = document.documentElement.style;
+    shellStyle.setProperty('--codex-window-zoom', '1');
+    frame.style.zoom = 'var(--codex-window-zoom)';
+    const failures = [];
+    const levels = Array.from({length:26}, (_, i) => (i + 5) / 10);
+    for (const zoom of [...levels, ...levels.slice().reverse(), 1.1, 1.2, 1.1, 1.2, 1]) {
+      shellStyle.setProperty('--codex-window-zoom', String(zoom));
+      // Observe the same DOM change Codex makes, without a resize event, a
+      // control refresh, or a frame of settling time to mask stale geometry.
+      await Promise.resolve();
+      const panel = ${root}.querySelector('.settings').getBoundingClientRect();
+      const target = document.querySelector('[data-app-shell-tab-panel-controller=right]').getBoundingClientRect();
+      const titlebar = document.querySelector('[data-app-shell-titlebar]').getBoundingClientRect();
+      const size = getComputedStyle(frame, '::before');
+      const [leftEdge] = [...size.clipPath.matchAll(/(-?[\\d.]+)px 100%/g)].slice(-1);
+      const button = ${dock}.getBoundingClientRect();
+      const toggle = document.getElementById('workspace-layout-toggle').getBoundingClientRect();
+      const checks = [Math.abs(parseFloat(size.height) * frame.currentCSSZoom - titlebar.bottom) < 1,
+        !!leftEdge && Math.abs(Number(leftEdge[1]) * frame.currentCSSZoom - titlebar.left) < 1,
+        ['left','top','right','bottom'].every(edge => Math.abs(panel[edge] - target[edge]) < 1),
+        Math.abs(button.height - toggle.height) < .1];
+      if (!checks.every(Boolean)) failures.push({ zoom, checks });
+    }
+    return failures;
+  })()`), [], "Every zoom mutation aligns the glass, dock and icon in the same rendering cycle");
+  await evaluate("document.getElementById('root').style.removeProperty('zoom'); document.documentElement.style.removeProperty('--codex-window-zoom'); window.dispatchEvent(new Event('resize'))");
+  await command("Emulation.setDeviceMetricsOverride", { width: 470, height: 520, deviceScaleFactor: 1.25, mobile: false });
+  await updateControls(session, previewPreferences, true);
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${root};
+    return { ordinary: root.querySelector('[aria-label="播放列表"]').value,
+      ordinaryRotating: [...root.querySelectorAll('label')].find(label => label.textContent === '自动轮播').querySelector('input').checked,
+      favoriteRotating: root.querySelector('[aria-label="收藏自动轮播"]').checked,
+      ordinaryOptions: [...root.querySelector('[aria-label="播放列表"]').options].map(option => option.value) };
+  })()`), { ordinary: "ordinary", ordinaryRotating: true, favoriteRotating: false, ordinaryOptions: ["", "ordinary"] },
+  "Opening favorites leaves the regular playlist and its rotation untouched");
+  await evaluate(`${root}.querySelector('[aria-label="收藏自动轮播"]').click()`);
+  assert.deepEqual(await readControlAction(session), {
+    action: null, workspace: { operation: "favorite-auto", enabled: true },
+  });
+  await finishStudioWorkspace(session, { favoriteRotating: true });
+  assert.equal(await evaluate(`[...${root}.querySelectorAll('label')].find(label => label.textContent === '自动轮播').querySelector('input').checked`), true);
+  await evaluate(`(() => {
+    const form = ${root}.querySelector('[aria-label="收藏轮播"]');
+    form.querySelector('[aria-label="收藏切换间隔（分钟）"]').value = '12';
+    form.querySelector('[aria-label="收藏播放顺序"]').value = 'true';
+    form.requestSubmit();
+  })()`);
+  assert.deepEqual(await readControlAction(session), {
+    action: null, workspace: { operation: "favorite-playback", minutes: 12, shuffle: true },
+  });
+  await finishStudioWorkspace(session, { favoritePlaylist: {
+    ...favorites, wallpaperIds: ["fixture-scene"], intervalMinutes: 12, shuffle: true,
+  } });
+  await evaluate(`${root}.querySelector('[aria-label="收藏下一张"]').click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "favorite-next" } });
+  await finishStudioWorkspace(session, {});
+  await evaluate(`${root}.querySelector('[aria-label="取消收藏当前壁纸"]').click()`);
+  assert.deepEqual(await readControlAction(session), {
+    action: null, workspace: { operation: "favorite", id: "fixture-scene", enabled: false },
+  });
+  await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites, favoriteRotating: false });
+  assert.equal(await evaluate(`${root}.querySelectorAll('.studio-tile').length`), 0);
+  await evaluate(`[...${root}.querySelectorAll('[role=tab]')].find(tab => tab.textContent === '壁纸库').click()`);
+  const manyItems = Array.from({ length: 100 }, (_, index) => ({
+    id: `wallpaper-${index}`, type: "scene", title: `Wallpaper ${index}`, canApply: true, cover: false,
+  }));
+  await evaluate(`Array.from(${root}.querySelectorAll('.studio-bar button')).find(button => button.textContent === "刷新").click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
+  await finishStudioWorkspace(session, {
+    current: { id: "wallpaper-0", title: "Wallpaper 0", type: "场景" },
+    items: manyItems, lists: [], imported: [],
+  });
+  const quickNext = `${root}.querySelector('.studio-bar [aria-label="下一张壁纸"]')`;
+  await evaluate(`${quickNext}.click(); ${quickNext}.click()`);
+  assert.equal(await evaluate(`${quickNext}.disabled`), true);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await finishStudioWorkspace(session, { current: { id: "wallpaper-1", title: "Wallpaper 1", type: "场景" } });
+  assert.equal(await evaluate(`${root}.querySelector('.studio-current strong').textContent`), "Wallpaper 1");
+  assert.equal(await evaluate(`${quickNext}.disabled`), false);
+  const layouts = await evaluate(`(() => {
+    const root = ${root};
+    const grid = root.querySelector('.studio-grid');
+    const tiles = [...grid.querySelectorAll('.studio-tile')];
+    const hasOverlap = () => {
+      const a = tiles[0].getBoundingClientRect();
+      const b = tiles.find(tile => tile.getBoundingClientRect().top > a.top + 1)?.getBoundingClientRect();
+      return b && b.top < a.bottom - 1;
+    };
+    const rowsDoNotOverlap = !hasOverlap();
+    const stack = [...root.querySelectorAll('.studio-filters button')].find(button => button.textContent === '叠放');
+    const list = root.querySelector('[aria-label="切换列表和卡片视图"]');
+    stack.click();
+    const stacked = grid.hasAttribute('data-stack') && hasOverlap();
+    list.click();
+    const listed = grid.hasAttribute('data-list') && !grid.hasAttribute('data-stack');
+    list.click();
+    const returnedToCards = !grid.hasAttribute('data-list') && !grid.hasAttribute('data-stack') && !hasOverlap();
+    return { rowsDoNotOverlap, stacked: Boolean(stacked), listed, returnedToCards };
+  })()`);
+  assert.deepEqual(layouts, { rowsDoNotOverlap: true, stacked: true, listed: true, returnedToCards: true },
+    "The three gallery layouts have distinct, stable card geometry");
+  const beforeRefresh = await evaluate(`(() => {
+    const grid = ${root}.querySelector('.studio-grid');
+    const tile = grid.querySelector('.studio-tile');
+    window.studioPreservedTile = tile;
+    window.studioPreservedImage = tile.querySelector('img');
+    window.studioPreservedImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+    grid.scrollTop = 1000;
+    return grid.scrollTop;
+  })()`);
+  assert.ok(beforeRefresh > 0, "The fixture must exercise a scrollable gallery");
+  await evaluate(`Array.from(${root}.querySelectorAll('.studio-bar button')).find(button => button.textContent === "刷新").click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
+  await finishStudioWorkspace(session, {
+    current: { id: "wallpaper-0", title: "Wallpaper 0", type: "场景" },
+    items: manyItems, lists: [], imported: [],
+  });
+  assert.deepEqual(await evaluate(`(() => {
+    const grid = ${root}.querySelector('.studio-grid');
+    return { scroll: grid.scrollTop, sameTile: grid.querySelector('.studio-tile') === window.studioPreservedTile,
+      sameImage: grid.querySelector('img') === window.studioPreservedImage,
+      imageStillLoaded: Boolean(window.studioPreservedImage.getAttribute('src')) };
+  })()`), { scroll: beforeRefresh, sameTile: true, sameImage: true, imageStillLoaded: true },
+  "A repeated gallery result must retain scroll position and existing image nodes");
+  const scrollRun = await evaluate(`new Promise(resolve => {
+    const grid = ${root}.querySelector('.studio-grid');
+    let replacements = 0;
+    let frames = 0;
+    let previous = 0;
+    let longest = 0;
+    const changes = new MutationObserver(records => {
+      for (const record of records) replacements += record.removedNodes.length;
+    });
+    changes.observe(grid, { childList: true });
+    function step(now) {
+      if (previous) longest = Math.max(longest, now - previous);
+      previous = now;
+      grid.scrollTop = frames % 2 ? 0 : grid.scrollHeight;
+      if (++frames < 30) requestAnimationFrame(step);
+      else {
+        changes.disconnect();
+        resolve({ frames, replacements, longest });
+      }
+    }
+    requestAnimationFrame(step);
+  })`);
+  assert.equal(scrollRun.frames, 30);
+  assert.equal(scrollRun.replacements, 0, "Scrolling must not remove and recreate thumbnail cards");
+  console.log(`Gallery scroll exercised ${scrollRun.frames} frames, longest interval ${scrollRun.longest.toFixed(1)} ms`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 120))");
+  const pendingCover = await readControlAction(session);
+  if (pendingCover.workspace?.operation === "covers") await finishStudioWorkspace(session, {});
+  await evaluate(`${root}.querySelector('[role="tab"][aria-selected="true"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
+  assert.equal(await evaluate(selectedTab), "收藏");
+  await evaluate(`${root}.querySelector('[role="tab"][aria-selected="true"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
+  assert.equal(await evaluate(selectedTab), "外观");
+  assert.equal(await evaluate(`${root}.querySelector('[data-setting="glass-titlebar"]').closest('[role=tabpanel]').hidden`), false);
+  await evaluate(`document.getElementById('native-tab').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true}))`);
+  assert.equal(await evaluate(`${root}.querySelector('.settings').hidden`), true);
+  await evaluate(`document.querySelector('[data-app-shell-tab-row]').remove();
+    document.querySelector('[data-app-shell-tab-panel-controller="right"]').remove()`);
+  await command("Emulation.setDeviceMetricsOverride", { width: 760, height: 640, deviceScaleFactor: 1, mobile: false });
+  await updateControls(session, previewPreferences, true);
+  await evaluate(`${dock}.click()`);
+  assert.equal(await evaluate(`(() => {
+    const panel = ${root}.querySelector('.settings');
+    const titlebar = document.querySelector('[data-app-shell-titlebar]');
+    return panel.matches(':popover-open') && Math.abs(panel.getBoundingClientRect().top - titlebar.getBoundingClientRect().bottom) < 1;
+  })()`), true, "The titlebar icon opens the floating workspace when the right tab area is closed");
+  assert.equal(await evaluate(selectedTab), "播放", "Reopening resets the workspace to playback");
+  assert.deepEqual(await evaluate(workspaceHeaderOrder), ["dock-heading", "studio-bar", "studio-tabs"]);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "list" } });
+  await finishStudioWorkspace(session, {});
+  await evaluate(`${dock}.click()`);
+  const hit = await evaluate(`(() => {
+    const trigger = ${root}.querySelector('.trigger');
+    const rect = trigger.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    return {x, y, clickable: trigger.getRootNode().elementFromPoint(x,y) === trigger};
+  })()`);
+  assert.equal(hit.clickable, true);
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", x: hit.x, y: hit.y, button: "left", clickCount: 1 });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", x: hit.x, y: hit.y, button: "left", clickCount: 1 });
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
+  await evaluate(`[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
+    .find(button => button.textContent === '打开 Skin Studio').click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "show" } });
+  await finishStudioWorkspace(session, true);
+  await evaluate(`${root}.querySelector('.trigger').click()`);
+  const nextFromMenu = `[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
+    .find(button => button.textContent === '下一张壁纸')`;
+  await evaluate(`(${nextFromMenu}).click()`);
+  assert.equal(await evaluate(`(${nextFromMenu}).disabled`), true);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
+  await finishStudioWorkspace(session, null, "没有找到可切换的下一张壁纸。");
+  const menuStatus = `${root}.querySelector('[aria-label="外观菜单"] [role="status"]')`;
+  assert.equal(await evaluate(`${menuStatus}.hidden`), false);
+  assert.equal(await evaluate(`${menuStatus}.textContent`), "没有找到可切换的下一张壁纸。");
+  await evaluate(`(${nextFromMenu}).click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
+  await finishStudioWorkspace(session, { current: { id: "wallpaper-2", title: "Wallpaper 2" } });
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
+  await evaluate(`${root}.querySelector('.trigger').click()`);
+  assert.equal(await evaluate(`(() => {
+    const menu = ${root}.querySelector('[aria-label="外观菜单"]');
+    const box = menu.getBoundingClientRect();
+    return ${root}.elementFromPoint(box.left + 12, box.top + 12)?.closest('.surface') === menu;
+  })()`), true, "The left sidebar must not hit-test in front of the overlay");
+  await evaluate(`(() => {
+    ${root}.querySelector('[aria-label="外观菜单"] button').click();
+    const input = ${root}.querySelector('[data-setting="set-reveal"]');
+    input.focus();
+    input.value = "35";
+    input.dispatchEvent(new Event("input"));
+  })()`);
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('codex-dream-skin-media')).opacity"), "0.35");
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await evaluate(`${root}.querySelector('[data-setting="set-reveal"]').blur()`);
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('codex-dream-skin-media')).opacity"), "1");
+  await evaluate(`${root}.querySelector('.trigger').click(); ${root}.querySelector('.trigger').click()`);
+  await evaluate(`[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
+    .find(button => button.textContent === '专注模式').click()`);
+  const { action } = await readControlAction(session);
+  assert.equal(action, "focus");
+  const focused = await applyStudioAction(preferencePath, action);
+  await updateControls(session, focused, true);
+  assert.deepEqual(await readStudioPreferences(preferencePath), { paused: false, focused: true });
+  assert.equal(await evaluate("document.getElementById('codex-dream-skin-media').paused"), true);
+  assert.equal(await evaluate("document.documentElement.style.getPropertyValue('--ds-user-surface-alpha')"), "0.93");
+  const invokePlayback = (...args) => promisify(execFile)(process.execPath, [
+    resolve("windows/scripts/studio-session.mjs"), "apply", preferencePath, ...args,
+  ]);
+  await Promise.all([invokePlayback("unfocus"), invokePlayback("pause")]);
+  const unfocused = await readStudioPreferences(preferencePath);
+  assert.deepEqual(unfocused, { paused: true, focused: false });
+  await updateControls(session, unfocused);
+  assert.equal(await evaluate("document.documentElement.style.getPropertyValue('--ds-user-surface-alpha')"), "");
+
+  await removeFromSession(session);
+  assert.equal(await evaluate("document.getElementById('root').hasAttribute('data-dream-titlebar-pane')"), false);
+  assert.deepEqual(await evaluate(`({sameDocument: window.documentMarker === 42,
+    sameDraft: window.draftMarker === document.getElementById('draft'),
+    draft: document.getElementById('draft').value, scroll: document.getElementById('scroll').scrollTop,
+    restored: !${active} && !window.__CODEX_DREAM_SKIN_HEARTBEAT__ &&
+      !document.querySelector('[data-codex-skin-studio]') && !document.getElementById('codex-dream-skin-media')})`),
+  { sameDocument: true, sameDraft: true, draft: "unsent text", scroll: 130, restored: true });
+  await command("Page.navigate", { url: fixtureUrl + "?restart=1" });
+  for (let attempt = 0; attempt < 80 && !await evaluate("location.search === '?restart=1' && Boolean(document.getElementById('draft'))"); attempt++) {
+    await new Promise(ready => setTimeout(ready, 25));
+  }
+  await evaluate(`(${addNativeToolbar})()`);
+  assert.equal(await mountControls(session, appearanceSource, previewPreferences), true);
+  const [freshWallpaperButton, freshNativeButton] = await evaluate(measureToolbar);
+  assert.deepEqual(freshWallpaperButton, freshNativeButton, "A fresh renderer mounts the same native-looking toolbar button");
+  assert.equal(await evaluate("document.querySelectorAll('[data-studio-toolbar]').length"), 1);
+  console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
+} finally {
+  socket?.close();
+  fixtureServer?.close();
+  if (!processExited) browser.kill();
+  if (!processExited) await Promise.race([
+    new Promise((resolveExit) => browser.once("exit", resolveExit)),
+    new Promise((resolveDelay) => setTimeout(resolveDelay, 5000)),
+  ]);
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+}

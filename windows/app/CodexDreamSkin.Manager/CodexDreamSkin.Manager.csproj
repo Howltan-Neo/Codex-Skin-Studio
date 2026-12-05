@@ -1,0 +1,86 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- WFAC010: the manifest is the primary system-DPI declaration by design;
+         Application.SetHighDpiMode in Program.cs stays as an idempotent fallback. -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <AssemblyName>CodexSkinStudioManager</AssemblyName>
+    <RootNamespace>CodexDreamSkin.Manager</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\codex-dream-skin.ico</ApplicationIcon>
+    <Version>1.9.1</Version>
+    <Product>Codex Skin Studio</Product>
+    <Description>One-click wallpaper manager for the official Codex Windows app.</Description>
+    <Authors>CCDawn</Authors>
+    <Copyright>Copyright © CCDawn</Copyright>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\shared\ActionButton.cs" Link="ActionButton.cs" />
+    <Compile Include="..\..\scripts\StudioTrayGlyph.cs" Link="StudioTrayGlyph.cs" />
+    <EmbeddedResource Include="..\..\scripts\StudioTrayGlyph.cs" LogicalName="DreamSkin.Engine.scripts.StudioTrayGlyph.cs" />
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="CodexDreamSkin.Brand.ico" />
+    <EmbeddedResource Include="..\..\assets\blank.png" LogicalName="DreamSkin.Engine.assets.blank.png" />
+    <EmbeddedResource Include="..\..\assets\compat-profile-client.mjs" LogicalName="DreamSkin.Engine.assets.compat-profile-client.mjs" />
+    <EmbeddedResource Include="..\..\assets\dream-skin.css" LogicalName="DreamSkin.Engine.assets.dream-skin.css" />
+    <EmbeddedResource Include="..\..\assets\renderer-inject.js" LogicalName="DreamSkin.Engine.assets.renderer-inject.js" />
+    <EmbeddedResource Include="..\..\assets\safe-css-validator.mjs" LogicalName="DreamSkin.Engine.assets.safe-css-validator.mjs" />
+    <EmbeddedResource Include="..\..\assets\selectors.json" LogicalName="DreamSkin.Engine.assets.selectors.json" />
+    <EmbeddedResource Include="..\..\assets\studio-appearance.js" LogicalName="DreamSkin.Engine.assets.studio-appearance.js" />
+    <EmbeddedResource Include="..\..\assets\theme-package-validator.mjs" LogicalName="DreamSkin.Engine.assets.theme-package-validator.mjs" />
+    <EmbeddedResource Include="..\..\assets\theme-preferences.mjs" LogicalName="DreamSkin.Engine.assets.theme-preferences.mjs" />
+    <EmbeddedResource Include="..\..\assets\theme.json" LogicalName="DreamSkin.Engine.assets.theme.json" />
+    <EmbeddedResource Include="..\..\studio-catalog\gallery.mjs" LogicalName="DreamSkin.Engine.catalog.gallery.mjs" />
+    <EmbeddedResource Include="..\..\studio-catalog\catalog.mjs" LogicalName="DreamSkin.Engine.catalog.catalog.mjs" />
+    <EmbeddedResource Include="..\..\studio-catalog\vendor\steam-discovery.mjs" LogicalName="DreamSkin.Engine.catalog.steam-discovery.mjs" />
+    <EmbeddedResource Include="..\..\studio-catalog\vendor\wallpaper-scan.mjs" LogicalName="DreamSkin.Engine.catalog.wallpaper-scan.mjs" />
+    <EmbeddedResource Include="..\..\studio-catalog\vendor\LICENSE" LogicalName="DreamSkin.Engine.catalog.LICENSE" />
+    <EmbeddedResource Include="..\..\studio-scene\live-host.mjs" LogicalName="DreamSkin.Engine.scene.live-host.mjs" />
+    <EmbeddedResource Include="..\..\studio-scene\scene-audio-templates.mjs" LogicalName="DreamSkin.Engine.scene.scene-audio-templates.mjs" />
+    <EmbeddedResource Include="..\..\studio-scene\live-client.js" LogicalName="DreamSkin.Engine.scene.live-client.js" />
+    <EmbeddedResource Include="..\..\studio-scene\licenses\WebWallGL-MIT.txt" LogicalName="DreamSkin.Engine.scene.WebWallGL-MIT.txt" />
+    <EmbeddedResource Include="..\..\studio-scene\licenses\MediaBunny-MPL-2.0.txt" LogicalName="DreamSkin.Engine.scene.MediaBunny-MPL-2.0.txt" />
+    <EmbeddedResource Include="..\..\studio-scene\licenses\SCENE-SOURCE-NOTICE.txt" LogicalName="DreamSkin.Engine.scene.SCENE-SOURCE-NOTICE.txt" />
+    <EmbeddedResource Include="..\..\studio-scene\licenses\Dom-webcodecs-MIT.txt" LogicalName="DreamSkin.Engine.scene.Dom-webcodecs-MIT.txt" />
+    <EmbeddedResource Include="..\..\studio-scene\licenses\Dom-mediacapture-transform-MIT.txt" LogicalName="DreamSkin.Engine.scene.Dom-mediacapture-transform-MIT.txt" />
+    <EmbeddedResource Include="$(StudioSceneEngine)" LogicalName="DreamSkin.Engine.scene.webwallgl.global.min.js" Condition="Exists('$(StudioSceneEngine)')" />
+    <EmbeddedResource Include="..\..\scripts\studio-scene-relay.mjs" LogicalName="DreamSkin.Engine.scripts.studio-scene-relay.mjs" />
+    <EmbeddedResource Include="..\..\scripts\common-windows.ps1" LogicalName="DreamSkin.Engine.scripts.common-windows.ps1" />
+    <EmbeddedResource Include="..\..\scripts\config-utf8.ps1" LogicalName="DreamSkin.Engine.scripts.config-utf8.ps1" />
+    <EmbeddedResource Include="..\..\scripts\image-metadata.mjs" LogicalName="DreamSkin.Engine.scripts.image-metadata.mjs" />
+    <EmbeddedResource Include="..\..\scripts\injector.mjs" LogicalName="DreamSkin.Engine.scripts.injector.mjs" />
+    <EmbeddedResource Include="..\..\scripts\install-dream-skin.ps1" LogicalName="DreamSkin.Engine.scripts.install-dream-skin.ps1" />
+    <EmbeddedResource Include="..\..\scripts\localization-windows.ps1" LogicalName="DreamSkin.Engine.scripts.localization-windows.ps1" />
+    <EmbeddedResource Include="..\..\scripts\manager-command.ps1" LogicalName="DreamSkin.Engine.scripts.manager-command.ps1" />
+    <EmbeddedResource Include="..\..\scripts\restore-dream-skin.ps1" LogicalName="DreamSkin.Engine.scripts.restore-dream-skin.ps1" />
+    <EmbeddedResource Include="..\..\scripts\start-dream-skin.ps1" LogicalName="DreamSkin.Engine.scripts.start-dream-skin.ps1" />
+    <EmbeddedResource Include="..\..\scripts\studio-session.mjs" LogicalName="DreamSkin.Engine.scripts.studio-session.mjs" />
+    <EmbeddedResource Include="..\..\scripts\theme-windows.ps1" LogicalName="DreamSkin.Engine.scripts.theme-windows.ps1" />
+    <EmbeddedResource Include="..\..\scripts\tray-dream-skin.ps1" LogicalName="DreamSkin.Engine.scripts.tray-dream-skin.ps1" />
+    <EmbeddedResource Include="..\..\scripts\validate-safe-css-file.mjs" LogicalName="DreamSkin.Engine.scripts.validate-safe-css-file.mjs" />
+    <EmbeddedResource Include="..\..\scripts\verify-dream-skin.ps1" LogicalName="DreamSkin.Engine.scripts.verify-dream-skin.ps1" />
+    <EmbeddedResource Include="$(NodeExe)" LogicalName="DreamSkin.Runtime.node.exe" Condition="Exists('$(NodeExe)')" />
+    <EmbeddedResource Include="$(NodeLicense)" LogicalName="DreamSkin.Runtime.NODE-LICENSE.txt" Condition="Exists('$(NodeLicense)')" />
+  </ItemGroup>
+  <Target Name="RequireStudioSceneEngine" BeforeTargets="PrepareForPublish">
+    <Error Condition="!Exists('$(StudioSceneEngine)')" Text="Build with windows/app/build-manager.ps1 to embed the pinned scene renderer." />
+  </Target>
+
+  <Target Name="ValidateBundledRuntime" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(NodeExe)')" Text="Set /p:NodeExe to a trusted Node.js 22+ node.exe." />
+    <Error Condition="!Exists('$(NodeLicense)')" Text="Set /p:NodeLicense to the matching Node.js LICENSE file." />
+  </Target>
+</Project>

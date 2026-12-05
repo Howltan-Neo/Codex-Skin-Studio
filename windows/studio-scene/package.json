@@ -1,0 +1,8 @@
+{
+  "name": "skin-studio-scene-probe",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "webwallgl": "3.1.1"
+  }
+}
