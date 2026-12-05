@@ -149,9 +149,12 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-[![GitHub Star 增长曲线](docs/showcase/star-history.svg)](https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date)
-
-曲线按照当前 GitHub 点星记录绘制，每天更新。
+<a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Howltan-Neo/Codex-Skin-Studio&amp;type=Date&amp;theme=dark">
+    <img alt="GitHub Star 增长曲线" src="https://api.star-history.com/svg?repos=Howltan-Neo/Codex-Skin-Studio&amp;type=Date" width="800">
+  </picture>
+</a>
 
 [📈 查看 Star 增长曲线](https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date) · [📦 查看已发行版本](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases) · [👥 查看贡献记录](https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors)
 
