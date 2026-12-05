@@ -6,9 +6,10 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
   throw 'Run this installation smoke test only on a disposable GitHub-hosted Windows runner.'
 }
 $setup = Get-Item -LiteralPath $SetupPath
-$app = Join-Path $env:LOCALAPPDATA 'Programs\CodexSkinStudio'
+$app = Join-Path $env:RUNNER_TEMP 'Studio custom install\Codex Skin Studio'
+$desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex Skin Studio.lnk'
 $engine = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\engine'
-if ((Test-Path $app) -or (Test-Path $engine)) { throw 'An installation already exists on the runner.' }
+if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'An installation already exists on the runner.' }
 
 function Invoke-SmokeProcess([string]$File, [string[]]$Arguments) {
   $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
@@ -26,7 +27,7 @@ if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue
   $hostPackage = Get-OfficialHost
 }
 
-$installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+$installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
 if (-not $hostPackage) {
   if ($installResult -eq 0 -or (Test-Path $app)) { throw 'Setup unexpectedly installed without the official desktop client.' }
   throw "Setup returned $installResult on a clean runner without the required Microsoft Store client. Positive install, launch and uninstall remain unverified."
@@ -37,19 +38,23 @@ foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-P
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
 }
 if ((Invoke-SmokeProcess $manager @('--self-test')) -ne 0) { throw 'Installed manager self-test failed.' }
-$studio = Start-Process -FilePath $manager -PassThru
-try {
-  $deadline = [DateTime]::UtcNow.AddSeconds(40)
-  do {
-    Start-Sleep -Milliseconds 250
-    $studio.Refresh()
-  } until ($studio.HasExited -or $studio.MainWindowHandle -ne 0 -or [DateTime]::UtcNow -ge $deadline)
-  if ($studio.HasExited -or $studio.MainWindowTitle -ne 'Codex Skin Studio') { throw 'Installed manager window was not observed.' }
-} finally {
-  if (-not $studio.HasExited) { Stop-Process -Id $studio.Id }
+if (-not (Test-Path -LiteralPath $desktopLink -PathType Leaf)) { throw 'No desktop shortcut was installed.' }
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopLink)
+if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconLocation.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
+  throw 'The desktop shortcut does not use the selected installation directory.'
 }
+Start-Process -FilePath $desktopLink
+$deadline = [DateTime]::UtcNow.AddSeconds(60)
+do {
+  Start-Sleep -Milliseconds 250
+  $studio = Get-Process -Name CodexSkinStudioManager -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $manager -and $_.MainWindowTitle -eq 'Codex Skin Studio' } | Select-Object -First 1
+} until ($studio -or [DateTime]::UtcNow -ge $deadline)
+if (-not $studio) { throw 'The desktop shortcut did not open the installed manager window.' }
+Stop-Process -Id $studio.Id
+$studio.WaitForExit(10000) | Out-Null
 $uninstaller = @(Get-ChildItem -LiteralPath $app -Filter 'unins*.exe')
 if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
 if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
-if ((Test-Path $manager) -or (Test-Path $engine)) { throw 'Uninstaller left the installed manager or engine.' }
+if ((Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."

@@ -2029,7 +2029,7 @@
   }
 
   // Runs in both the document and the scene worker. Keep it self-contained.
-  function createScenePlayer(decode, paint, isVisible, leadTime, capacity, workerClock = false) {
+  function createScenePlayer(decode, paint, isVisible, leadTime, capacity, prepareImage = null) {
     let current;
     const stats = () => current && { width: current.width, height: current.height,
       rendered: current.rendered, dropped: current.dropped, batch: current.n,
@@ -2038,15 +2038,15 @@
       const stream = current;
       current = null;
       if (!stream) return;
-      if (stream.raf) (workerClock ? clearTimeout : cancelAnimationFrame)(stream.raf);
-      for (const frame of stream.frames) frame.close();
+      if (stream.raf) (prepareImage ? clearTimeout : cancelAnimationFrame)(stream.raf);
+      for (const frame of stream.frames) frame.image.close();
       if (stream.decoder.state !== "closed") stream.decoder.close();
     }
 
     // Worker animation frames can wait for the owning window's compositor tick.
     // Schedule decoded worker frames by media time even while the UI thread is busy.
     function scheduleFrame(stream) {
-      if (!workerClock) return requestAnimationFrame(time => renderSceneBatch(stream, time));
+      if (!prepareImage) return requestAnimationFrame(time => renderSceneBatch(stream, time));
       const due = stream.start
         ? stream.start.at + (stream.frames[0].timestamp - stream.start.timestamp) / 1000
         : performance.now();
@@ -2056,7 +2056,7 @@
     function renderSceneBatch(stream, now) {
       stream.raf = null;
       if (current !== stream || !isVisible()) {
-        for (const frame of stream.frames.splice(0)) frame.close();
+        for (const frame of stream.frames.splice(0)) frame.image.close();
         stream.start = null;
         return;
       }
@@ -2068,7 +2068,7 @@
         // After a blocked animation frame, present the freshest decoded image
         // now. Rebuffering the old queue would extend the visible stall.
         while (stream.frames.length > 1) {
-          stream.frames.shift().close();
+          stream.frames.shift().image.close();
           stream.dropped++;
         }
         stream.start = { at: now, timestamp: stream.frames[0].timestamp };
@@ -2076,18 +2076,19 @@
       const due = stream.start.timestamp + (now - stream.start.at) * 1000;
       if (stream.frames[0].timestamp <= due) {
         while (stream.frames.length > 1 && stream.frames[1].timestamp <= due) {
-          stream.frames.shift().close();
+          stream.frames.shift().image.close();
           stream.dropped++;
         }
         const frame = stream.frames.shift();
         try {
-          paint(frame, stream.width, stream.height);
-          if (stream.lastFrameAt !== null) stream.maxFrameGap = Math.max(stream.maxFrameGap, now - stream.lastFrameAt);
-          stream.lastFrameAt = now;
+          paint(frame.image, stream.width, stream.height);
+          const paintedAt = performance.now();
+          if (stream.lastFrameAt !== null) stream.maxFrameGap = Math.max(stream.maxFrameGap, paintedAt - stream.lastFrameAt);
+          stream.lastFrameAt = paintedAt;
           stream.rendered++;
         } catch {
           stream.dropped++;
-        } finally { frame.close(); }
+        } finally { frame.image.close(); }
       }
       if (stream.frames.length) stream.raf = scheduleFrame(stream);
     }
@@ -2107,16 +2108,19 @@
           if (firstKey < 0) return true;
           frames = frames.slice(firstKey);
           const next = keepFrames ? stream : { ticket, format, width, height, frames: [], rendered: 0, dropped: 0, raf: null,
+            capacity: prepareImage ? Math.min(capacity, Math.max(1, Math.floor(128 * 1024 * 1024 / (width * height * 4)))) : capacity,
             start: null, resuming, lastFrameAt: null, maxFrameGap: 0 };
           if (keepFrames && stream.decoder.state !== "closed") stream.decoder.close();
           const decoder = new VideoDecoder({
             output(frame) {
               if (current !== next || next.decoder !== decoder || !isVisible()) { frame.close(); return; }
-              if (next.frames.length >= capacity) {
-                next.frames.shift().close();
+              if (next.frames.length >= next.capacity) {
+                next.frames.shift().image.close();
                 next.dropped++;
               }
-              next.frames.push(frame);
+              const timestamp = frame.timestamp;
+              const image = prepareImage ? prepareImage(frame, width, height) : frame;
+              next.frames.push({ image, timestamp });
               if (!next.raf) next.raf = scheduleFrame(next);
             },
             error() { if (current === next && next.decoder === decoder) stop(); },
@@ -2144,6 +2148,22 @@
   function sceneWorkerMain(createPlayer, decode) {
     let canvas, context, shown = false, nextReport = 0;
     const presented = [];
+    let staging;
+    // Convert decoded video into paint-ready images before their display deadline.
+    // Drawing a VideoFrame onto the visible canvas can wait on a busy UI thread.
+    function prepareImage(frame, width, height) {
+      try {
+        if (!staging || staging.width !== width || staging.height !== height) {
+          staging = new OffscreenCanvas(width, height);
+        }
+        staging.getContext("2d", { alpha: false }).drawImage(frame, 0, 0, width, height);
+        const image = staging.transferToImageBitmap();
+        frame.close();
+        return image;
+      } catch {
+        return frame;
+      }
+    }
     const player = createPlayer(decode, (frame, width, height) => {
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
@@ -2155,7 +2175,7 @@
         nextReport = now + 60;
         queueMicrotask(() => postMessage({ stats: player.stats(), presented: presented.splice(0) }));
       }
-    }, () => Boolean(context), 280, 24, true);
+    }, () => Boolean(context), 280, 24, prepareImage);
     self.onmessage = ({ data }) => {
       if (data.canvas) {
         canvas = data.canvas;
