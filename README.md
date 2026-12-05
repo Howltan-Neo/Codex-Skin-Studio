@@ -1,11 +1,41 @@
-<p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Codex Skin Studio 蓝色应用图标"></p>
-<h1 align="center">Codex Skin Studio</h1>
+<h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
+<p align="center"><strong>让 Wallpaper Engine 壁纸铺进 Codex。在聊天顶栏打开「外观」，就能换壁纸、调玻璃，让配色跟着画面变。</strong></p>
 <p align="center">
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars 数量" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat&amp;logo=github&amp;label=Stars&amp;color=805B00"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows 安装包下载次数" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat&amp;label=v1.9.1%20%E5%AE%89%E8%A3%85%E5%8C%85%E4%B8%8B%E8%BD%BD&amp;color=2459A6"></a>
+  <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
-<p align="center"><strong>把 Wallpaper Engine 的动态壁纸带进 Codex，让工作区的玻璃和配色随壁纸一起变。</strong></p>
-<p align="center">适用于 Windows 10 / 11 x64 上的 Codex 和 ChatGPT 桌面端 · 开发预览</p>
+
+**[⬇ 下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe)**　·　[📖 安装图解](docs/install-windows.md)　·　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[English](README.en.md)
+
+[🎛️ 玻璃与配色](#adjust-glass)　·　[🖼️ Studio 图库](#studio-gallery)　·　[🎯 三步上手](#三步换一张壁纸)　·　[📷 完整图册](docs/showcase/README.md)　·　[☕ 赞赏支持](#赞赏支持)
+
+## 🌓 同一段 Codex 聊天，两种壁纸
+
+浅色用黑白线稿视频，深色用海边场景。两张图保留了同一段聊天、三行 CSS 和底部输入框，点图可看 **2560 × 1438** 原图。
+
+| ☀️ 浅色 · 600黑-kean电竞 | 🌙 深色 · 就这样吧 |
+| :--- | :--- |
+| [![浅色线稿上的聊天、代码和输入框](docs/showcase/codex-light.png)](docs/showcase/codex-light.png) | [![深色海边场景上的同一段聊天](docs/showcase/codex-dark.png)](docs/showcase/codex-dark.png) |
+
+**看文字细节**　[浅色正文与代码](docs/showcase/codex-light-reading.png) · [深色正文与代码](docs/showcase/codex-dark-reading.png)
+
+<a id="adjust-glass"></a>
+
+### 🎛️ 一边看聊天，一边调玻璃
+
+点顶栏 **外观 → 壁纸工作区 → 外观**。正文留在原处，右侧可以调整面板透明度、液态玻璃、顶栏玻璃和侧栏玻璃。
+
+[![Codex 顶栏上的外观入口](docs/showcase/codex-topbar.png)](docs/showcase/codex-menu.png)
+
+| 浅色工作台 | 深色工作台 |
+| :--- | :--- |
+| [![浅色 Codex 内展开的玻璃设置](docs/showcase/codex-light-glass.png)](docs/showcase/codex-light-glass.png) | [![深色 Codex 内展开的玻璃设置](docs/showcase/codex-dark-glass.png)](docs/showcase/codex-dark-glass.png) |
+
+[☰ 看顶栏「外观」菜单](docs/showcase/codex-menu.png) · [▦ 看聊天里的壁纸库](docs/showcase/codex-light-library.png) · [📷 完整功能图册](docs/showcase/README.md)
+
+## ✨ 还能怎么玩
 
 | 核心功能 | 在工作区里可以怎么用 |
 | :--- | :--- |
@@ -16,15 +46,15 @@
 | 💛 **收藏与轮播** | 把喜欢的壁纸收在一起，导入 Steam 播单，设定切换顺序和间隔。 |
 | 🌙 **专注与恢复** | 写作时暂停动态壁纸或进入专注模式，需要时从菜单恢复官方外观。 |
 
-**⬇ [下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)**　·　[从桌面图标开始使用](docs/install-windows.md)
-
-**快速入口**　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[📷 高清功能图册](docs/showcase/README.md)　·　[🎯 三步上手](#三步换一张壁纸)　·　[☕ 赞赏支持](#赞赏支持)　·　[English](README.en.md)
-
-[![真实 Codex：顶栏「外观」菜单中有「壁纸工作区」，侧边工作台可调整液态玻璃、雾化、边缘高光和侧栏玻璃](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
-
-**看原图**　[☰ 顶栏菜单](docs/showcase/codex-menu.png)　·　[▦ 侧栏壁纸库](docs/showcase/codex-library.png)　·　[◐ 侧栏玻璃设置](docs/showcase/codex-glass.png)
+<a id="studio-gallery"></a>
 
 ## 🖼️ 在管理器整理壁纸
+
+左下角的太阳和月亮可以单独切换 Studio 外观。浅色和深色下，图库与右侧预览都在同一位置。
+
+| ☀️ Studio 浅色 | 🌙 Studio 深色 |
+| :--- | :--- |
+| [![Studio · 600黑-kean电竞](docs/showcase/studio-light.png)](docs/showcase/studio-light.png) | [![Studio · 就这样吧](docs/showcase/studio-dark.png)](docs/showcase/studio-dark.png) |
 
 管理器适合浏览大图库、导入播单和整理收藏。回到 Codex 后，日常切换和微调都可以在侧栏完成。
 
@@ -58,7 +88,7 @@ https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 
 ![三个连续操作：从图库选卡片，在右侧确认预览，再点应用到 Codex](docs/showcase/guide.png)
 
-1. **选壁纸。** 从开始菜单打开「Codex - 带壁纸启动」。在管理器左侧选「WE 壁纸」搜索已下载素材；自己的图片或视频可从「添加壁纸」开始。
+1. **选壁纸。** 双击桌面的「Codex Skin Studio」图标。在管理器左侧选「WE 壁纸」搜索已下载素材；自己的图片或视频可从「添加壁纸」开始。
 2. **看预览。** 选中卡片，右侧显示素材名称与类型。静态图片可点「调整画面」，选择填满或完整显示，再拖动位置、调整缩放。
 3. **应用或收藏。** 点「应用到 Codex」查看桌面效果。心形按钮将当前壁纸加入收藏。已受管的 Codex 窗口也能从右上角壁纸图标或「外观 → 壁纸工作区」再次打开设置。
 
@@ -109,3 +139,16 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 ## 📜 许可与致谢
 
 项目采用 [MIT 许可证](LICENSE)。共享渲染器来自 [Codex Dynamic Skin](https://github.com/CCDawn/Codex-Dynamic-Skin)，目录发现部分源自 [DSH Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine)。Studio 使用原生控件，组件组合参考 [21st.dev Base UI](https://dev.21st.dev/%40mui/library/base-ui)。[场景运行时许可](windows/studio-scene/licenses) · [目录组件许可](windows/studio-catalog/vendor/LICENSE)
+
+## 📊 项目统计
+
+**Stars** 是给仓库点星的人数。**Setup downloads** 只统计 v1.9.1 的 Windows 安装包下载次数，同一人可以下载多次。
+
+<p>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+</p>
+
+[📈 查看 Star 增长曲线](https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date) · [📦 查看已发行版本](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases) · [👥 查看贡献记录](https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors)
+
+<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors"><img src="https://contrib.rocks/image?repo=Howltan-Neo/Codex-Skin-Studio" height="56" alt="GitHub contributors"></a>

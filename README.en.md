@@ -1,11 +1,41 @@
-<p align="center"><img src="docs/showcase/studio-icon.png" width="80" height="80" alt="Blue Codex Skin Studio app icon"></p>
-<h1 align="center">Codex Skin Studio</h1>
+<h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
+<p align="center"><strong>Bring your Wallpaper Engine scenes and videos into Codex. Change the wallpaper, glass and colors from the chat toolbar.</strong></p>
 <p align="center">
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat&amp;logo=github&amp;label=Stars&amp;color=805B00"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat&amp;label=v1.9.1%20installer%20downloads&amp;color=2459A6"></a>
+  <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
-<p align="center"><strong>Bring Wallpaper Engine into Codex and match your workspace glass and colors to the wallpaper.</strong></p>
-<p align="center">For the Codex and ChatGPT desktop apps on Windows 10 / 11 x64 · Development preview</p>
+
+**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe)**　·　[📖 Install guide](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
+
+[🎛️ Glass controls](#adjust-glass)　·　[🖼️ Studio](#studio-gallery)　·　[🎯 First wallpaper](#your-first-wallpaper)　·　[📷 Feature gallery](docs/showcase/README.md)　·　[☕ Support](#support)
+
+## 🌓 One Codex chat, two wallpapers
+
+The same conversation and CSS sample are shown with both locally downloaded wallpapers. Select either screenshot for the full **2560 × 1438** PNG.
+
+| ☀️ Light · 600黑-kean电竞 | 🌙 Dark · 就这样吧 |
+| :--- | :--- |
+| [![Light chat with an ink drawing](docs/showcase/codex-light.png)](docs/showcase/codex-light.png) | [![Dark chat with the seaside scene](docs/showcase/codex-dark.png)](docs/showcase/codex-dark.png) |
+
+**Read at original scale** · [Light](docs/showcase/codex-light-reading.png) · [Dark](docs/showcase/codex-dark-reading.png)
+
+<a id="adjust-glass"></a>
+
+### 🎛️ Adjust the glass while you chat
+
+Open **Appearance → Wallpaper Workspace → Appearance**. The conversation stays on screen as you adjust panel opacity, liquid glass, title bar glass and sidebar glass.
+
+[![The Appearance menu in the Codex title bar](docs/showcase/codex-topbar.png)](docs/showcase/codex-menu.png)
+
+| Light glass controls | Dark glass controls |
+| :--- | :--- |
+| [![Light glass controls in Codex](docs/showcase/codex-light-glass.png)](docs/showcase/codex-light-glass.png) | [![Dark glass controls in Codex](docs/showcase/codex-dark-glass.png)](docs/showcase/codex-dark-glass.png) |
+
+[Toolbar menu](docs/showcase/codex-menu.png) · [Browse wallpapers in Codex](docs/showcase/codex-light-library.png) · [Full feature gallery](docs/showcase/README.md)
+
+## ✨ What you can change
 
 | Feature | What you can do |
 | :--- | :--- |
@@ -16,15 +46,15 @@
 | 💛 **Favorites and playlists** | Save favorites, import Steam playlists, and choose the rotation order and interval. |
 | 🌙 **Focus and restore** | Pause motion or enter focus mode while writing. Restore the official appearance from the menu. |
 
-**⬇ [Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)** · [Desktop installation and illustrated guide](docs/install-windows.md)
-
-[⚡ Install with an agent](#install-with-an-agent) · [📷 Feature gallery](docs/showcase/README.md) · [🎯 First wallpaper](#your-first-wallpaper) · [Build](#build-from-source) · [☕ Support](#support) · [中文](README.md)
-
-[![In Codex, open Appearance → Wallpaper Workspace to adjust frosted glass, edge highlights and sidebar glass](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png)
-
-**Inside Codex** · [Toolbar menu](docs/showcase/codex-menu.png) · [Wallpaper library](docs/showcase/codex-library.png) · [Glass controls](docs/showcase/codex-glass.png)
+<a id="studio-gallery"></a>
 
 ## 🖼️ The Windows wallpaper manager
+
+Studio has its own light and dark settings in the lower-left corner. The library and preview keep the same layout in both.
+
+| ☀️ Studio in light mode | 🌙 Studio in dark mode |
+| :--- | :--- |
+| [![Studio · 600黑-kean电竞](docs/showcase/studio-light.png)](docs/showcase/studio-light.png) | [![Studio · 就这样吧](docs/showcase/studio-dark.png)](docs/showcase/studio-dark.png) |
 
 ![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.png)
 
@@ -46,7 +76,7 @@ Launch the desktop shortcut, then report the version, path and result. Keep my a
 
 ## Your first wallpaper
 
-1. Open **Codex - 带壁纸启动** from Start. Choose **WE 壁纸** to browse downloaded Workshop items or **添加壁纸** to add local media. Steam is optional for local files.
+1. Double-click **Codex Skin Studio** on your desktop. Choose **WE 壁纸** to browse downloaded Workshop items or **添加壁纸** to add local media. Steam is optional for local files.
 2. Select a card to see its title, media type and preview. Use **调整画面** on a still image to set the fit, zoom, and position.
 3. Click **应用到 Codex** to apply or the heart to save a favorite. In a managed Codex window, the wallpaper icon and **外观 → 壁纸工作区** reopen the workspace.
 
@@ -85,3 +115,16 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 | <a href="docs/showcase/support-wechat.png"><img src="docs/showcase/support-wechat.png" width="176" alt="WeChat Pay support code"></a> | <a href="docs/showcase/support-alipay.png"><img src="docs/showcase/support-alipay.png" width="176" alt="Alipay support code"></a> |
 
 [MIT license](LICENSE) · [Credits and third-party licenses](README.md#许可与致谢)
+
+## 📊 Project activity
+
+**Stars** count people who starred the repository. **Setup downloads** count downloads of the v1.9.1 Windows installer. A person can download it more than once.
+
+<p>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+</p>
+
+[📈 Star history](https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date) · [📦 Releases](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases) · [👥 Contributors](https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors)
+
+<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors"><img src="https://contrib.rocks/image?repo=Howltan-Neo/Codex-Skin-Studio" height="56" alt="GitHub contributors"></a>

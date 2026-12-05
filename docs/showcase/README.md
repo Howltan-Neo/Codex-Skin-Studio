@@ -2,6 +2,19 @@
 
 [返回首页](../../README.md) · [安装与三步上手](../../README.md#三步换一张壁纸)
 
+## 🌓 主屏实拍
+
+两款壁纸用了同一个测试聊天、同一视口和同一段 CSS。点击图片查看完整 PNG。左下角账户头像已遮盖。
+
+| 界面 | ☀️ 600黑-kean电竞 | 🌙 就这样吧 |
+| --- | --- | --- |
+| Codex 对话 | [![Codex 对话（浅色）](codex-light.png)](codex-light.png) | [![Codex 对话（深色）](codex-dark.png)](codex-dark.png) |
+| 原像素正文和代码 | [![原像素正文和代码（浅色）](codex-light-reading.png)](codex-light-reading.png) | [![原像素正文和代码（深色）](codex-dark-reading.png)](codex-dark-reading.png) |
+| Codex 侧边玻璃设置 | [![Codex 侧边玻璃设置（浅色）](codex-light-glass.png)](codex-light-glass.png) | [![Codex 侧边玻璃设置（深色）](codex-dark-glass.png)](codex-dark-glass.png) |
+| Windows 管理器 | [![Windows 管理器（浅色）](studio-light.png)](studio-light.png) | [![Windows 管理器（深色）](studio-dark.png)](studio-dark.png) |
+
+[展开浅色对话中的壁纸库，查看搜索、筛选和素材卡片](codex-light-library.png)
+
 ## 🎛️ 在 Codex 里直接调整
 
 打开顶栏 **外观 → 壁纸工作区**。侧栏的「壁纸库」负责选图，「播放」提供播单、滤镜和构图，「外观」调整玻璃。点击图片可查看原始像素。
