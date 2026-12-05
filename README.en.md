@@ -134,4 +134,8 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 
 [📈 Star history](https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date) · [📦 Releases](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases) · [👥 Contributors](https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors)
 
+### 👥 Contributors
+
+**Codex** helped write the Windows installation guide, organize the feature gallery, and verify the release workflow. [Codex on GitHub](https://github.com/codex)
+
 <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors"><img src="https://contrib.rocks/image?repo=Howltan-Neo/Codex-Skin-Studio" height="56" alt="GitHub contributors"></a>

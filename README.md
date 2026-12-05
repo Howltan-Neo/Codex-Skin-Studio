@@ -158,4 +158,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 
 [📈 查看 Star 增长曲线](https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&Date) · [📦 查看已发行版本](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases) · [👥 查看贡献记录](https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors)
 
+### 👥 贡献者
+
+感谢 **Codex** 协助编写 Windows 安装指南、整理功能图册和验证发布流程。[Codex 的 GitHub 主页](https://github.com/codex)
+
 <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/graphs/contributors"><img src="https://contrib.rocks/image?repo=Howltan-Neo/Codex-Skin-Studio" height="56" alt="GitHub contributors"></a>
