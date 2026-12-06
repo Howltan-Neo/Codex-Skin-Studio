@@ -71,9 +71,21 @@ internal sealed record StudioTheme(Color Canvas, Color Surface, Color Raised, Co
   {
     1 => Light,
     2 => Dark,
-    _ => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-      "AppsUseLightTheme", 1) is 0 ? Dark : Light,
+    _ => ResolveSystemTheme(),
   };
+
+  private static StudioTheme ResolveSystemTheme()
+  {
+    try
+    {
+      return Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme", 1) is 0 ? Dark : Light;
+    }
+    catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
+    {
+      return SystemColors.Window.GetBrightness() < 0.5f ? Dark : Light;
+    }
+  }
 
   private Color[] Tokens => [Canvas, Surface, Raised, Hover, Edge, Ink, Muted, Accent, Selection, OnAccent,
     Primary, PrimaryHover, OnPrimary, Sheen];

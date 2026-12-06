@@ -143,10 +143,10 @@
       .studio-draft { padding: .65em; border: 1px solid var(--studio-outline); border-radius: .8em; }
       .studio-draft input[type=text] { flex: 1; min-width: 6em; padding: .3em .55em; }
       .studio-draft input[type=number] { width: 5em; }
+      .studio-tile img { transition: opacity 140ms ease-out; }
+      .studio-tile:active img { opacity: .75; transition-duration: 0ms; }
       @media (hover: hover) and (pointer: fine) {
         .studio-tile:hover { border-color: var(--studio-accent); }
-        .studio-tile img { transition: opacity 140ms ease; }
-        .studio-tile:active img { opacity: .75; }
       }
       @media (prefers-reduced-motion: reduce) { .studio-tile img { transition: none; } }
       details { margin: .35em .2em; border-top: 1px solid var(--ds-wallpaper-separator, #8885); }
@@ -161,6 +161,7 @@
       .item { display: block; width: 100%; padding: .4167em .75em; border: 0; border-radius: .417em;
         background: transparent; text-align: left; }
       .item:hover:not(:disabled), .item:focus-visible { background: color-mix(in srgb, currentColor 9%, transparent); }
+      :is(.trigger, .item):active:not(:disabled) { opacity: .7; }
       :disabled { opacity: .48; cursor: default; }
       .separator { margin: .333em .25em; border: 0; border-top: 1px solid var(--ds-wallpaper-separator, #8885); }
       .heading { margin: .4em .7em .55em; font-weight: 600; }
@@ -342,6 +343,10 @@
     status.className = "status";
     status.setAttribute("role", "status");
     panel.appendChild(status);
+    const menuStatus = document.createElement("p");
+    menuStatus.className = "status";
+    menuStatus.setAttribute("role", "status");
+    menu.appendChild(menuStatus);
     const returnButton = button(panel, "返回", () => setView("menu"));
 
     let dockHost = null;
@@ -586,11 +591,11 @@
       const detail = element("small", "", "正在读取…");
       current.append(title, detail);
       banner.append(cover, current);
-      const pause = button(banner, "暂停", () => run(state.paused ? "resume" : "pause"));
+      const pause = button(banner, "暂停壁纸", () => run(state.paused ? "resume" : "pause"));
       const skip = button(banner, "下一张", () => void operation("next-active"));
       skip.setAttribute("aria-label", "下一张壁纸");
       button(banner, "刷新", () => void operation("refresh"));
-      const clear = button(banner, "清除", () => void operation("clear"));
+      const clear = button(banner, "清除壁纸", () => void operation("clear"));
       const favorite = button(banner, "♡ 收藏", () => {
         const item = snapshot.current;
         if (item?.canFavorite) void operation("favorite", { id: item.id, enabled: !item.favorite });
@@ -690,8 +695,9 @@
       const favoriteAuto = element("input");
       favoriteAuto.type = "checkbox";
       favoriteAuto.setAttribute("aria-label", "收藏自动轮播");
-      const favoriteAutoLabel = element("label", "", "收藏自动轮播");
-      favoriteAutoLabel.prepend(favoriteAuto);
+      const favoriteAutoLabel = element("label");
+      const favoriteAutoText = document.createTextNode("收藏自动轮播");
+      favoriteAutoLabel.append(favoriteAuto, favoriteAutoText);
       favoriteControls.appendChild(favoriteAutoLabel);
       favoriteAuto.addEventListener("change", async () => {
         if (!await operation("favorite-auto", { enabled: favoriteAuto.checked }) && !closed) paintLists();
@@ -736,10 +742,13 @@
       lists.addEventListener("change", () => void operation("select", { id: lists.value }));
       const auto = element("input");
       auto.type = "checkbox";
-      const autoLabel = element("label", "", "自动轮播");
-      autoLabel.prepend(auto);
+      const autoLabel = element("label");
+      const autoText = document.createTextNode("自动轮播");
+      autoLabel.append(auto, autoText);
       rotationControls.appendChild(autoLabel);
-      auto.addEventListener("change", () => void operation("auto", { enabled: auto.checked }));
+      auto.addEventListener("change", async () => {
+        if (!await operation("auto", { enabled: auto.checked }) && !closed) paintLists();
+      });
       const nextWallpaper = button(rotationControls, "下一张", () => void operation("next"));
       button(rotationControls, "新建", () => startEdit(null));
       const edit = button(rotationControls, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)));
@@ -847,8 +856,11 @@
         title.textContent = item?.title || "当前无壁纸";
         const mode = item?.mode === "scene-live" ? "实时渲染" : item?.mode === "preview" ? "静态预览" : item?.type;
         detail.textContent = [mode, state.paused ? "已暂停" : item?.title ? "已应用" : ""].filter(Boolean).join(" · ");
-        pause.textContent = state.paused ? "继续播放" : "暂停";
-        clear.disabled = !item?.title || item.title === "无壁纸";
+        pause.textContent = state.paused ? "继续播放壁纸" : "暂停壁纸";
+        const hasWallpaper = Boolean(item?.title && item.title !== "无壁纸");
+        clear.textContent = hasWallpaper && (snapshot.rotating || snapshot.favoriteRotating)
+          ? "清除壁纸并停止轮播" : "清除壁纸";
+        clear.disabled = !hasWallpaper;
         const favoriteLabel = item?.favorite ? "♥ 已收藏" : "♡ 收藏";
         if (favorite.textContent !== favoriteLabel) favorite.textContent = favoriteLabel;
         favorite.disabled = !item?.canFavorite;
@@ -972,11 +984,14 @@
           select.value = selected ?? "";
         }
         auto.checked = Boolean(snapshot.rotating);
+        autoText.data = snapshot.favoriteRotating ? "切换到列表轮播" : "自动轮播";
         edit.disabled = !snapshot.selected;
         auto.disabled = !snapshot.selected;
         nextWallpaper.disabled = false;
         const favorites = snapshot.favoritePlaylist;
         favoriteAuto.checked = Boolean(snapshot.favoriteRotating);
+        favoriteAutoText.data = snapshot.rotating ? "切换到收藏轮播" : "收藏自动轮播";
+        favoriteAuto.setAttribute("aria-label", favoriteAutoText.data);
         favoriteAuto.disabled = favoriteNext.disabled = !favorites?.wallpaperIds?.length;
         favoriteSave.disabled = !favorites;
         if (document.activeElement !== favoriteMinutes && root.activeElement !== favoriteMinutes)
@@ -987,6 +1002,7 @@
       function setTab(key) {
         const showGallery = key === "library" || key === "favorites";
         const switchedCollection = showGallery && (key === "favorites") !== visibleCollection;
+        if (!showGallery || switchedCollection) pendingSelection = null;
         if (showGallery) {
           favoritesOnly = key === "favorites";
           visibleCollection = favoritesOnly;
@@ -1198,9 +1214,9 @@
       const actions = Array.isArray(state.availableActions) ? state.availableActions : [];
       const pauseAction = state.paused ? "resume" : "pause";
       const focusAction = state.focused ? "unfocus" : "focus";
-      pauseButton.textContent = state.paused ? "恢复壁纸" : "暂停壁纸";
+      pauseButton.textContent = state.paused ? "继续播放壁纸" : "暂停壁纸";
       pauseButton.disabled = busy || !actions.includes(pauseAction);
-      focusButton.textContent = state.focused ? "退出专注模式" : "专注模式";
+      focusButton.textContent = state.focused ? "退出专注模式" : "开启专注模式";
       focusButton.disabled = busy || !actions.includes(focusAction);
       restoreButton.disabled = busy || !actions.includes("restore");
       for (const [item, kind, stored, fallback] of [
@@ -1245,13 +1261,12 @@
       if (!actions.includes(typeof action === "string" ? action : action.kind)) return;
       if (typeof action === "object") requested = action;
       busy = true;
-      status.textContent = "";
+      status.textContent = menuStatus.textContent = "";
       refresh();
       try {
         await onAction(action);
       } catch {
-        status.textContent = "操作未完成，请重试。";
-        setView("panel");
+        status.textContent = menuStatus.textContent = "操作未完成，请重试。";
       } finally {
         busy = false;
         requested = null;

@@ -11,6 +11,7 @@ internal sealed class WallpaperPreview : ElementHost
 {
   private readonly WpfControls.Grid _surface = new() { Background = WpfMedia.Brushes.Black, ClipToBounds = true };
   private readonly WpfControls.Canvas _canvas = new() { ClipToBounds = true };
+  private readonly WpfMedia.TranslateTransform _mediaOffset = new();
   private readonly WpfMedia.RectangleGeometry _clip = new();
   private readonly WpfControls.Image _image = new() { Stretch = WpfMedia.Stretch.Fill };
   private readonly WpfControls.Image _placeholder = new()
@@ -40,6 +41,7 @@ internal sealed class WallpaperPreview : ElementHost
   public WallpaperPreview()
   {
     AccessibleName = "壁纸预览与裁切画布";
+    _image.RenderTransform = _mediaOffset;
     _canvas.Children.Add(_image);
     _surface.Children.Add(_canvas);
     _surface.Children.Add(_placeholder);
@@ -113,6 +115,7 @@ internal sealed class WallpaperPreview : ElementHost
     ShowStatus("正在加载视频…");
     var video = new WpfControls.MediaElement
     {
+      RenderTransform = _mediaOffset,
       LoadedBehavior = WpfControls.MediaState.Manual,
       UnloadedBehavior = WpfControls.MediaState.Stop,
       Stretch = WpfMedia.Stretch.Fill,
@@ -297,10 +300,11 @@ internal sealed class WallpaperPreview : ElementHost
   {
     var media = (Wpf.FrameworkElement?)_video ?? _image;
     var bounds = MediaBounds(Viewport());
-    media.Width = bounds.Width;
-    media.Height = bounds.Height;
-    WpfControls.Canvas.SetLeft(media, bounds.Left);
-    WpfControls.Canvas.SetTop(media, bounds.Top);
+    if (media.Width != bounds.Width) media.Width = bounds.Width;
+    if (media.Height != bounds.Height) media.Height = bounds.Height;
+    // Pan the existing frame without arranging the canvas on each pointer move.
+    _mediaOffset.X = bounds.Left;
+    _mediaOffset.Y = bounds.Top;
   }
 
   private bool CanDrag() => _editing && HasMedia && _framing.Mode == "cover";
@@ -335,7 +339,7 @@ internal sealed class WallpaperPreview : ElementHost
       X = ManagerLayout.DragPreviewPosition(drag.X, offset.X, drag.OverflowX),
       Y = ManagerLayout.DragPreviewPosition(drag.Y, offset.Y, drag.OverflowY),
     };
-    FramingDragged?.Invoke(framing);
+    if (framing != _framing) FramingDragged?.Invoke(framing);
   }
 
   private void EndDrag()

@@ -96,9 +96,11 @@ internal sealed class WallpaperWorkspace : IDisposable
     var request = new byte[length];
     await pipe.ReadExactlyAsync(request, token).ConfigureAwait(false);
     byte[] reply;
+    string? operation = null;
     try
     {
       using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 8 });
+      operation = ReadString(document.RootElement, "operation", 20);
       var ready = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
       _dispatcher.Post(async _ =>
       {
@@ -111,8 +113,17 @@ internal sealed class WallpaperWorkspace : IDisposable
     }
     catch (Exception error) when (error is not OperationCanceledException)
     {
-      reply = JsonSerializer.SerializeToUtf8Bytes(new { success = false, error = error is WorkspaceError
-        ? error.Message : "壁纸工作区暂时不可用，请刷新后重试。" }, Json);
+      var message = error is WorkspaceError ? error.Message : operation switch
+      {
+        "apply" or "next" or "next-active" or "favorite-next" =>
+          "未能确认壁纸已切换。请检查文件仍在原处，或换一张壁纸重试。",
+        "clear" => "未能确认壁纸已清除。请查看当前壁纸和轮播状态，再重试。",
+        "list" or "refresh" => DreamSkinService.GalleryUnavailable,
+        "auto" or "favorite-auto" or "favorite-playback" =>
+          "未能确认轮播设置已保存。请刷新后查看当前设置，再重试。",
+        _ => "壁纸工作区暂时不可用。请刷新重试，或打开 Studio 管理器查看状态。",
+      };
+      reply = JsonSerializer.SerializeToUtf8Bytes(new { success = false, error = message }, Json);
     }
     if (reply.Length > 1_500_000) return;
     BinaryPrimitives.WriteInt32LittleEndian(prefix, reply.Length);

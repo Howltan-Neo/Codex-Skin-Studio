@@ -89,6 +89,31 @@ try {
   }
   assert.equal(ready, true, "Fixture did not initialize");
   const root = `document.querySelector('[data-codex-skin-studio]').shadowRoot`;
+  // Press feedback is immediate, and releasing outside does not open the menu.
+  const initialTriggerBox = await evaluate(`(() => {
+    const rect = ${root}.querySelector('.trigger').getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...initialTriggerBox });
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...initialTriggerBox });
+  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.trigger')).opacity`), "0.7");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: 2, y: 2 });
+  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.trigger')).opacity`), "1");
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
+
+  await evaluate(`(() => {
+    const tile = document.createElement('button');
+    tile.className = 'studio-tile';
+    tile.innerHTML = '<img alt="">';
+    ${root}.appendChild(tile);
+  })()`);
+  const imageMotion = `${root}.querySelector('.studio-tile img')`;
+  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.14s");
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0s");
+  await evaluate(`${root}.querySelector('.studio-tile').remove()`);
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
   assert.equal(await evaluate(`${root}.querySelector('.trigger').getAttribute('aria-expanded')`), "true");
@@ -96,7 +121,7 @@ try {
   await screenshot("light-menu.png");
   await evaluate(`${root}.querySelectorAll('[aria-label="外观菜单"] button')[1].click()`);
   await evaluate("new Promise(resolve => setTimeout(resolve, 0))");
-  assert.equal(await evaluate(`${root}.querySelectorAll('[aria-label="外观菜单"] button')[1].textContent`), "恢复壁纸");
+  assert.equal(await evaluate(`${root}.querySelectorAll('[aria-label="外观菜单"] button')[1].textContent`), "继续播放壁纸");
   await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
@@ -1440,16 +1465,18 @@ try {
     const root = ${root};
     return { ordinary: root.querySelector('[aria-label="播放列表"]').value,
       ordinaryRotating: [...root.querySelectorAll('label')].find(label => label.textContent === '自动轮播').querySelector('input').checked,
-      favoriteRotating: root.querySelector('[aria-label="收藏自动轮播"]').checked,
+      favoriteRotating: root.querySelector('[aria-label="切换到收藏轮播"]').checked,
       ordinaryOptions: [...root.querySelector('[aria-label="播放列表"]').options].map(option => option.value) };
   })()`), { ordinary: "ordinary", ordinaryRotating: true, favoriteRotating: false, ordinaryOptions: ["", "ordinary"] },
   "Opening favorites leaves the regular playlist and its rotation untouched");
-  await evaluate(`${root}.querySelector('[aria-label="收藏自动轮播"]').click()`);
+  assert.equal(await evaluate(`[...${root}.querySelectorAll('.studio-bar button')].find(button => button.textContent.includes('清除')).textContent`), "清除壁纸并停止轮播");
+  await evaluate(`${root}.querySelector('[aria-label="切换到收藏轮播"]').click()`);
   assert.deepEqual(await readControlAction(session), {
     action: null, workspace: { operation: "favorite-auto", enabled: true },
   });
-  await finishStudioWorkspace(session, { favoriteRotating: true });
-  assert.equal(await evaluate(`[...${root}.querySelectorAll('label')].find(label => label.textContent === '自动轮播').querySelector('input').checked`), true);
+  await finishStudioWorkspace(session, { rotating: false, favoriteRotating: true });
+  assert.equal(await evaluate(`[...${root}.querySelectorAll('label')].find(label => label.textContent === '切换到列表轮播').querySelector('input').checked`), false);
+  assert.equal(await evaluate(`${root}.querySelector('[aria-label="收藏自动轮播"]').checked`), true);
   await evaluate(`(() => {
     const form = ${root}.querySelector('[aria-label="收藏轮播"]');
     form.querySelector('[aria-label="收藏切换间隔（分钟）"]').value = '12';
@@ -1489,6 +1516,17 @@ try {
   await finishStudioWorkspace(session, { current: { id: "wallpaper-1", title: "Wallpaper 1", type: "场景" } });
   assert.equal(await evaluate(`${root}.querySelector('.studio-current strong').textContent`), "Wallpaper 1");
   assert.equal(await evaluate(`${quickNext}.disabled`), false);
+  await evaluate(`${root}.querySelector('.studio-tile[data-id="wallpaper-2"]').click()`);
+  assert.equal((await readControlAction(session)).workspace.id, "wallpaper-2");
+  await evaluate(`(() => {
+    const root = ${root};
+    root.querySelector('.studio-tile[data-id="wallpaper-3"]').click();
+    [...root.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === '外观').click();
+  })()`);
+  await finishStudioWorkspace(session, { current: { id: "wallpaper-2", title: "Wallpaper 2", type: "场景" } });
+  assert.deepEqual(await readControlAction(session), { action: null }, "Leaving the gallery cancels the queued selection");
+  await evaluate(`[...${root}.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === '壁纸库').click()`);
+  assert.equal(await evaluate(`${root}.querySelector('.studio-current strong').textContent`), "Wallpaper 2");
   const layouts = await evaluate(`(() => {
     const root = ${root};
     const grid = root.querySelector('.studio-grid');
@@ -1634,7 +1672,7 @@ try {
   assert.equal(await evaluate("getComputedStyle(document.getElementById('codex-dream-skin-media')).opacity"), "1");
   await evaluate(`${root}.querySelector('.trigger').click(); ${root}.querySelector('.trigger').click()`);
   await evaluate(`[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
-    .find(button => button.textContent === '专注模式').click()`);
+    .find(button => button.textContent === '开启专注模式').click()`);
   const { action } = await readControlAction(session);
   assert.equal(action, "focus");
   const focused = await applyStudioAction(preferencePath, action);

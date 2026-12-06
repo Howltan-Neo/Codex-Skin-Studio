@@ -33,6 +33,7 @@ internal sealed class ActionButton : Button
   private ActionGlyph _glyph;
   private bool _pointerInside;
   private bool _pressed;
+  private bool _spacePressed;
   private bool _studioMaterial;
   private bool _iconOnly;
   private Bitmap? _studioIcon;
@@ -93,6 +94,27 @@ internal sealed class ActionButton : Button
   protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
   protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
 
+  protected override void OnKeyDown(KeyEventArgs e)
+  {
+    base.OnKeyDown(e);
+    if (e.KeyData != Keys.Space || _spacePressed) return;
+    _spacePressed = true;
+    Invalidate();
+  }
+
+  protected override void OnKeyUp(KeyEventArgs e)
+  {
+    if (e.KeyCode == Keys.Space && _spacePressed) { _spacePressed = false; Invalidate(); }
+    base.OnKeyUp(e);
+  }
+
+  protected override void OnLostFocus(EventArgs e)
+  {
+    _spacePressed = false;
+    base.OnLostFocus(e);
+    Invalidate();
+  }
+
   public override Size GetPreferredSize(Size proposedSize)
   {
     if (!StudioMaterial) return base.GetPreferredSize(proposedSize);
@@ -123,7 +145,7 @@ internal sealed class ActionButton : Button
     var red = BackColor.GetBrightness() < .5f ? Color.FromArgb(255, 127, 147) : Color.FromArgb(193, 40, 68);
     if (favorite) fill = Blend(BackColor, red, .12f);
     if (!Enabled) fill = Blend(fill, Parent?.BackColor ?? fill, .7f);
-    else if (_pressed && _pointerInside) fill = Blend(fill, ForeColor, .14f);
+    else if (_spacePressed || (_pressed && _pointerInside)) fill = Blend(fill, ForeColor, .14f);
     else if (_pointerInside) fill = _selected ? Blend(fill, ForeColor, .05f) : FlatAppearance.MouseOverBackColor;
     if (SystemInformation.HighContrast)
       fill = (_selected || _pointerInside) && Enabled ? SystemColors.Highlight : SystemColors.Control;

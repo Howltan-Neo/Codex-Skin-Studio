@@ -59,7 +59,9 @@ foreach ($requiredDefinition in @(
   'Source: "{#StageRoot}\payload\*"',
   'DestDir: "{app}\payload"',
   'Flags: unchecked',
-  'Flags: nowait postinstall skipifsilent',
+  '-LaunchTray -ShowWindow"; WorkingDir: "{app}"; Description: "{cm:LaunchStudio}"; Flags: nowait postinstall skipifsilent',
+  '#define AppUrl "https://github.com/Howltan-Neo/Codex-Skin-Studio"',
+  'AppSupportURL={#AppUrl}/issues',
   'english.ConfirmUninstall=Uninstall will restore the original appearance',
   'Name: "chinesesimplified"; MessagesFile: "{#StageRoot}\languages\ChineseSimplified.isl"',
   'chinesesimplified.ConfirmUninstall=',
@@ -69,12 +71,15 @@ foreach ($requiredDefinition in @(
   "ExtractTemporaryFiles('{tmp}\setup-bootstrap.ps1');",
   "ExtractTemporaryFiles('{tmp}\payload\*');",
   "RunBootstrap(TemporaryBootstrap, '-Install', WizardSilent, ExitCode)",
-  "RaiseException('Codex Dynamic Skin initialization could not be started.');",
+  "RaiseException(CustomMessage('InitCouldNotStart'));",
+  "FmtMessage(CustomMessage('InitFailed'), [IntToStr(ExitCode)])",
+  'chinesesimplified.InitFailed=',
   'procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);',
   'if CurUninstallStep <> usUninstall then',
   "RunBootstrap(ExpandConstant('{app}\setup-bootstrap.ps1'), '-Uninstall', True, ExitCode)",
-  "'Codex Dynamic Skin could not restore Codex (exit code ' +",
-  "IntToStr(ExitCode) + '). No installed files were removed.'",
+  "RaiseException(CustomMessage('UninstallRestoreFailed'));",
+  'english.UninstallRestoreFailed=Codex Skin Studio could not restore the official appearance. Installed files were kept.',
+  'chinesesimplified.UninstallRestoreFailed=',
   '[Registry]',
   'Root: HKCU; Subkey: "Software\Classes\codex-skin-studio"',
   'ValueName: "URL Protocol"; ValueData: ""',
@@ -150,7 +155,7 @@ $runBootstrapIndex = $definition.IndexOf(
   [System.StringComparison]::Ordinal
 )
 $uninstallFailureIndex = $definition.LastIndexOf(
-  "'Codex Dynamic Skin could not restore Codex (exit code ' +",
+  "RaiseException(CustomMessage('UninstallRestoreFailed'));",
   [System.StringComparison]::Ordinal
 )
 if ($uninstallStepIndex -lt 0 -or $runBootstrapIndex -le $uninstallStepIndex -or

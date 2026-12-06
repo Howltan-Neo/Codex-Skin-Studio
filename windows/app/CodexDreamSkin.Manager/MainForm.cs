@@ -171,7 +171,13 @@ internal sealed partial class MainForm : Form
       _workspace ??= new WallpaperWorkspace(_service, _rotation,
         SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex);
       _rotation.ListsChanged += RefreshStatus;
-      _autoStartItem.Checked = AutoStartManager.IsEnabled();
+      _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var autoStartEnabled);
+      _autoStartItem.Checked = autoStartEnabled;
+      if (!_autoStartItem.Enabled)
+      {
+        _autoStartItem.Text = "开机启动管理器不可用";
+        _autoStartItem.ToolTipText = "Windows 限制了对启动项的读取。可以照常打开并使用 Studio。";
+      }
       RefreshStatus();
       await ReloadLibraryAsync();
       _statusTimer.Start();
@@ -1020,12 +1026,7 @@ internal sealed partial class MainForm : Form
       groups.Controls.Add(action);
       return action;
     }
-    var pausePlayback = PlaybackAction("暂停壁纸", ActionGlyph.Pause, async () =>
-    {
-      bool paused = _service.GetPlaybackPreferences().Paused;
-      await RunOperationAsync("正在更新播放状态…", () => _service.SetPlaybackAsync(paused ? "resume" : "pause", _lifetime.Token),
-        paused ? "已恢复壁纸播放。" : "壁纸播放已暂停。");
-    });
+    var pausePlayback = PlaybackAction("暂停壁纸", ActionGlyph.Pause, ToggleWallpaperPlaybackAsync);
     var focusPlayback = PlaybackAction("专注模式", ActionGlyph.Window, async () =>
     {
       bool focused = _service.GetPlaybackPreferences().Focused;
@@ -1036,9 +1037,9 @@ internal sealed partial class MainForm : Form
     {
       bool paused = values.GetValueOrDefault("paused") == 1;
       bool focused = values.GetValueOrDefault("focused") == 1;
-      pausePlayback.Text = paused ? "继续播放" : "暂停壁纸";
+      pausePlayback.Text = WallpaperPlaybackLabel(paused);
       pausePlayback.Glyph = paused ? ActionGlyph.Play : ActionGlyph.Pause;
-      focusPlayback.Text = focused ? "退出专注模式" : "专注模式";
+      focusPlayback.Text = focused ? "退出专注模式" : "开启专注模式";
       focusPlayback.StudioSelected = focused;
     });
     PlaybackAction("下一张壁纸", ActionGlyph.Next, () => RunOperationAsync("正在切换壁纸…", async () =>
@@ -1046,12 +1047,14 @@ internal sealed partial class MainForm : Form
       if (await _rotation.NextAsync(favorites: _rotation.FavoriteEnabled) is null)
         throw new InvalidOperationException("当前列表没有可切换的壁纸。");
     }, "已切换到下一张壁纸。"));
-    PlaybackAction("清除当前壁纸", ActionGlyph.Close, () => RunOperationAsync("正在清除当前壁纸…", async () =>
+    var clearWallpaper = PlaybackAction("清除壁纸", ActionGlyph.Close, () => RunOperationAsync("正在清除当前壁纸…", async () =>
     {
       await _service.ClearWallpaperAsync(_lifetime.Token);
       _rotation.ClearCurrent();
       _rotation.StopRotation();
-    }, "已清除当前壁纸，并停止轮播。"));
+    }, "已清除当前壁纸。"));
+    readers.Add(_ => clearWallpaper.Text = _rotation.StandardEnabled || _rotation.FavoriteEnabled
+      ? "清除壁纸并停止轮播" : "清除壁纸");
     AddSection("轮播");
     _playlistStatus.ForeColor = TextMuted;
     _playlistStatus.Height = 39;
@@ -1739,7 +1742,7 @@ internal sealed partial class MainForm : Form
           exception is not OperationCanceledException)
         {
           await _service.ApplyWallpaperEngineSceneFallbackAsync(item.Path, exception, _lifetime.Token);
-          previewFallbackMessage = $"{exception.Message} 已回退应用该场景的静态预览图。";
+          previewFallbackMessage = $"已应用静态预览 · {item.Name}。实时场景未能播放，可重新应用重试。";
         }
         applied = true;
         if (item.Source == WallpaperSource.Library) _rotation.RegisterAppliedLocal(item);
@@ -1747,12 +1750,7 @@ internal sealed partial class MainForm : Form
       $"已应用：{item.Name}");
     if (previewFallbackMessage is not null)
     {
-      MessageBox.Show(
-        this,
-        previewFallbackMessage,
-        DisplayName,
-        MessageBoxButtons.OK,
-        MessageBoxIcon.Warning);
+      ShowMessage(previewFallbackMessage, false);
     }
     if (applied && applyFraming && ReferenceEquals(_selectedWallpaper, item))
     {
@@ -1791,24 +1789,20 @@ internal sealed partial class MainForm : Form
       refreshLibrary: false);
   }
 
-  private async Task RestoreAsync()
-  {
-    var answer = MessageBox.Show(
-      "这会暂停个性化外观并恢复 Codex 官方外观，受管调试会话继续运行。是否继续？",
-      "恢复官方外观",
-      MessageBoxButtons.YesNo,
-      MessageBoxIcon.Warning,
-      MessageBoxDefaultButton.Button2);
-    if (answer != DialogResult.Yes)
-    {
-      return;
-    }
+  private Task RestoreAsync() => RunOperationAsync(
+    "正在恢复 Codex 官方外观…",
+    () => _service.RestoreAsync(_lifetime.Token),
+    "已恢复 Codex 官方外观。可从管理器重新应用个性化外观。");
 
-    await RunOperationAsync(
-      "正在恢复 Codex 官方外观…",
-      () => _service.RestoreAsync(_lifetime.Token),
-      "已恢复 Codex 官方外观。",
-      refreshLibrary: false);
+  private static string WallpaperPlaybackLabel(bool paused) => paused ? "继续播放壁纸" : "暂停壁纸";
+
+  private Task ToggleWallpaperPlaybackAsync()
+  {
+    var (paused, _) = _service.GetPlaybackPreferences();
+    return RunOperationAsync(
+      paused ? "正在继续播放壁纸…" : "正在暂停壁纸…",
+      () => _service.SetPlaybackAsync(paused ? "resume" : "pause", _lifetime.Token),
+      paused ? "壁纸已继续播放。" : "壁纸已暂停。");
   }
 
   private void SelectCenterPage(Control target, ActionButton selected)
@@ -2191,11 +2185,10 @@ internal sealed partial class MainForm : Form
   private void ShowError(Exception exception)
   {
     ShowMessage(exception.Message, true);
-    MessageBox.Show(
-      exception.Message,
-      DisplayName,
-      MessageBoxButtons.OK,
-      MessageBoxIcon.Error);
+    if (!Visible || WindowState == FormWindowState.Minimized)
+    {
+      _trayIcon.ShowBalloonTip(3500, DisplayName, "操作未完成。打开管理器查看原因并重试。", ToolTipIcon.Warning);
+    }
   }
 
   private NotifyIcon BuildTrayIcon()
@@ -2216,14 +2209,7 @@ internal sealed partial class MainForm : Form
       "正在启动 Codex 动态壁纸…",
       () => _service.StartAsync(_lifetime.Token),
       "Codex 动态壁纸已启动。"));
-    var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) =>
-    {
-      var (paused, _) = _service.GetPlaybackPreferences();
-      await RunOperationAsync(
-        paused ? "正在恢复壁纸…" : "正在暂停壁纸…",
-        () => _service.SetPlaybackAsync(paused ? "resume" : "pause", _lifetime.Token),
-        paused ? "已恢复壁纸。" : "已暂停壁纸。", refreshLibrary: false);
-    });
+    var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
     var focus = AddItem("开启专注模式", ActionGlyph.Window, async (_, _) =>
     {
       var (_, focused) = _service.GetPlaybackPreferences();
@@ -2257,7 +2243,8 @@ internal sealed partial class MainForm : Form
         }
       }
       var (paused, focused) = _service.GetPlaybackPreferences();
-      playback.Text = paused ? "恢复壁纸" : "暂停壁纸";
+      playback.Text = WallpaperPlaybackLabel(paused);
+      playback.Enabled = focus.Enabled = !_busy;
       focus.Text = focused ? "退出专注模式" : "开启专注模式";
     };
     menu.Items.Add(new ToolStripSeparator());
@@ -2319,11 +2306,7 @@ internal sealed partial class MainForm : Form
     args.Cancel = true;
     _preview.PauseVideo();
     Hide();
-    _trayIcon.ShowBalloonTip(
-      1800,
-      DisplayName,
-      "管理器仍在任务栏托盘运行。",
-      ToolTipIcon.Info);
+    // The tray keeps rotation available after the window closes.
   }
 
   private void ClearLibraryCards()

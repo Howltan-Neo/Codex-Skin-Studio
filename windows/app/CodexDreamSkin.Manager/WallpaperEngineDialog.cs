@@ -1130,13 +1130,18 @@ internal sealed class WallpaperEngineDialog : Form
       const int horizontalScroll = 0x114, verticalScroll = 0x115, mouseWheel = 0x20A;
       if (message.Msg == mouseWheel && View == View.LargeIcon &&
           SystemInformation.MouseWheelScrollLines is > 0 and var lines &&
-          SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast)
+          SystemInformation.IsMenuAnimationEnabled && System.Windows.SystemParameters.ClientAreaAnimation &&
+          !SystemInformation.HighContrast)
       {
         var delta = (short)((long)message.WParam >> 16);
         var pixels = (int)Math.Round(-delta * Math.Min(lines, 12) * 36d * DeviceDpi / (120 * 96));
         var limit = Math.Max(120, ClientSize.Height);
+        if (pixels == 0) { base.WndProc(ref message); return; }
+        var reversing = _scrollRemaining != 0 && Math.Sign(_scrollRemaining) != Math.Sign(pixels);
+        if (reversing) _scrollRemaining = 0;
         _scrollRemaining = Math.Clamp(_scrollRemaining + pixels, -limit, limit);
-        if (!_scrollTimer.Enabled) _scrollTimer.Start();
+        if (!_scrollTimer.Enabled || reversing) ScrollStep();
+        if (_scrollRemaining != 0) _scrollTimer.Start();
         message.Result = 0;
         return;
       }

@@ -25,7 +25,7 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppUrl}
-AppSupportURL={#AppUrl}
+AppSupportURL={#AppUrl}/issues
 DefaultDirName={localappdata}\Programs\CodexSkinStudio
 DisableDirPage=no
 DefaultGroupName={#AppName}
@@ -63,8 +63,16 @@ english.ConfirmUninstall=Uninstall will restore the original appearance, remove 
 chinesesimplified.ConfirmUninstall=卸载将恢复官方外观并移除动态壁纸运行时；Codex 保持打开，已保存主题和图片会保留。%n%n是否继续？
 
 [CustomMessages]
-english.StartupTaskDescription=Start Codex Dynamic Skin when I sign in
+english.StartupTaskDescription=Start Codex Skin Studio when I sign in
 chinesesimplified.StartupTaskDescription=登录时启动 Codex Skin Studio
+english.LaunchStudio=Open Codex Skin Studio
+chinesesimplified.LaunchStudio=打开 Codex Skin Studio
+english.InitFailed=Codex Skin Studio setup failed (code %1). Installed application files were kept. Check that the Microsoft Store version of Codex is installed, then run Setup again.
+chinesesimplified.InitFailed=Codex Skin Studio 安装失败（代码 %1）。已保留原有安装文件。请确认已安装 Microsoft Store 版 Codex，再运行安装程序。
+english.InitCouldNotStart=Could not start Codex Skin Studio setup. Run the installer again.
+chinesesimplified.InitCouldNotStart=无法启动 Codex Skin Studio 安装。请重新运行安装程序。
+english.UninstallRestoreFailed=Codex Skin Studio could not restore the official appearance. Installed files were kept. Open Studio, choose Restore official appearance, then try uninstalling again.
+chinesesimplified.UninstallRestoreFailed=Codex Skin Studio 未能恢复官方外观，已保留安装文件。请在 Studio 中恢复官方外观后重试卸载。
 
 [Tasks]
 Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "Additional options:"; Flags: unchecked
@@ -94,7 +102,7 @@ Root: HKCU; Subkey: "Software\Classes\codex-skin-studio\DefaultIcon"; ValueType:
 Root: HKCU; Subkey: "Software\Classes\codex-skin-studio\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{#PersistentPowerShellPath}"" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{localappdata}\CodexSkinStudio\engine\scripts\apply-community-theme.ps1"" ""%1"""
 
 [Run]
-Filename: "{#PowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray"; WorkingDir: "{app}"; Description: "启动 Codex Skin Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{#PowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; Description: "{cm:LaunchStudio}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function PowerShellArguments(
@@ -128,8 +136,7 @@ end;
 
 function InstallInitializationFailureMessage(const ExitCode: Integer): String;
 begin
-  Result := 'Codex Dynamic Skin could not be initialized (exit code ' +
-    IntToStr(ExitCode) + '). No installed application files were changed.';
+  Result := FmtMessage(CustomMessage('InitFailed'), [IntToStr(ExitCode)]);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -144,7 +151,7 @@ begin
   ExtractTemporaryFiles('{tmp}\payload\*');
   TemporaryBootstrap := ExpandConstant('{tmp}\setup-bootstrap.ps1');
   if not RunBootstrap(TemporaryBootstrap, '-Install', WizardSilent, ExitCode) then
-    RaiseException('Codex Dynamic Skin initialization could not be started.');
+    RaiseException(CustomMessage('InitCouldNotStart'));
   if ExitCode <> 0 then
     RaiseException(InstallInitializationFailureMessage(ExitCode));
 end;
@@ -158,10 +165,10 @@ begin
 
   { The standard Inno confirmation has completed before usUninstall. }
   if not RunBootstrap(ExpandConstant('{app}\setup-bootstrap.ps1'), '-Uninstall', True, ExitCode) then
-    RaiseException('Codex Dynamic Skin restoration could not be started. No installed files were removed.');
+    RaiseException(CustomMessage('UninstallRestoreFailed'));
   if ExitCode <> 0 then
-    RaiseException(
-      'Codex Dynamic Skin could not restore Codex (exit code ' +
-      IntToStr(ExitCode) + '). No installed files were removed.'
-    );
+  begin
+    Log('Studio uninstall restore exit code: ' + IntToStr(ExitCode));
+    RaiseException(CustomMessage('UninstallRestoreFailed'));
+  end;
 end;

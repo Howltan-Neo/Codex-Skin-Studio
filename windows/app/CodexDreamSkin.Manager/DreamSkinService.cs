@@ -192,10 +192,15 @@ internal sealed class DreamSkinService : IDisposable
     return items.EnumerateArray().Select(ParseWallpaperEngineItem).ToArray();
   }
 
+  internal const string GalleryUnavailable = "无法读取 Wallpaper Engine 壁纸库。请确认 Steam 库可读且壁纸已下载，再点刷新。也可使用本地壁纸。";
+
   public async Task<WallpaperEngineLibrary> ListWallpaperEngineGalleryAsync(CancellationToken cancellationToken)
   {
     var result = await RunManagerCommandAsync(new[] { "-Action", "ListStudioGallery" }, cancellationToken);
-    result.ThrowIfFailed("读取 Wallpaper Engine 壁纸库");
+    if (result.ExitCode != 0)
+    {
+      throw new InvalidOperationException(GalleryUnavailable);
+    }
     return JsonSerializer.Deserialize<WallpaperEngineLibrary>(result.StandardOutput,
       new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
       ?? new WallpaperEngineLibrary([], []);

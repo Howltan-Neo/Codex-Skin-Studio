@@ -16,7 +16,7 @@ try {
   $null = Get-DreamSkinNodeRuntime
   $registeredInstalls = @(Get-DreamSkinRegisteredCodexInstalls)
   if ($registeredInstalls.Count -eq 0) {
-    throw 'The official OpenAI.Codex Store package is not installed or its identity cannot be validated.'
+    throw 'The official Microsoft Store version of Codex is missing or could not be verified. Install or update Codex through Microsoft Store, then run Setup again.'
   }
 
   $StateRoot = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'

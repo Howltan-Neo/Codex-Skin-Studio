@@ -15,7 +15,7 @@ foreach ($name in @('Set-DreamSkinTrayApplyStatus', 'Complete-DreamSkinTrayApply
 
 $StateRoot = Join-Path ([IO.Path]::GetTempPath()) ('dreamskin-tray-result-' + [guid]::NewGuid().ToString('N'))
 $script:themeStatusLabel = [pscustomobject]@{ Text = ''; IsDisposed = $false }
-$notify = [pscustomobject]@{}
+$notify = [pscustomobject]@{ Text = '' }
 $notify | Add-Member ScriptMethod ShowBalloonTip { param($duration, $title, $message, $icon) $script:lastTrayBalloon = $message }
 function Get-DreamSkinTrayText {
   param($Key, $FormatArguments)
@@ -54,9 +54,12 @@ try {
       Process = $process; Timer = $timer; Token = $token; ResultPath = $resultPath; ThemeName = 'Paper'
     }
     $script:trayApplyPending = $true
+    $script:lastTrayBalloon = $null
     Complete-DreamSkinTrayApply
     if ($script:trayApplySucceeded -ne $case.Expected) { throw "Wrong result: $($case.Name)" }
-    if (($script:lastTrayBalloon -like 'Applied:*') -ne $case.Expected) { throw "False success balloon: $($case.Name)" }
+    if ([bool]$script:lastTrayBalloon -eq $case.Expected) { throw "Unexpected notification: $($case.Name)" }
+    if (($script:trayApplyStatus -like 'Applied:*') -ne $case.Expected) { throw "Wrong inline status: $($case.Name)" }
+    if (($notify.Text -like '*Applied:*') -ne $case.Expected) { throw "Wrong tooltip status: $($case.Name)" }
     if ($script:trayApplyPending -or $null -ne $script:trayApplyOperation -or
       -not $process.Disposed -or -not $timer.Disposed -or -not $timer.Stopped -or
       (Test-Path -LiteralPath $resultPath)) { throw "Result cleanup failed: $($case.Name)" }

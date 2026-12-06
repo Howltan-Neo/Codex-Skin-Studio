@@ -1,3 +1,4 @@
+using System.IO;
 using Microsoft.Win32;
 
 namespace CodexDreamSkin.Manager;
@@ -7,11 +8,21 @@ internal static class AutoStartManager
   private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
   private const string ValueName = "CodexSkinStudioManager";
 
-  public static bool IsEnabled()
+  public static bool TryReadEnabled(out bool enabled)
   {
-    using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-    return key?.GetValue(ValueName) is string value &&
-      value.Contains(Environment.ProcessPath ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    enabled = false;
+    try
+    {
+      using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
+      var executable = Environment.ProcessPath;
+      enabled = executable is not null && key?.GetValue(ValueName) is string value &&
+        value.Contains(executable, StringComparison.OrdinalIgnoreCase);
+      return true;
+    }
+    catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+    {
+      return false;
+    }
   }
 
   public static void SetEnabled(bool enabled)

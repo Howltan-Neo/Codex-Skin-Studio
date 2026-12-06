@@ -47,15 +47,13 @@ try {
   $notify.Visible = $true
   $menu = [System.Windows.Forms.ContextMenuStrip]::new()
   $notify.ContextMenuStrip = $menu
+  $script:trayApplyStatus = ''
+  $script:trayApplyPending = $false
 
   function Show-DreamSkinTrayError {
     param([string]$Message)
-    [void][System.Windows.Forms.MessageBox]::Show(
-      $Message,
-      'Codex 动态壁纸',
-      [System.Windows.Forms.MessageBoxButtons]::OK,
-      [System.Windows.Forms.MessageBoxIcon]::Error
-    )
+    Set-DreamSkinTrayApplyStatus -Message $Message
+    $notify.ShowBalloonTip(3500, 'Codex Skin Studio', $Message, [System.Windows.Forms.ToolTipIcon]::Warning)
   }
 
   function Get-DreamSkinTrayText {
@@ -106,6 +104,8 @@ try {
     param([string]$Message, [bool]$Success = $false)
     $script:trayApplyStatus = $Message
     $script:trayApplySucceeded = $Success
+    $tooltip = ('Codex Skin Studio · ' + $Message) -replace '[\r\n]+', ' '
+    $notify.Text = $tooltip.Substring(0, [Math]::Min(63, $tooltip.Length))
   }
 
   function Complete-DreamSkinTrayApply {
@@ -134,8 +134,9 @@ try {
       $script:trayApplyPending = $false
     }
     Set-DreamSkinTrayApplyStatus -Message $message -Success $success
-    $icon = if ($success) { [System.Windows.Forms.ToolTipIcon]::Info } else { [System.Windows.Forms.ToolTipIcon]::Warning }
-    $notify.ShowBalloonTip(3500, 'Codex Dream Skin', $message, $icon)
+    if (-not $success) {
+      $notify.ShowBalloonTip(3500, 'Codex Skin Studio', $message, [System.Windows.Forms.ToolTipIcon]::Warning)
+    }
   }
 
   function Start-DreamSkinVerifiedTrayApply {
@@ -326,6 +327,10 @@ try {
       $status += " · $($active.Theme.name)"
     }
     $null = Add-DreamSkinTrayItem -Items $menu.Items -Text $status -Action $null -Enabled $false
+    if ($script:trayApplyStatus) {
+      $resultLabel = [System.Windows.Forms.ToolStripLabel]::new($script:trayApplyStatus)
+      [void]$menu.Items.Add($resultLabel)
+    }
     if ($null -ne $active -and $null -ne $active.Theme) {
       Add-DreamSkinRevealControl -Items $menu.Items -Theme $active.Theme
     }
