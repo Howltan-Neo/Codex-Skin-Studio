@@ -15,15 +15,15 @@ internal static class ScenePreview
   {
     cancellationToken.ThrowIfCancellationRequested();
     var fullScenePath = Path.GetFullPath(scenePath);
-    if (activeStream?.GetActivePreviewUri(fullScenePath) is { } uri &&
-        await ScenePreviewStream.TryCaptureAsync(uri, cancellationToken) is { } activeFrame)
-    {
-      return activeFrame;
-    }
-
-    await RendererSlot.WaitAsync(cancellationToken).ConfigureAwait(false);
+    await RendererSlot.WaitAsync(cancellationToken);
     try
     {
+      if (activeStream?.GetActivePreviewUri(fullScenePath) is { } uri &&
+          await ScenePreviewStream.TryCaptureAsync(uri, cancellationToken).ConfigureAwait(false) is { } activeFrame)
+      {
+        return activeFrame;
+      }
+
       return await Task.Run(() => RenderAsync(stateRoot, fullScenePath, cancellationToken), cancellationToken)
         .ConfigureAwait(false);
     }
