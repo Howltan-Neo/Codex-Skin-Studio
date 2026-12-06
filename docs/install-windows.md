@@ -33,4 +33,4 @@
 - **顶栏没有「外观」**时，先确认通过管理器的 **启动 / 重新应用** 或开始菜单 **Codex - 带壁纸启动** 进入，然后等工作界面加载。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览**时，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者**时，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v1.9.1.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v1.9.2.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

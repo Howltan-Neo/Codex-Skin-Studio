@@ -4,10 +4,10 @@
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.2"><img alt="v1.9.2 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.2/CodexSkinStudio-Setup-v1.9.2.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-**[⬇ 下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe)**　·　[📖 安装图解](docs/install-windows.md)　·　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[English](README.en.md)
+**[⬇ 下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.2/CodexSkinStudio-Setup-v1.9.2.exe)**　·　[📖 安装图解](docs/install-windows.md)　·　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[English](README.en.md)
 
 [🎛️ 玻璃与配色](#adjust-glass)　·　[🖼️ Studio 图库](#studio-gallery)　·　[🎯 三步上手](#三步换一张壁纸)　·　[📷 完整图册](docs/showcase/README.md)　·　[☕ 赞赏支持](#赞赏支持)
 
@@ -66,7 +66,7 @@
 
 ## ⚡ 让 Agent 帮你安装
 
-自己安装只需三步。从下载页的 **Assets** 选择 `CodexSkinStudio-Setup-v1.9.1.exe`，双击选择安装文件夹，完成后双击桌面的 **Codex Skin Studio** 图标。也可以把下面这段话复制给能操作本机 Windows 的 Agent。
+自己安装只需三步。从下载页的 **Assets** 选择 `CodexSkinStudio-Setup-v1.9.2.exe`，双击选择安装文件夹，完成后双击桌面的 **Codex Skin Studio** 图标。也可以把下面这段话复制给能操作本机 Windows 的 Agent。
 
 ```text
 请在我的 Windows 电脑上安装 Codex Skin Studio，项目地址是
@@ -142,11 +142,11 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 
 ## 📊 项目统计
 
-**Stars** 是给仓库点星的人数。**Setup downloads** 只统计 v1.9.1 的 Windows 安装包下载次数，同一人可以下载多次。
+**Stars** 是给仓库点星的人数。**Setup downloads** 只统计 v1.9.2 的 Windows 安装包下载次数，同一人可以下载多次。
 
 <p>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.1"><img alt="v1.9.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.1/CodexSkinStudio-Setup-v1.9.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.2"><img alt="v1.9.2 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.2/CodexSkinStudio-Setup-v1.9.2.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
