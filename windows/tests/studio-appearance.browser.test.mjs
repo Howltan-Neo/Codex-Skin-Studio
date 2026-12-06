@@ -77,9 +77,15 @@ try {
     assert.ok(nodes.some(node => node.role?.value === "group" && node.name?.value === name), name);
     assert.ok(nodes.some(node => node.role?.value === "heading" && node.name?.value === name), name);
   }
+  function setDisplayPreferences(scheme, motion = "no-preference") {
+    return command("Emulation.setEmulatedMedia", { features: [
+      { name: "prefers-color-scheme", value: scheme },
+      { name: "prefers-reduced-motion", value: motion },
+    ] });
+  }
   await command("Page.enable");
   await command("Emulation.setDeviceMetricsOverride", { width: 1100, height: 740, deviceScaleFactor: 1, mobile: false });
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await setDisplayPreferences("light");
   await command("Page.navigate", { url: pathToFileURL(resolve("windows/tests/fixtures/studio-appearance.html")).href });
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -108,13 +114,12 @@ try {
     tile.innerHTML = '<img alt="">';
     ${root}.appendChild(tile);
   })()`);
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const imageMotion = `${root}.querySelector('.studio-tile img')`;
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.14s");
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await setDisplayPreferences("light", "reduce");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0s");
   await evaluate(`${root}.querySelector('.studio-tile').remove()`);
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await setDisplayPreferences("light");
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
   assert.equal(await evaluate(`${root}.querySelector('.trigger').getAttribute('aria-expanded')`), "true");
@@ -127,7 +132,7 @@ try {
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
   assert.equal(await evaluate(`${root}.activeElement === ${root}.querySelector('.trigger')`), true);
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await setDisplayPreferences("dark");
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[aria-label="外观菜单"]')).backgroundColor`), "rgb(36, 36, 36)");
   await screenshot("dark-menu.png");
