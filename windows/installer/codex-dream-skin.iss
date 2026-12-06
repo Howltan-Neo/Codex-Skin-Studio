@@ -32,7 +32,13 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
-WizardStyle=modern
+WizardStyle=modern dynamic
+WizardBackColor=#EAF3FA
+WizardBackColorDynamicDark=#15151C
+WizardImageFile={#SourcePath}\assets\wizard-panel-light.bmp
+WizardImageFileDynamicDark={#SourcePath}\assets\wizard-panel-dark.bmp
+WizardSmallImageFile={#SourcePath}\assets\wizard-mark-light.bmp
+WizardSmallImageFileDynamicDark={#SourcePath}\assets\wizard-mark-dark.bmp
 Compression=lzma2/ultra64
 SolidCompression=yes
 OutputDir={#OutputDir}
@@ -65,6 +71,8 @@ chinesesimplified.ConfirmUninstall=卸载将恢复官方外观并移除动态壁
 [CustomMessages]
 english.StartupTaskDescription=Start Codex Skin Studio when I sign in
 chinesesimplified.StartupTaskDescription=登录时启动 Codex Skin Studio
+english.StartupTaskGroupDescription=Startup
+chinesesimplified.StartupTaskGroupDescription=启动选项
 english.LaunchStudio=Open Codex Skin Studio
 chinesesimplified.LaunchStudio=打开 Codex Skin Studio
 english.InitFailed=Codex Skin Studio setup failed (code %1). Installed application files were kept. Check that the Microsoft Store version of Codex is installed, then run Setup again.
@@ -73,9 +81,13 @@ english.InitCouldNotStart=Could not start Codex Skin Studio setup. Run the insta
 chinesesimplified.InitCouldNotStart=无法启动 Codex Skin Studio 安装。请重新运行安装程序。
 english.UninstallRestoreFailed=Codex Skin Studio could not restore the official appearance. Installed files were kept. Open Studio, choose Restore official appearance, then try uninstalling again.
 chinesesimplified.UninstallRestoreFailed=Codex Skin Studio 未能恢复官方外观，已保留安装文件。请在 Studio 中恢复官方外观后重试卸载。
+english.UninstallBusy=Studio is processing an operation or adjusting the screen. Save or cancel the current operation, exit Studio from the tray, then try uninstalling again.
+chinesesimplified.UninstallBusy=Studio 正在处理操作或调整画面。请保存或取消当前操作，从托盘退出 Studio，再重试卸载。
+english.UninstallOtherInstance=Another Codex Skin Studio installation is using this runtime. Exit that Studio from the tray, then try uninstalling again.
+chinesesimplified.UninstallOtherInstance=另一位置的 Codex Skin Studio 正在使用此运行时。请从托盘退出该 Studio，再重试卸载。
 
 [Tasks]
-Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "Additional options:"; Flags: unchecked
+Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "{cm:StartupTaskGroupDescription}"; Flags: unchecked
 
 [Files]
 ; Keep a second, temporary copy so initialization runs before Inno starts
@@ -169,6 +181,10 @@ begin
   if ExitCode <> 0 then
   begin
     Log('Studio uninstall restore exit code: ' + IntToStr(ExitCode));
+    if ExitCode = 3 then
+      RaiseException(CustomMessage('UninstallBusy'));
+    if ExitCode = 4 then
+      RaiseException(CustomMessage('UninstallOtherInstance'));
     RaiseException(CustomMessage('UninstallRestoreFailed'));
   end;
 end;

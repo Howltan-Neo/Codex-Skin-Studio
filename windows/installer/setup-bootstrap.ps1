@@ -55,6 +55,41 @@ try {
 
   $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $stateRoot
   if ($Uninstall) {
+    $installedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
+    Assert-DreamSkinNoReparseComponents -Path $installedManager
+    $uninstallSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $uninstallUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
+    try {
+      # Installations in the same user profile share their engine. Stop before touching
+      # that engine if a different installation is still using it.
+      foreach ($instance in $instances) {
+        if ($instance.HasExited) { continue }
+        if ($instance.SessionId -ne $uninstallSession) {
+          # A second session of this account shares LocalAppData, but it has its own UI.
+          $other = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.Id) -ErrorAction Stop
+          if (-not $other -or $instance.HasExited) { continue }
+          $owner = Invoke-CimMethod -InputObject $other -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+          if (-not $owner -or $owner.ReturnValue -ne 0 -or -not $owner.Sid -or $owner.Sid -eq $uninstallUser -or
+              ($instance.Path -and (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager))) { exit 4 }
+          continue
+        }
+        if (-not $instance.Path -or
+            -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { exit 4 }
+      }
+      foreach ($instance in $instances) {
+        if ($instance.HasExited -or $instance.SessionId -ne $uninstallSession) { continue }
+        # The installed binary also verifies the receiving PID and executable path.
+        # Keep the process handle through shutdown so a reused PID cannot be targeted.
+        $null = $instance.Handle
+        $request = Start-Process -FilePath $installedManager -ArgumentList @('--exit-for-uninstall', [string]$instance.Id) -WindowStyle Hidden -PassThru
+        try {
+          if (-not $request.WaitForExit(10000) -or -not $instance.WaitForExit(7000)) { exit 3 }
+        } finally { $request.Dispose() }
+      }
+    } finally {
+      foreach ($instance in $instances) { $instance.Dispose() }
+    }
     Stop-DreamSkinTrayProcess -ScriptPaths @($engine.Tray) -RequireStopped
     Stop-DreamSkinThemeManagerProcess -StateRoot $stateRoot
     $managerMaintenance = Enter-DreamSkinThemeManagerMaintenance

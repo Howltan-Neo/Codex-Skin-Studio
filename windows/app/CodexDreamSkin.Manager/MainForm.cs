@@ -172,7 +172,7 @@ internal sealed partial class MainForm : Form
     Shown += (_, _) =>
     {
       _workspace ??= new WallpaperWorkspace(_service, _rotation,
-        SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex);
+        SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex, TryExitForUninstall);
       _rotation.ListsChanged += RefreshStatus;
       _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var autoStartEnabled);
       _autoStartItem.Checked = autoStartEnabled;
@@ -2389,6 +2389,14 @@ internal sealed partial class MainForm : Form
       if (_libraryDirty && _localLibraryButton.StudioSelected) _ = ReloadLibraryAsync();
     }
     QueueThumbnails();
+  }
+
+  private bool TryExitForUninstall()
+  {
+    if (_busy || _editingCrop) return false;
+    _allowExit = true;
+    BeginInvoke((Action)Close);
+    return true;
   }
 
   private void OnFormClosing(object? sender, FormClosingEventArgs args)

@@ -19,6 +19,12 @@ internal static class Program
     Application.EnableVisualStyles();
     Application.SetCompatibleTextRenderingDefault(false);
 
+    if (args.Length == 2 && args[0] == "--exit-for-uninstall")
+    {
+      return int.TryParse(args[1], out var targetPid) && targetPid > 0 &&
+        SendToRunningManagerAsync("exit-for-uninstall", targetPid).GetAwaiter().GetResult() ? 0 : 1;
+    }
+
     if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
     {
       var testRoot = Directory.CreateTempSubdirectory("codex-skin-studio-self-test-");
@@ -91,7 +97,7 @@ internal static class Program
   private static bool SendToRunningManager(string operation)
     => SendToRunningManagerAsync(operation).GetAwaiter().GetResult();
 
-  private static async Task<bool> SendToRunningManagerAsync(string operation)
+  private static async Task<bool> SendToRunningManagerAsync(string operation, int? targetPid = null)
   {
     try
     {
@@ -100,7 +106,9 @@ internal static class Program
         PipeDirection.InOut, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
       await pipe.ConnectAsync(timeout.Token);
       pipe.ReadMode = PipeTransmissionMode.Byte;
-      var request = JsonSerializer.SerializeToUtf8Bytes(new { operation });
+      var request = targetPid.HasValue
+        ? JsonSerializer.SerializeToUtf8Bytes(new { operation, targetPid, executable = Environment.ProcessPath })
+        : JsonSerializer.SerializeToUtf8Bytes(new { operation });
       var prefix = new byte[4];
       BinaryPrimitives.WriteInt32LittleEndian(prefix, request.Length);
       await pipe.WriteAsync(prefix, timeout.Token);
