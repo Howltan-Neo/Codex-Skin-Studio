@@ -244,7 +244,14 @@ try {
     'studio-scene\live-host.mjs',
     'studio-scene\live-client.js',
     'studio-scene\scene-audio-templates.mjs',
-    'studio-scene\webwallgl.global.min.js'
+    'studio-scene\webwallgl.global.min.js',
+    'studio-scene\licenses\WebWallGL-MIT.txt',
+    'studio-scene\licenses\MediaBunny-MPL-2.0.txt',
+    'studio-scene\licenses\SCENE-SOURCE-NOTICE.txt',
+    'studio-scene\licenses\Dom-webcodecs-MIT.txt',
+    'studio-scene\licenses\Dom-mediacapture-transform-MIT.txt',
+    'assets\compat-profile-client.mjs',
+    'assets\theme-preferences.mjs'
   )
   $missingEngineFiles = @($requiredEngineFiles | Where-Object {
     -not (Test-Path -LiteralPath (Join-Path $engine.Root $_) -PathType Leaf)
