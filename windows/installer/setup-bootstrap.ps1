@@ -70,7 +70,7 @@ try {
           $other = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.Id) -ErrorAction Stop
           if (-not $other -or $instance.HasExited) { continue }
           $owner = Invoke-CimMethod -InputObject $other -MethodName GetOwnerSid -ErrorAction SilentlyContinue
-          if (($owner -and $owner.Sid -eq $uninstallUser) -or
+          if (-not $owner -or $owner.ReturnValue -ne 0 -or -not $owner.Sid -or $owner.Sid -eq $uninstallUser -or
               ($instance.Path -and (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager))) { exit 4 }
           continue
         }
