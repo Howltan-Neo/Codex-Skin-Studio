@@ -1,4 +1,11 @@
 
+/* A tall native menu shifts up by its overflow, covering its own trigger.
+   Use the space Radix reports below the trigger and keep the native scroll. */
+html[data-dream-skin="active"] #application-menu-content[role="menu"][data-side="bottom"] {
+  max-height: min(calc(100vh - 12px), var(--radix-menubar-content-available-height, calc(100vh - 42px))) !important;
+  translate: none !important;
+}
+
 /* Windows 26.930 application-menu chrome already overlays the painted main.
    The macOS titlebar extension instead paints at y=0, doubling the Windows
    menu scrim and ending mid-header. Keep only the existing native surfaces.

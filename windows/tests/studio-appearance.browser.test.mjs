@@ -1386,6 +1386,51 @@ try {
     node => node.shadowRoot?.querySelector('.trigger')?.textContent ?? node.textContent)`),
   ["文件", "编辑", "视图", "外观", "帮助"]);
   assert.equal(await evaluate("document.querySelectorAll('[data-codex-skin-studio]').length"), 1);
+  const shortViewMenu = `(() => {
+    const trigger = document.querySelector('#native-menu > :nth-child(3)');
+    trigger.id = 'application-menu-trigger-view-menu';
+    const box = trigger.getBoundingClientRect();
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText = 'position:fixed;z-index:50;left:' + box.left + 'px;top:' + box.bottom + 'px';
+    const popup = document.createElement('div');
+    popup.id = 'application-menu-content';
+    popup.setAttribute('role', 'menu');
+    popup.setAttribute('data-side', 'bottom');
+    popup.style.cssText = 'width:250px;background:white;overflow-y:auto;max-height:calc(100vh - 12px);translate:0 -24px';
+    popup.style.setProperty('--radix-menubar-content-available-height', (innerHeight - box.bottom - 6) + 'px');
+    for (let i = 0; i < 25; i++) {
+      const option = document.createElement('button');
+      option.setAttribute('role', 'menuitem');
+      option.textContent = i ? 'View command ' + i : 'Toggle sidebar';
+      option.style.cssText = 'display:block;width:100%;height:28px';
+      popup.append(option);
+    }
+    const sidebar = document.querySelector('aside');
+    popup.firstChild.addEventListener('click', () => sidebar.toggleAttribute('data-test-sidebar-toggled'));
+    wrapper.append(popup);
+    document.body.append(wrapper);
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`;
+  for (const [width, height, dpi, zoom] of [[760, 460, 1, 1], [540, 340, 1.5, 1.25]]) {
+    await evaluate("document.getElementById('root').style.zoom = " + zoom);
+    await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: dpi, mobile: false });
+    const point = await evaluate(shortViewMenu);
+    assert.equal(await evaluate(`document.elementFromPoint(${point.x}, ${point.y}).id`),
+      "application-menu-trigger-view-menu", "The native menu's first command never covers the View trigger");
+    await command("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+    await command("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+    assert.equal(await evaluate("document.querySelector('aside').hasAttribute('data-test-sidebar-toggled')"), false);
+    assert.ok(await evaluate(`(() => {
+      const popup = document.getElementById('application-menu-content');
+      const bounds = popup.getBoundingClientRect();
+      popup.lastChild.scrollIntoView({block:'nearest'});
+      return bounds.bottom <= innerHeight - 5 && popup.scrollTop > 0 &&
+        popup.lastChild.getBoundingClientRect().bottom <= bounds.bottom + 1;
+    })()`), "The entire View menu stays below the trigger and its last command remains reachable");
+    await evaluate("document.getElementById('application-menu-content').parentElement.remove()");
+  }
+  await evaluate("document.getElementById('root').style.removeProperty('zoom')");
+  await command("Emulation.setDeviceMetricsOverride", { width: 760, height: 640, deviceScaleFactor: 1, mobile: false });
   const addNativeToolbar = () => {
     const controls = document.createElement("div");
     controls.setAttribute("data-app-shell-header-slot", "end");
