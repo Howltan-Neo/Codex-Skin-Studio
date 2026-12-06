@@ -66,7 +66,7 @@ internal sealed class MediaFoundationPreview
       {
         var position = new PositionVariant { Type = 20, Ticks = resumePosition.Ticks }; // VT_I8 in 100 ns units.
         try { reader.SetCurrentPosition(Guid.Empty, in position); }
-        catch (COMException) { /* A non-seekable stream starts from its beginning. */ }
+        catch (COMException) { resumePosition = TimeSpan.Zero; }
       }
       var format = GetFormat(reader);
       var clock = Stopwatch.StartNew();
@@ -80,10 +80,8 @@ internal sealed class MediaFoundationPreview
         {
           if ((flags & 1) != 0) throw new InvalidDataException();
           if ((flags & TypeChanged) != 0) format = GetFormat(reader);
-          if (sample is not null)
+          if (sample is not null && (resumePosition <= TimeSpan.Zero || timestamp >= resumePosition.Ticks))
           {
-            // Seeking can land on an earlier keyframe. Do not display stale frames.
-            if (timestamp < resumePosition.Ticks) continue;
             if (first is null) { first = timestamp; clock.Restart(); }
             var offset = checked(timestamp - first.Value);
             if (offset < 0 || offset > TimeSpan.TicksPerDay) throw new InvalidDataException();
@@ -98,6 +96,7 @@ internal sealed class MediaFoundationPreview
         }
         finally { if (sample is not null) Marshal.ReleaseComObject(sample); }
       }
+      if (first is null && resumePosition > TimeSpan.Zero) return; // The file may have become shorter while hidden.
       if (first is null) throw new InvalidDataException();
       WaitFor(clock, TimeSpan.FromTicks(end), token);
     }

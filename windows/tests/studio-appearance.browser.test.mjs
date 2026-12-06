@@ -108,6 +108,7 @@ try {
     tile.innerHTML = '<img alt="">';
     ${root}.appendChild(tile);
   })()`);
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   const imageMotion = `${root}.querySelector('.studio-tile img')`;
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.14s");
   await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });

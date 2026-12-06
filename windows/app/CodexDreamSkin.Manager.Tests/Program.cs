@@ -155,6 +155,14 @@ static void CheckWebmPreview()
   }
   catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
   Check(frames.Count >= 3, "native VP8 preview decodes consecutive distinct frames");
+
+  var restored = new MediaFoundationPreview();
+  var position = TimeSpan.FromMilliseconds(150);
+  using var firstFrame = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+  try { restored.Play(path, _ => firstFrame.Cancel(), firstFrame.Token, position); }
+  catch (OperationCanceledException) when (firstFrame.IsCancellationRequested) { }
+  Check(restored.Position >= position && restored.Position < position + TimeSpan.FromMilliseconds(100),
+    "restored video preview starts on the requested frame or its successor");
 }
 
 static void Check(bool condition, string message)
