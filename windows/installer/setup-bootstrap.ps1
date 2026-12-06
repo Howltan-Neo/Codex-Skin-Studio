@@ -55,6 +55,24 @@ try {
 
   $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $stateRoot
   if ($Uninstall) {
+    $installedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
+    Assert-DreamSkinNoReparseComponents -Path $installedManager
+    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
+    try {
+      foreach ($instance in $instances) {
+        if ($instance.HasExited -or -not $instance.Path -or
+            -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { continue }
+        # The installed binary also verifies the receiving PID and executable path.
+        # Keep the process handle through shutdown so a reused PID cannot be targeted.
+        $null = $instance.Handle
+        $request = Start-Process -FilePath $installedManager -ArgumentList @('--exit-for-uninstall', [string]$instance.Id) -WindowStyle Hidden -PassThru
+        try {
+          if (-not $request.WaitForExit(10000) -or -not $instance.WaitForExit(7000)) { exit 3 }
+        } finally { $request.Dispose() }
+      }
+    } finally {
+      foreach ($instance in $instances) { $instance.Dispose() }
+    }
     Stop-DreamSkinTrayProcess -ScriptPaths @($engine.Tray) -RequireStopped
     Stop-DreamSkinThemeManagerProcess -StateRoot $stateRoot
     $managerMaintenance = Enter-DreamSkinThemeManagerMaintenance

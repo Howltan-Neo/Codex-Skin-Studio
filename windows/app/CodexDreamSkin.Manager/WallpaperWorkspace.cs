@@ -16,6 +16,7 @@ internal sealed class WallpaperWorkspace : IDisposable
   private readonly SynchronizationContext _dispatcher;
   private readonly Action _showManager;
   private readonly Action _openCodex;
+  private readonly Func<bool> _exitForUninstall;
   private readonly CancellationTokenSource _lifetime;
   private WallpaperEngineLibrary _library = new([], []);
   private DateTime _loaded;
@@ -23,13 +24,14 @@ internal sealed class WallpaperWorkspace : IDisposable
   private bool _busy;
 
   public WallpaperWorkspace(DreamSkinService service, WallpaperRotation rotation,
-    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex)
+    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex, Func<bool> exitForUninstall)
   {
     _service = service;
     _rotation = rotation;
     _dispatcher = dispatcher;
     _showManager = showManager;
     _openCodex = openCodex;
+    _exitForUninstall = exitForUninstall;
     _lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
     _ = ListenAsync(_lifetime.Token);
     _ = ListenForHintsAsync(_lifetime.Token);
@@ -135,6 +137,14 @@ internal sealed class WallpaperWorkspace : IDisposable
   {
     token.ThrowIfCancellationRequested();
     var operation = ReadString(request, "operation", 20);
+    if (operation == "exit-for-uninstall")
+    {
+      if (_busy || request.GetProperty("targetPid").GetInt32() != Environment.ProcessId ||
+          !string.Equals(request.GetProperty("executable").GetString(), Environment.ProcessPath,
+            StringComparison.OrdinalIgnoreCase) || !_exitForUninstall())
+        throw new WorkspaceError("请结束当前 Studio 操作，再重试卸载。");
+      return true;
+    }
     if (operation == "show" || operation == "open-codex")
     {
       if (operation == "show") _showManager();
