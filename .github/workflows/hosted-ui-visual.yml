@@ -1,0 +1,36 @@
+name: Isolated Windows installer interface review
+on:
+  push:
+    branches: [codex/windows-installer-visual-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build candidate installer
+        shell: pwsh
+        run: |
+          node tools/build-theme-manager.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./windows/app/build-manager.ps1 -SkipWindowsTests
+          ./windows/installer/build-release.ps1 -OutputDirectory "$env:RUNNER_TEMP/visual-product"
+      - name: Capture installer and isolated fixture
+        shell: pwsh
+        run: ./windows/tests/hosted-ui-visual.ps1
+      - name: Upload capture and provenance
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-installer-ui
+          path: ${{ runner.temp }}/studio-visual-evidence
+          if-no-files-found: error
