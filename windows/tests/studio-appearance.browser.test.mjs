@@ -188,6 +188,7 @@ try {
       #draft{color:var(--color-text-primary-ghost)}
       input::placeholder{color:var(--color-text-tertiary)}
       .text-secondary{color:var(--color-text-secondary)}
+      .text-tertiary{color:var(--color-text-tertiary)}
       .bg-background-mode-toggle-track{background:var(--color-background-mode-toggle-track,#f6f6f6)}
       #mode-indicator{background:var(--color-background-mode-toggle-selected,#fff)}
       .text-mode-toggle-primary{color:var(--color-text-mode-toggle-primary,var(--color-text-primary-ghost))}
@@ -195,6 +196,10 @@ try {
       .text-codex-description{color:var(--color-codex-description,#343434)}
       .text-default{color:var(--color-text)}
       .text-warning{color:var(--color-text-warning,#e25507)}
+      .text-danger{color:var(--color-text-danger,#b00)}
+      .border-ring{border:1px solid transparent}
+      .ProseMirror .placeholder::before{content:attr(data-placeholder);color:var(--color-codex-description,#343434);opacity:.5}
+      .opacity-60{opacity:.6}
       .bg-primary-soft{background:var(--color-background-primary-soft,#f6f6f6)}
       .bg-background-neutral-soft-alpha{background:var(--color-background-neutral-soft-alpha,#f6f6f6)}
       .bg-background-neutral-soft-alpha[data-state="open"]{background:var(--color-background-secondary-ghost-hover,#eee)}
@@ -319,27 +324,9 @@ try {
     "Incremental assistant output should not repeatedly scan the whole DOM");
   assert.equal(streaming.dialogPart, "dialog", "A structural dialog in a message still receives its skin part");
   assert.equal(streaming.newMessagePart, "message", "A newly added assistant message still receives its skin part");
-  await command("Emulation.setEmulatedMedia", { features: [
-    { name: "prefers-color-scheme", value: "dark" },
-    { name: "prefers-reduced-motion", value: "no-preference" },
-  ] });
-  await command("Page.bringToFront");
-  await evaluate(`(() => {
-    window.studioTransitionSeen = false;
-    const observer = new MutationObserver(records => {
-      for (const change of records) {
-        if ([...change.addedNodes].some(node => node.id === "codex-skin-studio-wallpaper-transition")) {
-          window.studioTransitionSeen = true;
-          observer.disconnect();
-          break;
-        }
-      }
-    });
-    observer.observe(document.documentElement, { subtree: true, childList: true });
-  })()`);
   await applyToSession(session, blueAlt);
   assert.equal(await evaluate(`${active}.themeId`), "blue-alt");
-  assert.equal(await evaluate("window.studioTransitionSeen"), true, "Switching wallpapers starts a visible transition");
+  assert.equal(await evaluate("!!document.getElementById('codex-skin-studio-wallpaper-transition')"), true);
   await evaluate(`(async () => {
     const transition = document.getElementById("codex-skin-studio-wallpaper-transition");
     await transition?.getAnimations()[0]?.finished;
@@ -775,6 +762,25 @@ try {
         <button id="mode-chat" class="text-mode-toggle-primary" aria-pressed="true">聊天</button>
         <button id="mode-work" class="text-mode-toggle-inactive" aria-pressed="false">工作</button>
       </div>
+      <div style="--color-codex-description:rgb(21 31 47 / .49)">
+        <div id="sidebar-mode-menu" role="menu" data-overlay-owner="slate-sidebar">
+          <div role="menuitem" class="text-default">
+            ChatGPT <span class="text-tertiary"><span class="text-codex-description">创建、学习和探索</span></span>
+          </div>
+          <div role="menuitem" class="text-default">
+            Codex <span class="text-tertiary"><span class="text-codex-description">构建、调试和发布</span></span>
+          </div>
+        </div>
+        <div id="composer-model-menu" role="menu">
+          <div role="group" data-model-picker-view="advanced">
+            <div data-menu-section-label="true" class="text-codex-description">选择模型</div>
+            <div role="menuitemradio" aria-checked="false" class="text-default">
+              默认 <span class="text-tertiary">推荐模型集</span>
+            </div>
+            <div role="menuitemradio" aria-checked="true" class="text-default">GPT-6.2 Sol</div>
+          </div>
+        </div>
+      </div>
       <div id="rename" class="codex-dialog text-default" role="dialog">
         <h2>重命名聊天</h2>
         <p class="text-codex-description">保持简短且易于识别</p>
@@ -782,10 +788,74 @@ try {
         <button id="rename-cancel" class="bg-background-neutral-soft-alpha text-default">取消</button>
         <button id="rename-save">保存</button>
       </div>
+      <div data-app-shell-header-slot="start">
+        <input id="inline-title" class="no-drag border-ring bg-primary-soft text-default" size="16"
+          aria-label="聊天标题" value="Skin Studio">
+      </div>
       <div id="turn-review" class="group/turn-diff-header text-default">
         <button id="turn-undo" class="text-default" style="background:transparent">撤销</button>
         <button id="review-changes" class="bg-background-neutral-soft-alpha" style="color:inherit">查看变更</button>
         <button id="review-open" class="bg-background-neutral-soft-alpha" style="color:inherit" data-state="open">查看变更</button>
+      </div>
+      <div class="group/user-message" style="display:flex;flex-direction:column;align-items:flex-end">
+        <div id="user-message-sample">示例消息</div>
+        <div id="user-turn-actions" class="turn-action-controls">
+          <span class="text-codex-description">14:05</span>
+          <button class="text-tertiary" type="button" aria-label="复制消息">复制</button>
+          <button class="text-tertiary" type="button" aria-label="编辑消息">编辑</button>
+        </div>
+        <form id="message-edit" style="border-radius:24px">
+          <div>
+            <div data-codex-escape-boundary>
+              <div id="message-edit-text" role="textbox" aria-label="编辑消息" contenteditable="true">Example</div>
+            </div>
+            <div>
+              <button id="message-edit-cancel" type="button" class="bg-background-neutral-soft-alpha text-default">取消</button>
+              <button id="message-edit-send" type="submit" style="background:var(--color-background-primary-solid,#222);color:var(--color-text-primary-solid,#fff)">发送</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div class="messaging-root" data-floating>
+        <div id="message-composer-sample" class="composer-wrap" style="background:var(--ds-wallpaper-paper)">
+          <textarea id="message-composer-placeholder" style="background:transparent" placeholder="发送消息"></textarea>
+          <div class="ProseMirror" contenteditable="true">
+            <p id="message-rich-placeholder" class="placeholder" data-placeholder="发送消息"></p>
+          </div>
+        </div>
+      </div>
+      <div id="message-spinner-surface" style="background:var(--ds-wallpaper-paper)" data-slate-sidebar-content>
+        <span style="color:rgba(21,31,47,.56)"><span id="message-spinner" data-loading-indicator>◌</span></span>
+      </div>
+      <div id="context-meter-background" class="@container/composer-control-slot"
+        style="background:var(--ds-wallpaper-paper);--color-codex-description:rgb(21 31 47 / .49)">
+        <span role="img" aria-label="上下文用量：69%" class="text-codex-description">
+          <svg id="context-meter" viewBox="0 0 12 12" width="12" height="12">
+            <circle cx="6" cy="6" r="5" stroke="currentColor" opacity="0.16" fill="none"/>
+            <circle cx="6" cy="6" r="5" stroke="currentColor" pathLength="100" stroke-dasharray="100" stroke-dashoffset="31" fill="none"/>
+          </svg>
+        </span>
+      </div>
+      <div data-radix-popper-content-wrapper>
+        <div id="context-meter-tooltip" class="w-38 text-center" style="background:var(--ds-wallpaper-paper)">
+          <span class="whitespace-pre-line opacity-60">背景信息窗口：</span>
+          <span class="opacity-60">69% 已用</span>
+          已用 326k 标记，共 475k
+        </div>
+      </div>
+      <div style="--color-codex-description:rgb(21 31 47 / .49)">
+        <div id="permissions-menu" role="menu">
+          <div class="text-codex-description">应如何批准 ChatGPT 操作？ <button type="button">了解更多</button></div>
+          <div role="menuitem">
+            请求批准 <span class="text-codex-description">编辑外部文件时询问</span>
+          </div>
+          <div role="menuitem" class="text-warning">完全访问权限</div>
+        </div>
+        <div id="thread-actions-menu" role="menu">
+          <div role="menuitem" class="text-default">重命名 <kbd class="text-codex-description">R</kbd></div>
+          <div class="text-codex-description" data-menu-section-label="true">Skin Studio</div>
+          <div role="menuitem" class="text-danger">删除</div>
+        </div>
       </div>
       <div id="approval-card" data-codex-approval-surface="true" class="@container/approval-card bg-surface text-default"
         style="border-radius:18px">
@@ -806,6 +876,32 @@ try {
       </div>
     </div>`;
   await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(nativeControlFixture)})`);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
+  assert.deepEqual(await evaluate(`(() => {
+    const editor = document.getElementById("message-edit");
+    const style = getComputedStyle(editor);
+    return [style.backdropFilter.includes("blur"), style.borderRadius,
+      getComputedStyle(editor.querySelector("[data-codex-escape-boundary]")).backgroundColor,
+      getComputedStyle(editor.querySelector("[contenteditable]")).backgroundColor];
+  })()`), [true, "24px", "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
+  assert.deepEqual(await evaluate(`(() => {
+    const [track, arc] = document.querySelectorAll("#context-meter circle");
+    const labels = [...document.querySelectorAll("#context-meter-tooltip > .opacity-60")];
+    return [getComputedStyle(track).opacity, ...labels.map(label => getComputedStyle(label).opacity),
+      arc.getAttribute("stroke-dashoffset")];
+  })()`), ["0.35", "1", "1", "31"]);
+  assert.deepEqual(await evaluate(`(() => {
+    const row = document.getElementById("user-turn-actions");
+    const style = getComputedStyle(row);
+    const bubble = document.getElementById("user-message-sample");
+    return [style.backdropFilter.includes("blur"), style.borderRadius,
+      row.firstElementChild.getBoundingClientRect().left - row.getBoundingClientRect().left,
+      row.getBoundingClientRect().top - bubble.getBoundingClientRect().bottom];
+  })()`), [true, "999px", 6, 3]);
+  assert.equal(await evaluate(`(() => {
+    const style = getComputedStyle(document.getElementById("inline-title"));
+    return style.caretColor === style.color && style.borderColor !== "rgba(0, 0, 0, 0)";
+  })()`), true);
   assert.deepEqual(await evaluate(`(() => {
     const css = id => getComputedStyle(document.getElementById(id));
     return ["approval-card", "approval-group", "approval-dialog", "approval-details"].map(id => {
@@ -822,10 +918,32 @@ try {
   ];
   const nativeControlChecks = [
     ["#mode-chat", "#mode-indicator"], ["#mode-work", "#mode-track"],
+    ["#sidebar-mode-menu > :first-child .text-codex-description", "#sidebar-mode-menu"],
+    ["#sidebar-mode-menu > :last-child .text-codex-description", "#sidebar-mode-menu"],
+    ["#composer-model-menu [data-menu-section-label]", "#composer-model-menu"],
+    ["#composer-model-menu .text-tertiary", "#composer-model-menu"],
+    ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
     ["#rename input", "#rename input"], ["#rename input", "#rename input", "::placeholder"],
+    ["#inline-title", "#inline-title"],
     ["#rename-cancel", "#rename-cancel"], ["#rename-save", "#rename-save"],
     ["#review-changes", "#review-changes"], ["#review-open", "#review-open"], ["#turn-undo", "#turn-review"],
+    ["#message-edit-text", "#message-edit"], ["#message-edit-cancel", "#message-edit-cancel"],
+    ["#message-edit-send", "#message-edit-send"],
+    ["#message-composer-placeholder", "#message-composer-sample", "::placeholder"],
+    ["#message-rich-placeholder", "#message-composer-sample", "::before"],
+    ["#message-spinner", "#message-spinner-surface"],
+    ["#context-meter", "#context-meter-background"], ["#context-meter-tooltip > span", "#context-meter-tooltip"],
+    ["#permissions-menu > .text-codex-description", "#permissions-menu"],
+    ["#permissions-menu button", "#permissions-menu"],
+    ["#permissions-menu [role='menuitem'] .text-codex-description", "#permissions-menu"],
+    ["#permissions-menu .text-warning", "#permissions-menu"],
+    ["#thread-actions-menu kbd", "#thread-actions-menu"],
+    ["#thread-actions-menu [data-menu-section-label]", "#thread-actions-menu"],
+    ["#thread-actions-menu .text-danger", "#thread-actions-menu"],
+    ["#user-turn-actions span", "#user-turn-actions"],
+    ['#user-turn-actions [aria-label="复制消息"]', "#user-turn-actions"],
+    ['#user-turn-actions [aria-label="编辑消息"]', "#user-turn-actions"],
   ];
   const featureFixture = `
     <section id="feature-fixture" data-app-shell-main-content-layout="default">

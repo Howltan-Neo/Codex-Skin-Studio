@@ -117,7 +117,7 @@ internal sealed partial class MainForm : Form
     _rotation = new WallpaperRotation(_service, _settingsStore, _settings);
 
     Text = DisplayName;
-    StartPosition = FormStartPosition.CenterScreen;
+    StartPosition = FormStartPosition.Manual;
     BackColor = Canvas;
     ForeColor = TextPrimary;
     Font = StudioTypography.Body;
@@ -129,9 +129,10 @@ internal sealed partial class MainForm : Form
     SuspendLayout();
     BuildLayout();
     ApplyHighDpiScaling();
-    var (minimumSize, initialSize) = ManagerLayout.WindowSizes(Screen.FromControl(this).WorkingArea.Size, DeviceDpi);
+    var openingArea = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
+    var (minimumSize, initialSize) = ManagerLayout.WindowSizes(openingArea.Size, DeviceDpi);
     MinimumSize = minimumSize;
-    Size = initialSize;
+    CenterInWorkingArea(openingArea, initialSize);
     _trayIcon = BuildTrayIcon();
     _trayGlyph = new CodexSkinStudio.StudioTrayGlyph(_trayIcon);
     _trayIcon.Visible = true;
@@ -2274,10 +2275,30 @@ internal sealed partial class MainForm : Form
     return tray;
   }
 
+  private void CenterInWorkingArea(Rectangle area, Size requested)
+  {
+    var size = new Size(Math.Min(requested.Width, area.Width), Math.Min(requested.Height, area.Height));
+    Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2,
+      area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
+  }
+
   private void ShowManager()
   {
+    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+    if (WindowState == FormWindowState.Normal)
+    {
+      // Hide keeps the original bounds. Only reposition if the work area changed.
+      var area = Screen.FromRectangle(Bounds).WorkingArea;
+      if (!area.Contains(Bounds))
+      {
+        MinimumSize = ManagerLayout.WindowSizes(area.Size, DeviceDpi).Minimum;
+        var width = Math.Min(Width, area.Width);
+        var height = Math.Min(Height, area.Height);
+        Bounds = new Rectangle(Math.Clamp(Left, area.Left, area.Right - width),
+          Math.Clamp(Top, area.Top, area.Bottom - height), width, height);
+      }
+    }
     Show();
-    WindowState = FormWindowState.Normal;
     Activate();
     BringToFront();
     _preview.ResumeVideo();

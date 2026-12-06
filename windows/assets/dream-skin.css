@@ -1827,8 +1827,12 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] .messaging-root.m
   border-radius: .25rem;
 }
 
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] .messaging-root.messaging-embedded:not([data-floating])
-  .composer-wrap :is(input, textarea)::placeholder {
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is(.messaging-root .composer-wrap, [data-composer-input-layout])
+  :is(input, textarea)::placeholder,
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is(.messaging-root .composer-wrap, [data-composer-input-layout])
+  .ProseMirror .placeholder[data-placeholder]::before {
   color: var(--ds-auto-muted, var(--ds-wallpaper-ink));
   opacity: 1;
 }
@@ -2334,10 +2338,36 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   background-color: rgb(from var(--ds-wallpaper-popup) r g b / 1) !important;
 }
 
+/* Portaled menus and dialogs must pair their descriptions with their glass. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is([role="menu"], [role="listbox"], [role="menu"] [data-model-picker-view], .codex-dialog[role="dialog"]) {
+  --color-codex-description: var(--color-text-secondary, var(--ds-wallpaper-ink));
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [role="menu"] {
+  --color-text-warning: light-dark(#87400d, #ffb77e);
+  --color-text-danger: light-dark(#a02323, #ff9191);
+}
+
+/* The composer context meter exposes a dashed usage arc over its track. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [class~="@container/composer-control-slot"] [role="img"].text-codex-description
+  > svg[viewBox="0 0 12 12"] {
+  color: var(--ds-wallpaper-ink);
+
+  > circle[opacity="0.16"] {
+    opacity: .35;
+  }
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-radix-popper-content-wrapper] .w-38.text-center > .opacity-60 {
+  opacity: 1;
+}
+
 /* Keep native dialog controls on the same palette as the painted dialog. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
   .codex-dialog[role="dialog"] {
-  --color-codex-description: var(--ds-auto-muted);
   --color-background-neutral-soft-alpha: var(--ds-auto-raised);
   --color-background-secondary-ghost-hover: var(--ds-auto-hover);
 }
@@ -2346,6 +2376,51 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   .codex-dialog[role="dialog"] :is(input, textarea).bg-primary-soft {
   --color-background-primary-soft: var(--ds-auto-raised);
   --color-border-primary-outline: color-mix(in srgb, var(--ds-auto-muted) 45%, var(--ds-auto-raised));
+}
+
+/* Inline chat titles use a soft input owned by the header, outside the dialog. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  input.no-drag.bg-primary-soft.border-ring[size] {
+  --color-background-primary-soft: var(--ds-auto-raised, var(--ds-wallpaper-paper));
+  color: var(--ds-wallpaper-ink);
+  caret-color: currentColor;
+  border-color: var(--ds-auto-link, var(--ds-wallpaper-ink));
+}
+
+/* User-turn controls sit below the message bubble, directly over the wallpaper. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [class~="group/user-message"] .turn-action-controls {
+  --color-text-secondary: var(--ds-wallpaper-ink);
+  --color-text-tertiary: var(--ds-wallpaper-ink);
+  --color-codex-description: var(--ds-wallpaper-ink);
+  --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 86%, var(--ds-wallpaper-ink));
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
+  backdrop-filter: var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur))));
+  border-radius: 999px;
+  padding-inline: .375rem .25rem;
+  margin-block: .1875rem;
+}
+
+/* Inline message editing owns the text and action row in the same form. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [class~="group/user-message"] form:has(> div > [data-codex-escape-boundary]) {
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
+  backdrop-filter: var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))));
+  color: var(--ds-wallpaper-ink);
+
+  [data-codex-escape-boundary] [contenteditable="true"] {
+    color: var(--ds-wallpaper-ink);
+    caret-color: currentColor;
+  }
+
+  > div > :last-child > button:not([type="submit"], :disabled, [aria-disabled="true"]) {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
+    color: var(--ds-wallpaper-ink);
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 80%, var(--ds-wallpaper-ink));
+    }
+  }
 }
 
 /* Conversation-level tints paint a second layer on top of the single #root
@@ -2586,6 +2661,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-slate-sideb
   --ds-sidebar-row-glass: color-mix(in srgb, var(--ds-wallpaper-paper) 85%, var(--ds-wallpaper-ink));
   background-color: rgb(from var(--ds-sidebar-row-glass) r g b / .86);
   backdrop-filter: var(--ds-glass-filter, blur(8px));
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-slate-sidebar-content] [data-loading-indicator]:not(:where(button *)) {
+  color: var(--ds-wallpaper-ink);
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing] {
