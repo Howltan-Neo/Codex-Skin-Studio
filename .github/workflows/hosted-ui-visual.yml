@@ -24,6 +24,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./windows/app/build-manager.ps1 -SkipWindowsTests
           ./windows/installer/build-release.ps1 -OutputDirectory "$env:RUNNER_TEMP/visual-product"
+      - name: Provision official Store Codex
+        shell: pwsh
+        run: |
+          winget.exe install --id 9PLM9XGG6VKS --exact --source msstore --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+          Write-Host "Store provisioning exit code $LASTEXITCODE"
+          Get-AppxPackage -Name OpenAI.Codex | Select-Object Name,PackageFamilyName,Version
       - name: Capture installer and isolated fixture
         shell: pwsh
         run: ./windows/tests/hosted-ui-visual.ps1

@@ -92,6 +92,7 @@ $product = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'visual-product') -Filter '
 if (!$product) { throw 'Product installer missing' }
 $script:notes.Add([pscustomobject]@{ productSha256=(Get-FileHash $product.FullName).Hash; sourceCommit=$env:GITHUB_SHA; fixture='Identical Inno UI strings and layout, separate AppId, dummy file, no product bootstrap or integrations'; os=[Environment]::OSVersion.VersionString })
 $run = Start-Process -FilePath $product.FullName -ArgumentList '/LANG=chinesesimplified','/DIR=C:\StudioVisualReview' -PassThru
+$productInstalled = $false
 try {
   $window = Find-Window 'setup'
   Save-Window $window 'product-directory' 'product installer'
@@ -101,9 +102,46 @@ try {
   Invoke-Button $window @('*下一步*','*Next*')
   Start-Sleep -Seconds 1
   Save-Window $window 'product-ready' 'product installer, installation not started'
+  $hostPackage = Get-AppxPackage -Name OpenAI.Codex | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0'
+  if ($hostPackage) {
+    Invoke-Button $window @('*安装*','*Install*')
+    $deadline = [DateTime]::UtcNow.AddSeconds(150)
+    do {
+      Start-Sleep -Seconds 2
+      $buttons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+      $finished = @($buttons | Where-Object { $_.Current.IsEnabled -and ($_.Current.Name -like '*完成*' -or $_.Current.Name -like '*Finish*') }).Count -gt 0
+    } until ($finished -or [DateTime]::UtcNow -ge $deadline)
+    if (!$finished) { throw 'Product installer did not reach the finished page' }
+    Save-Window $window 'product-finished' "product installer with Store host $($hostPackage.Version)"
+    $checks = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::CheckBox))
+    foreach ($check in $checks) {
+      $toggle = $check.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+      if ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
+    }
+    Invoke-Button $window @('*完成*','*Finish*')
+    $run.WaitForExit(15000) | Out-Null
+    $productInstalled = Test-Path 'C:\StudioVisualReview\unins000.exe'
+    $window = $null
+    if (!$productInstalled) { throw 'Product uninstall entry is missing' }
+  }
 } finally {
   if ($window) { Stop-Process -Id $window.Current.ProcessId -Force -ErrorAction SilentlyContinue }
   if (!$run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+}
+
+if ($productInstalled) {
+  $run = Start-Process -FilePath 'C:\StudioVisualReview\unins000.exe' -PassThru
+  try {
+    $window = Find-Window 'uninstall'
+    Save-Window $window 'product-uninstall-confirm' 'product installer with official Store host'
+    Invoke-Button $window @('*是*','*Yes*')
+    Start-Sleep -Seconds 8
+    $window = Find-Window 'uninstall'
+    Save-Window $window 'product-uninstall-finished' 'product installer with official Store host'
+    Invoke-Button $window @('*确定*','*OK*')
+  } finally { if (!$run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue } }
 }
 
 $fixture = Get-ChildItem (Join-Path $stage 'out') -Filter '*.exe' | Select-Object -First 1
