@@ -13,7 +13,7 @@
 
 ## 🌓 One Codex chat, two wallpapers
 
-The same conversation and CSS sample are shown with both locally downloaded wallpapers. Select either screenshot for the full **2560 × 1438** PNG.
+Both wallpapers show the same public CSS example in Codex. Select either screenshot for the original **2560 × 1439** PNG.
 
 | ☀️ Light · 600黑-kean电竞 | 🌙 Dark · 就这样吧 |
 | :--- | :--- |
@@ -56,7 +56,7 @@ Studio has its own light and dark settings in the lower-left corner. The library
 | :--- | :--- |
 | [![Studio · 600黑-kean电竞](docs/showcase/studio-light.png)](docs/showcase/studio-light.png) | [![Studio · 就这样吧](docs/showcase/studio-dark.png)](docs/showcase/studio-dark.png) |
 
-![The actual Windows manager showing a local Workshop library, a video preview, and playback controls](docs/showcase/wallpaper-library.png)
+![Windows manager showing a Workshop search result and a full-aspect wallpaper preview](docs/showcase/wallpaper-library.png)
 
 The screenshot shows a user's downloaded Workshop collection. The installer includes the public Gothic Void Crusade preset. Bring your own media to recreate a personal collection.
 
