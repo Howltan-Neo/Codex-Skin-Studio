@@ -57,11 +57,19 @@ try {
   if ($Uninstall) {
     $installedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
     Assert-DreamSkinNoReparseComponents -Path $installedManager
-    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
+    $uninstallSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue |
+      Where-Object { $_.SessionId -eq $uninstallSession })
     try {
+      # Installations in the same user profile share their engine. Stop before touching
+      # that engine if a different installation is still using it.
       foreach ($instance in $instances) {
-        if ($instance.HasExited -or -not $instance.Path -or
-            -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { continue }
+        if ($instance.HasExited) { continue }
+        if (-not $instance.Path -or
+            -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { exit 4 }
+      }
+      foreach ($instance in $instances) {
+        if ($instance.HasExited) { continue }
         # The installed binary also verifies the receiving PID and executable path.
         # Keep the process handle through shutdown so a reused PID cannot be targeted.
         $null = $instance.Handle
