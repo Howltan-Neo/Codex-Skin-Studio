@@ -1098,10 +1098,28 @@ try {
         <h2 id="structured-heading" data-d-text-flow data-d-component="title">Heading</h2>
         <p id="structured-paragraph" data-d-text-flow data-d-component="text">Prose <strong>emphasis</strong> <a href="#">link</a></p>
         <ul id="structured-list" data-d-component="list"><li>Item</li></ul>
-        <div data-d-component="table"><table id="structured-table" style="width:calc(100% + 32px)">
-          <tbody><tr><th id="structured-table-heading" data-d-component="table-cell">Header</th>
-          <td id="structured-cell" data-d-component="table-cell">Entry</td></tr></tbody>
-        </table></div>
+        <div data-d-component="table" style="width:calc(100% + 112px);margin-inline:-56px">
+          <div data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
+            <table id="structured-table" style="width:calc(100% + 32px)">
+              <tbody><tr><th id="structured-table-heading" data-d-component="table-cell">Header</th>
+              <td id="structured-cell" data-d-component="table-cell">Entry</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div data-d-component="table" style="width:calc(100% + 112px);margin-inline:-56px">
+          <div data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
+            <table id="wide-structured-table"><tbody><tr>
+              <th>Heading</th><td><span style="display:inline-block;width:900px">Wide cell</span></td><td>Last</td>
+            </tr></tbody></table>
+          </div>
+        </div>
+        <div data-markdown-table="true" style="width:calc(100% + 112px);margin-inline:-56px">
+          <div class="horizontal-scroll-fade-mask" style="overflow:auto;padding-inline-start:56px">
+            <table id="plain-markdown-table" style="width:calc(100% + 32px)">
+              <tbody><tr><th>Heading</th><td>Cell</td></tr></tbody>
+            </table>
+          </div>
+        </div>
         <div id="structured-box" data-d-component="box" style="--smoothing-background-color:#f7f8fa">
           <h2 data-d-text-flow style="color:#2563eb">Tinted box
             <span data-d-text-flow="run" data-d-stream-run style="--d-stream-ink:#2563eb">heading</span>
@@ -1163,14 +1181,28 @@ try {
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `${palette} palette contrast: ${ratios}`);
     const [radioContrast] = await evaluate(`(${contrastOf})([["#structured-radio", "#assistant"]], ${palette === "light" ? 0 : 255})`);
     assert.ok(radioContrast >= 3, `The radio outline has ${radioContrast} contrast`);
-    assert.equal(await evaluate(`(() => {
+    assert.deepEqual(await evaluate(`(() => {
       const table = document.getElementById("structured-table");
-      const outside = table.getBoundingClientRect().right > document.getElementById("assistant").getBoundingClientRect().right;
+      const reply = table.closest('[data-dil-response]').getBoundingClientRect();
+      const isAligned = node => {
+        const box = node.getBoundingClientRect();
+        return Math.abs(box.left - reply.left) < 1 && Math.abs(box.right - reply.right) < 1;
+      };
+      const wide = document.getElementById("wide-structured-table");
+      const scroller = wide.parentElement;
+      scroller.scrollLeft = scroller.scrollWidth;
+      const lastCell = wide.querySelector("td:last-child").getBoundingClientRect();
       const ctx = document.createElement("canvas").getContext("2d");
-      ctx.fillStyle = getComputedStyle(table).backgroundColor;
-      ctx.fillRect(0, 0, 1, 1);
-      return outside && ctx.getImageData(0, 0, 1, 1).data[3] === 255;
-    })()`), true, "The table backing follows the cells beyond the message");
+      const hasBacking = node => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = getComputedStyle(node).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data[3] === 255;
+      };
+      return [isAligned(table), isAligned(document.getElementById("plain-markdown-table")),
+        isAligned(scroller), scroller.scrollLeft > 0,
+        lastCell.left >= reply.left - 1 && lastCell.right <= reply.right + 1, [table, wide].every(hasBacking)];
+    })()`), [true, true, true, true, true, true], "Reply tables align with the text and keep wide cells reachable inside their own scroller");
     assert.equal(await evaluate("document.getElementById('structured-submit-disabled').disabled"), true);
     assert.equal(await evaluate("document.getElementById('structured-submit-aria-disabled').getAttribute('aria-disabled')"), "true");
     const submitFill = await evaluate(quizFill);

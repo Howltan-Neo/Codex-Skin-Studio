@@ -2870,8 +2870,41 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   color: var(--ds-auto-text);
 }
 
-/* Wide tables can extend beyond the message backdrop. Paint the table
-   itself so the same backing follows its cells through native scrolling. */
+/* Keep the table aligned with the reply. The native scroller, not the
+   reply itself, provides room for columns that cannot fit. */
+html[data-dream-skin="active"]
+  [data-markdown-text-style="assistant-message"]
+  :is([data-markdown-table="true"],
+      [data-dil-response] [data-d-component="table"]:has(> [data-d-table-viewport])):not(:where([data-d-component="card"] *)) {
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin-inline: 0 !important;
+}
+
+html[data-dream-skin="active"]
+  [data-markdown-text-style="assistant-message"]
+  :is([data-markdown-table="true"] > .horizontal-scroll-fade-mask,
+      [data-dil-response] [data-d-component="table"] > [data-d-table-viewport]):not(:where([data-d-component="card"] *)) {
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  padding-inline: 0 !important;
+  overflow-x: auto !important;
+}
+
+html[data-dream-skin="active"]
+  [data-markdown-text-style="assistant-message"]
+  :is([data-markdown-table="true"] > .horizontal-scroll-fade-mask,
+      [data-dil-response] [data-d-component="table"] > [data-d-table-viewport])
+  > table:not(:where([data-d-component="card"] *)) {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* Paint the table itself so the backing follows its cells while scrolling. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
   [data-markdown-text-style="assistant-message"]
   :is([data-markdown-table="true"], [data-dil-response] [data-d-component="table"]) table:not(:where([data-d-component="card"] *)) {
