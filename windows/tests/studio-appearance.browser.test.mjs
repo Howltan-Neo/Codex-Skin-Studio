@@ -1092,6 +1092,9 @@ try {
     ["#feature-expand", "#feature-fixture", null, "::before"],
     ["#feature-search", "#feature-search"], ["#feature-search", "#feature-search", "::placeholder"],
   ];
+  const diagramImage = (ink) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24" style="color:${ink}"><path stroke="currentColor" d="M2 4h36"/><text fill="currentColor" x="4" y="18">Cell</text></svg>`
+  )}`;
   const structuredFixture = `
     <div id="structured-fixture" data-markdown-text-style="assistant-message">
       <div id="structured" data-theme="light"><div data-dil-response>
@@ -1137,6 +1140,9 @@ try {
         <button id="structured-submit-disabled" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" data-disabled disabled><span>Submit</span></button>
         <button id="structured-submit-aria-disabled" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" data-disabled aria-disabled="true"><span>Submit</span></button>
         <div data-d-component="math"><span class="katex"><span id="structured-formula" class="base">2 + 2</span></span></div>
+        <img id="diagram-dark-ink" data-d-component="svg" style="color:#1a1c1f" src="${diagramImage('#1a1c1f')}" alt="Comparator">
+        <img id="diagram-light-ink" data-d-component="svg" style="color:#f1f2f3" src="${diagramImage('#f1f2f3')}" alt="Comparator">
+        <img id="diagram-unrelated-image" src="${diagramImage('#1a1c1f')}" alt="Ordinary image">
       </div><div data-dil-response>
         <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
@@ -1179,6 +1185,10 @@ try {
       ["#settings-input", "#settings-input", "::placeholder"]];
     const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(themedChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `${palette} palette contrast: ${ratios}`);
+    const graphicChecks = [["#diagram-dark-ink", "#diagram-dark-ink"], ["#diagram-light-ink", "#diagram-light-ink"]];
+    const diagramRatios = await evaluate(`(${contrastOf})(${JSON.stringify(graphicChecks)}, ${palette === "light" ? 0 : 255})`);
+    assert.ok(diagramRatios.every(ratio => ratio >= 7), `${palette} native diagram contrast: ${diagramRatios}`);
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('diagram-unrelated-image')).backgroundColor"), "rgba(0, 0, 0, 0)");
     const [radioContrast] = await evaluate(`(${contrastOf})([["#structured-radio", "#assistant"]], ${palette === "light" ? 0 : 255})`);
     assert.ok(radioContrast >= 3, `The radio outline has ${radioContrast} contrast`);
     assert.deepEqual(await evaluate(`(() => {

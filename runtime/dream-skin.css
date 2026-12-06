@@ -2841,6 +2841,13 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   -webkit-text-fill-color: currentColor;
 }
 
+/* Inline diagrams bake their native foreground into a transparent SVG image. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-dil-response] img[data-d-component="svg"][src^="data:image/svg+xml;"] {
+  background-color: oklch(from currentColor clamp(0, calc((.6 - l) * 100), 1) 0 0);
+  background-color: contrast-color(currentColor);
+}
+
 /* Structured replies can set native text and box colors independently.
    Blend painted boxes into the message palette and keep interactive cards
    and badges on their own native surfaces. */
