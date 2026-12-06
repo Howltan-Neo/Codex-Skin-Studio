@@ -58,18 +58,27 @@ try {
     $installedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
     Assert-DreamSkinNoReparseComponents -Path $installedManager
     $uninstallSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue |
-      Where-Object { $_.SessionId -eq $uninstallSession })
+    $uninstallUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
     try {
       # Installations in the same user profile share their engine. Stop before touching
       # that engine if a different installation is still using it.
       foreach ($instance in $instances) {
         if ($instance.HasExited) { continue }
+        if ($instance.SessionId -ne $uninstallSession) {
+          # A second session of this account shares LocalAppData, but it has its own UI.
+          $other = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.Id) -ErrorAction Stop
+          if (-not $other -or $instance.HasExited) { continue }
+          $owner = Invoke-CimMethod -InputObject $other -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+          if (($owner -and $owner.Sid -eq $uninstallUser) -or
+              ($instance.Path -and (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager))) { exit 4 }
+          continue
+        }
         if (-not $instance.Path -or
             -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { exit 4 }
       }
       foreach ($instance in $instances) {
-        if ($instance.HasExited) { continue }
+        if ($instance.HasExited -or $instance.SessionId -ne $uninstallSession) { continue }
         # The installed binary also verifies the receiving PID and executable path.
         # Keep the process handle through shutdown so a reused PID cannot be targeted.
         $null = $instance.Handle
