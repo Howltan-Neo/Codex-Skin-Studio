@@ -65,6 +65,8 @@ chinesesimplified.ConfirmUninstall=卸载将恢复官方外观并移除动态壁
 [CustomMessages]
 english.StartupTaskDescription=Start Codex Skin Studio when I sign in
 chinesesimplified.StartupTaskDescription=登录时启动 Codex Skin Studio
+english.StartupTaskGroupDescription=Startup
+chinesesimplified.StartupTaskGroupDescription=启动选项
 english.LaunchStudio=Open Codex Skin Studio
 chinesesimplified.LaunchStudio=打开 Codex Skin Studio
 english.InitFailed=Codex Skin Studio setup failed (code %1). Installed application files were kept. Check that the Microsoft Store version of Codex is installed, then run Setup again.
@@ -75,7 +77,7 @@ english.UninstallRestoreFailed=Codex Skin Studio could not restore the official 
 chinesesimplified.UninstallRestoreFailed=Codex Skin Studio 未能恢复官方外观，已保留安装文件。请在 Studio 中恢复官方外观后重试卸载。
 
 [Tasks]
-Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "Additional options:"; Flags: unchecked
+Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "{cm:StartupTaskGroupDescription}"; Flags: unchecked
 
 [Files]
 ; Keep a second, temporary copy so initialization runs before Inno starts
