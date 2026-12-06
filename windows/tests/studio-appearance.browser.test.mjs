@@ -1728,6 +1728,16 @@ try {
   await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites, favoriteRotating: false });
   assert.equal(await evaluate(`${root}.querySelectorAll('.studio-tile').length`), 0);
   await evaluate(`[...${root}.querySelectorAll('[role=tab]')].find(tab => tab.textContent === '壁纸库').click()`);
+  await evaluate(`${root}.querySelector('.studio-refresh-actions button').click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
+  await finishStudioWorkspace(session, { current: { title: "无壁纸" }, rotating: true });
+  const stopRotation = `${root}.querySelector('.dock-heading-actions button')`;
+  assert.equal(await evaluate(`${stopRotation}.textContent`), "停止轮播");
+  assert.equal(await evaluate(`${stopRotation}.disabled`), false);
+  await evaluate(`${stopRotation}.click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "clear" } });
+  await finishStudioWorkspace(session, { rotating: false });
+  assert.equal(await evaluate(`${stopRotation}.disabled`), true);
   const manyItems = Array.from({ length: 100 }, (_, index) => ({
     id: `wallpaper-${index}`, type: "scene", title: `Wallpaper ${index}`, canApply: true, cover: false,
   }));

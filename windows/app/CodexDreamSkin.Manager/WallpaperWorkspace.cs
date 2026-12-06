@@ -194,7 +194,9 @@ internal sealed class WallpaperWorkspace : IDisposable
             throw new WorkspaceError("收藏中没有其他可切换的壁纸。");
           break;
         case "clear":
-          await _service.ClearWallpaperAsync(token);
+          var activeTitle = _service.GetStatus().ActiveTheme;
+          if (!string.IsNullOrWhiteSpace(activeTitle) && activeTitle != "无壁纸")
+            await _service.ClearWallpaperAsync(token);
           _rotation.ClearCurrent();
           _rotation.StopRotation();
           break;

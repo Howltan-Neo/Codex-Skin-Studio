@@ -920,9 +920,9 @@
         detail.textContent = [mode, state.paused ? "已暂停" : item?.title ? "已应用" : ""].filter(Boolean).join(" · ");
         pause.textContent = state.paused ? "继续播放壁纸" : "暂停壁纸";
         const hasWallpaper = Boolean(item?.title && item.title !== "无壁纸");
-        clear.textContent = hasWallpaper && (snapshot.rotating || snapshot.favoriteRotating)
-          ? "清除壁纸并停止轮播" : "清除壁纸";
-        clear.disabled = !hasWallpaper;
+        const rotating = snapshot.rotating || snapshot.favoriteRotating;
+        clear.textContent = rotating ? (hasWallpaper ? "清除壁纸并停止轮播" : "停止轮播") : "清除壁纸";
+        clear.disabled = !hasWallpaper && !rotating;
         const favoriteLabel = item?.favorite ? "♥ 已收藏" : "♡ 收藏";
         if (favorite.textContent !== favoriteLabel) favorite.textContent = favoriteLabel;
         favorite.disabled = !item?.canFavorite;
