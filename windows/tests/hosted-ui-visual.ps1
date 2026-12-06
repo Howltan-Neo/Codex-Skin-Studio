@@ -116,3 +116,19 @@ if ($productInstalled) {
     Invoke-Button $window @('*确定*','*OK*')
   } finally { if (!$run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue } }
 }
+
+# This job runs on a disposable GitHub-hosted Windows session.
+$personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Expected a disposable guest.' }
+New-Item -Path $personalize -Force | Out-Null
+New-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 0 -PropertyType DWord -Force | Out-Null
+$run = Start-Process -FilePath $product.FullName -ArgumentList '/LANG=chinesesimplified','/DIR=C:\StudioVisualReview' -PassThru
+try {
+  $window = Find-Window 'setup'
+  Save-Window $window 'product-directory-dark' 'product installer with Windows dark preference'
+} finally {
+  if ($window -and $window.Current.Name -like '安装 - Codex Skin Studio*') {
+    Stop-Process -Id $window.Current.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+  if (!$run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+}
