@@ -27,7 +27,18 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly ActionButton _refresh = new(ActionGlyph.Refresh);
   private readonly ActionButton _viewMode = new(ActionGlyph.List) { AccessibleName = "切换列表和卡片视图" };
   private readonly ImageList _images = new() { ColorDepth = ColorDepth.Depth32Bit };
+  private const int CoverCacheLimit = 128;
+  private const int CoverQueueLimit = 256;
   private readonly Dictionary<string, Bitmap> _coverCache = new(StringComparer.OrdinalIgnoreCase);
+  private readonly LinkedList<string> _coverOrder = new();
+  private readonly Queue<(WallpaperEngineGalleryItem Item, ListViewItem Row)> _coverQueue = new();
+  private readonly HashSet<string> _queuedCoverIds = new(StringComparer.OrdinalIgnoreCase);
+  private readonly HashSet<string> _failedCoverIds = new(StringComparer.OrdinalIgnoreCase);
+  private readonly Queue<string> _failedCoverOrder = new();
+  private string? _loadingCoverId;
+  private bool _loadingCovers;
+  private int _coverGeneration;
+  private Form? _coverHost;
   private readonly StudioChoice _playlists = new() { Width = 185, Height = 30 };
   private readonly StudioCheckBox _auto = new() { Text = "自动轮播", Height = 34 };
   private readonly ActionButton _next = new(ActionGlyph.Next);
@@ -62,7 +73,7 @@ internal sealed class WallpaperEngineDialog : Form
   private bool _syncingSelection;
   private WallpaperEngineGalleryItem? _previewedItem;
   private IReadOnlyList<WallpaperEngineGalleryItem> Catalog => _rotation.Inventory;
-  private CancellationTokenSource? _covers;
+
   private WallpaperEngineGalleryItem? _queuedApply;
   private bool _busy;
   private bool _disposed;
@@ -92,6 +103,9 @@ internal sealed class WallpaperEngineDialog : Form
     AutoScaleMode = AutoScaleMode.Dpi;
 
     BuildLayout();
+    VisibleChanged += (_, _) => UpdateCoverVisibility();
+    ParentChanged += (_, _) => UpdateCoverVisibility();
+    _view.VisibleChanged += (_, _) => UpdateCoverVisibility();
     Shown += async (_, _) =>
     {
       if (!_embedded) FitWorkingArea();
@@ -721,10 +735,10 @@ internal sealed class WallpaperEngineDialog : Form
 
   private void ReloadCovers()
   {
-    _covers?.Cancel();
-    _covers?.Dispose();
-    _covers = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+    ResetCoverRequests();
     ClearCovers();
+    _failedCoverIds.Clear();
+    _failedCoverOrder.Clear();
     ResizeCoverSlots();
     RenderItems();
     LoadNewCovers();
@@ -745,8 +759,7 @@ internal sealed class WallpaperEngineDialog : Form
 
   private void LoadNewCovers()
   {
-    if (_covers is { IsCancellationRequested: false })
-      _ = LoadCoversAsync(Catalog.Where(MatchesCollection).ToArray(), new Size(256, 170), _covers.Token);
+    if (CanLoadCovers()) _view.Invalidate();
   }
 
   private bool MatchesCollection(WallpaperEngineGalleryItem item) => _editingId switch
@@ -758,6 +771,7 @@ internal sealed class WallpaperEngineDialog : Form
   private void RenderItems()
   {
     _hoveredItem = null;
+    ResetCoverRequests();
     var value = _search.Text.Trim();
     var filter = _filter.SelectedIndex;
     var rows = new List<ListViewItem>();
@@ -815,6 +829,8 @@ internal sealed class WallpaperEngineDialog : Form
     _stacked = stacked;
     _view.LargeImageList = stacked ? _stackSlots : _images;
     _view.View = view;
+    ResetCoverRequests();
+    if (view != View.LargeIcon) ClearCovers();
     _viewMode.Text = view == View.Details ? "卡片" : "列表";
     _viewMode.Glyph = view == View.Details ? ActionGlyph.Workshop : ActionGlyph.List;
     _cardSpacing = Size.Empty;
@@ -889,6 +905,8 @@ internal sealed class WallpaperEngineDialog : Form
       return;
     }
     _coverCache.TryGetValue(item.Id, out var image);
+    if (image is null) QueueVisibleCover(item, args.Item);
+    else { _coverOrder.Remove(item.Id); _coverOrder.AddLast(item.Id); }
     var gutter = 10 * DeviceDpi / 96;
     var spacingWidth = _cardSpacing.Width > 0 ? _cardSpacing.Width : _images.ImageSize.Width + gutter;
     var width = Math.Min(spacingWidth - gutter, args.Bounds.Width - 4);
@@ -944,39 +962,95 @@ internal sealed class WallpaperEngineDialog : Form
       ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(rect, -3, -3), Color.White, CoverBackdrop);
   }
 
-  private async Task LoadCoversAsync(IReadOnlyList<WallpaperEngineGalleryItem> wallpapers, Size size, CancellationToken token)
+  private bool CanLoadCovers() => !_disposed && !IsDisposed && Visible && _view.Visible &&
+    _view.View == View.LargeIcon && (TopLevelControl is not Form host || host.WindowState != FormWindowState.Minimized);
+
+  private void UpdateCoverVisibility()
   {
-    try
+    var host = TopLevelControl as Form;
+    if (_coverHost != host)
     {
-      foreach (var wallpaper in wallpapers)
-      {
-        token.ThrowIfCancellationRequested();
-        if (_coverCache.ContainsKey(wallpaper.Id)) continue;
-        if (wallpaper.PreviewPath is null) continue;
-        var image = await Task.Run(() => LoadCover(wallpaper, size), token);
-        if (image is null) continue;
-        if (IsDisposed || token.IsCancellationRequested || !_coverCache.TryAdd(wallpaper.Id, image))
-        {
-          image.Dispose();
-          if (IsDisposed || token.IsCancellationRequested) return;
-          continue;
-        }
-        if (_view.View == View.LargeIcon && _view.Items[wallpaper.Id] is { } row)
-        {
-          var region = Rectangle.Intersect(row.Bounds, _view.ClientRectangle);
-          if (!region.IsEmpty) _view.Invalidate(region);
-        }
-      }
+      if (_coverHost is not null) _coverHost.Resize -= CoverHostResize;
+      _coverHost = host;
+      if (_coverHost is not null) _coverHost.Resize += CoverHostResize;
     }
-    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    if (!CanLoadCovers())
+    {
+      ResetCoverRequests();
+      ClearCovers();
+    }
+    else _view.Invalidate();
   }
 
+  private void CoverHostResize(object? sender, EventArgs args) => UpdateCoverVisibility();
+
+  private void ResetCoverRequests()
+  {
+    _coverGeneration++;
+    _coverQueue.Clear();
+    _queuedCoverIds.Clear();
+  }
+
+  private void QueueVisibleCover(WallpaperEngineGalleryItem item, ListViewItem row)
+  {
+    if (!CanLoadCovers() || !_view.ClientRectangle.IntersectsWith(row.Bounds) || item.PreviewPath is null ||
+        _failedCoverIds.Contains(item.Id) || _queuedCoverIds.Contains(item.Id) ||
+        string.Equals(_loadingCoverId, item.Id, StringComparison.OrdinalIgnoreCase) || _coverQueue.Count >= CoverQueueLimit) return;
+    _coverQueue.Enqueue((item, row));
+    _queuedCoverIds.Add(item.Id);
+    if (!_loadingCovers) _ = LoadVisibleCoversAsync();
+  }
+
+  private bool CoverIsVisible(ListViewItem row) => CanLoadCovers() &&
+    row.ListView == _view && _view.ClientRectangle.IntersectsWith(row.Bounds);
+
+  private async Task LoadVisibleCoversAsync()
+  {
+    _loadingCovers = true;
+    try
+    {
+      while (!_disposed && _coverQueue.TryDequeue(out var request))
+      {
+        var (wallpaper, row) = request;
+        _queuedCoverIds.Remove(wallpaper.Id);
+        if (!CoverIsVisible(row) || _coverCache.ContainsKey(wallpaper.Id)) continue;
+        _loadingCoverId = wallpaper.Id;
+        var generation = _coverGeneration;
+        Bitmap? image = null;
+        try { image = await Task.Run(() => LoadCover(wallpaper, new Size(256, 170))); }
+        catch (Exception) { /* A missing or unreadable preview keeps its placeholder. */ }
+        _loadingCoverId = null;
+        if (_disposed || generation != _coverGeneration || !CoverIsVisible(row))
+        {
+          image?.Dispose();
+          if (!_disposed && CanLoadCovers()) _view.Invalidate();
+          continue;
+        }
+        if (image is null)
+        {
+          if (_failedCoverIds.Add(wallpaper.Id)) _failedCoverOrder.Enqueue(wallpaper.Id);
+          while (_failedCoverOrder.Count > CoverQueueLimit) _failedCoverIds.Remove(_failedCoverOrder.Dequeue());
+          continue;
+        }
+        while (_coverCache.Count >= CoverCacheLimit && _coverOrder.First is { } oldest)
+        {
+          _coverOrder.RemoveFirst();
+          if (_coverCache.Remove(oldest.Value, out var oldImage)) oldImage.Dispose();
+        }
+        _coverCache.Add(wallpaper.Id, image);
+        _coverOrder.AddLast(wallpaper.Id);
+        var region = Rectangle.Intersect(row.Bounds, _view.ClientRectangle);
+        if (!region.IsEmpty) _view.Invalidate(region);
+      }
+    }
+    finally { _loadingCoverId = null; _loadingCovers = false; }
+  }
   private void ClearCovers()
   {
     foreach (var image in _coverCache.Values) image.Dispose();
     _coverCache.Clear();
+    _coverOrder.Clear();
   }
-
   internal static Bitmap? LoadCover(WallpaperEngineGalleryItem wallpaper, Size size)
   {
     var maxBytes = wallpaper.PreviewPath is { } path && WallpaperCatalog.GetKind(path) == WallpaperKind.Video
@@ -1083,7 +1157,8 @@ internal sealed class WallpaperEngineDialog : Form
       _stackSlots.Dispose();
       _playlistMenu.Dispose();
       _hints.Dispose();
-      _covers?.Dispose();
+      if (_coverHost is not null) _coverHost.Resize -= CoverHostResize;
+      ResetCoverRequests();
       _lifetime.Dispose();
       ClearCovers();
       _images.Dispose();

@@ -93,6 +93,9 @@ internal sealed partial class MainForm : Form
   private WallpaperEngineDialog? _embeddedGallery;
   private Control? _selectedCard;
   private CancellationTokenSource? _libraryLoad;
+  private bool _libraryDirty = true;
+  private bool _thumbnailsRunning;
+  private bool _thumbnailsPending;
   private CancellationTokenSource? _selectionLoad;
   private CancellationTokenSource? _scenePreviewLoad;
   private BitmapSource? _sceneCover;
@@ -149,7 +152,7 @@ internal sealed partial class MainForm : Form
     Activated += (_, _) =>
     {
       UpdatePreviewTarget();
-      _refreshStudioSettings?.Invoke();
+      RefreshStatus();
       _embeddedGallery?.SyncActiveWallpaper(reveal: true);
     };
     _searchTimer.Tick += async (_, _) =>
@@ -166,7 +169,7 @@ internal sealed partial class MainForm : Form
       FlushResizeLayout();
     };
 
-    Shown += async (_, _) =>
+    Shown += (_, _) =>
     {
       _workspace ??= new WallpaperWorkspace(_service, _rotation,
         SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex);
@@ -179,7 +182,6 @@ internal sealed partial class MainForm : Form
         _autoStartItem.ToolTipText = "Windows 限制了对启动项的读取。可以照常打开并使用 Studio。";
       }
       RefreshStatus();
-      await ReloadLibraryAsync();
       _statusTimer.Start();
       _rotation.Restart();
       if (minimized)
@@ -187,6 +189,8 @@ internal sealed partial class MainForm : Form
         Hide();
       }
     };
+    VisibleChanged += (_, _) => UpdatePreviewPlayback();
+    Resize += (_, _) => UpdatePreviewPlayback();
     FormClosing += OnFormClosing;
     Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
   }
@@ -379,7 +383,7 @@ internal sealed partial class MainForm : Form
     library.Hide();
     _embeddedGallery.Show();
     ConfigureButton(_localLibraryButton, "本地壁纸", false);
-    _localLibraryButton.Click += (_, _) =>
+    _localLibraryButton.Click += async (_, _) =>
     {
       if (_localLibraryButton.StudioSelected) return;
       _gallerySelection = null;
@@ -391,6 +395,7 @@ internal sealed partial class MainForm : Form
         SelectWallpaper(item, card);
       else
         ClearPreview("选择一张本地壁纸");
+      if (_libraryDirty) await ReloadLibraryAsync();
     };
     var libraryOptions = new ActionButton(ActionGlyph.Settings);
     ConfigureButton(libraryOptions, "更多设置", false);
@@ -683,7 +688,9 @@ internal sealed partial class MainForm : Form
     _libraryGrid.AutoScroll = true;
     _libraryGrid.BackColor = Surface;
     _libraryGrid.AccessibleName = "壁纸列表";
-    _libraryGrid.Resize += (_, _) => RequestResizeLayout(preview: false);
+    _libraryGrid.Resize += (_, _) => { RequestResizeLayout(preview: false); QueueThumbnails(); };
+    _libraryGrid.VisibleChanged += (_, _) => QueueThumbnails();
+    _libraryGrid.Scroll += (_, _) => QueueThumbnails();
     _libraryGrid.DpiChangedAfterParent += (_, _) => LayoutLibraryCards();
     EnableDoubleBuffering(_libraryGrid);
     panel.Controls.Add(_libraryGrid);
@@ -1266,6 +1273,9 @@ internal sealed partial class MainForm : Form
   {
     _libraryLoad?.Cancel();
     _libraryLoad?.Dispose();
+    _libraryLoad = null;
+    _libraryDirty = true;
+    if (!_localLibraryButton.StudioSelected || !Visible || WindowState == FormWindowState.Minimized) return;
     _libraryLoad = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     var token = _libraryLoad.Token;
     _librarySummary.Text = "正在读取壁纸库…";
@@ -1310,7 +1320,8 @@ internal sealed partial class MainForm : Form
         _libraryGrid.ResumeLayout(true);
       }
 
-      _ = LoadCardThumbnailsAsync(items, token);
+      _libraryDirty = false;
+      QueueThumbnails();
     }
     catch (OperationCanceledException)
     {
@@ -1323,46 +1334,58 @@ internal sealed partial class MainForm : Form
     }
   }
 
-  private async Task LoadCardThumbnailsAsync(
-    IReadOnlyList<WallpaperItem> items,
-    CancellationToken token)
+  private void QueueThumbnails()
   {
-    var cardMap = _libraryGrid.Controls
-      .OfType<Panel>()
-      .Where(control => control.Tag is WallpaperItem)
-      .ToDictionary(control => ((WallpaperItem)control.Tag!).Path, StringComparer.OrdinalIgnoreCase);
+    if (_disposed || !_libraryGrid.IsHandleCreated || _thumbnailsPending) return;
+    _thumbnailsPending = true;
+    if (!_thumbnailsRunning) _libraryGrid.BeginInvoke((Action)(async () => await LoadVisibleThumbnailsAsync()));
+  }
 
-    foreach (var item in items)
+  private Rectangle ThumbnailViewport()
+  {
+    if (!_libraryGrid.Visible || WindowState == FormWindowState.Minimized) return Rectangle.Empty;
+    var viewport = _libraryGrid.ClientRectangle;
+    viewport.Inflate(0, viewport.Height / 2);
+    return viewport;
+  }
+
+  private async Task LoadVisibleThumbnailsAsync()
+  {
+    if (_thumbnailsRunning || _disposed) return;
+    _thumbnailsRunning = true;
+    try
     {
-      token.ThrowIfCancellationRequested();
-      var scale = _libraryGrid.DeviceDpi / 96f;
-      var thumbnail = await Task.Run(
-        () => ShellThumbnail.GetCardThumbnail(item, ScalePx(280, scale), ScalePx(170, scale)),
-        token);
-      if (thumbnail is null)
+      while (_thumbnailsPending && !_disposed)
       {
-        continue;
-      }
-      if (token.IsCancellationRequested || !cardMap.TryGetValue(item.Path, out var card) || card.IsDisposed)
-      {
-        thumbnail.Dispose();
-        continue;
-      }
-      BeginInvoke(() =>
-      {
-        if (card.IsDisposed)
+        _thumbnailsPending = false;
+        var viewport = ThumbnailViewport();
+        var cards = _libraryGrid.Controls.OfType<Panel>().ToArray();
+        foreach (var card in cards)
         {
-          thumbnail.Dispose();
-          return;
+          if (!viewport.IsEmpty && viewport.IntersectsWith(card.Bounds)) continue;
+          var picture = card.Controls.OfType<PictureBox>().FirstOrDefault();
+          if (picture?.Image is not { } image) continue;
+          picture.Image = null;
+          image.Dispose();
         }
-        var image = card.Controls.OfType<PictureBox>().FirstOrDefault();
-        if (image is not null)
+        if (viewport.IsEmpty) continue;
+        var scale = _libraryGrid.DeviceDpi / 96f;
+        foreach (var card in cards)
         {
-          image.Image?.Dispose();
-          image.Image = thumbnail;
+          if (_disposed || _thumbnailsPending) break;
+          if (card.IsDisposed || !viewport.IntersectsWith(card.Bounds) || card.Tag is not WallpaperItem item) continue;
+          var picture = card.Controls.OfType<PictureBox>().FirstOrDefault();
+          if (picture is null || picture.Image is not null) continue;
+          var thumbnail = await Task.Run(() => ShellThumbnail.GetCardThumbnail(item, ScalePx(280, scale), ScalePx(170, scale)));
+          if (thumbnail is null) continue;
+          var currentViewport = ThumbnailViewport();
+          if (_disposed || card.IsDisposed || picture.IsDisposed || currentViewport.IsEmpty || !currentViewport.IntersectsWith(card.Bounds))
+            thumbnail.Dispose();
+          else picture.Image = thumbnail;
         }
-      });
+      }
     }
+    finally { _thumbnailsRunning = false; }
   }
 
   private Panel CreateWallpaperCard(WallpaperItem item)
@@ -1498,7 +1521,7 @@ internal sealed partial class MainForm : Form
           break;
         default:
           _preview.ShowStatus("正在加载图片…");
-          var image = await Task.Run(() => WallpaperPreview.DecodeImage(item.Path), token);
+          var image = await Task.Run(() => WallpaperMediaView.DecodeImage(item.Path), token);
           token.ThrowIfCancellationRequested();
           _preview.ShowImage(image);
           break;
@@ -1546,7 +1569,7 @@ internal sealed partial class MainForm : Form
     try
     {
       using var frame = await _service.CaptureScenePreviewAsync(item.Path, token);
-      var image = await Task.Run(() => WallpaperPreview.DecodeSceneFrame(frame), token);
+      var image = await Task.Run(() => WallpaperMediaView.DecodeSceneFrame(frame), token);
       token.ThrowIfCancellationRequested();
       _preview.ShowImage(image);
     }
@@ -1582,7 +1605,7 @@ internal sealed partial class MainForm : Form
       {
         return;
       }
-      var cover = await Task.Run(() => WallpaperPreview.DecodeImage(path), token);
+      var cover = await Task.Run(() => WallpaperMediaView.DecodeImage(path), token);
       token.ThrowIfCancellationRequested();
       _sceneCover = cover;
       UpdateScenePlaceholder();
@@ -1807,6 +1830,8 @@ internal sealed partial class MainForm : Form
 
   private void SelectCenterPage(Control target, ActionButton selected)
   {
+    if (selected != _localLibraryButton && _localLibraryButton.StudioSelected && _libraryDirty)
+      _libraryLoad?.Cancel();
     foreach (Control page in target.Parent!.Controls) page.Visible = ReferenceEquals(page, target);
     _wallpaperEngineButton.StudioSelected = ReferenceEquals(selected, _wallpaperEngineButton);
     _favoritesButton.StudioSelected = ReferenceEquals(selected, _favoritesButton);
@@ -1881,7 +1906,7 @@ internal sealed partial class MainForm : Form
     const int maxImageBytes = 10 * 1024 * 1024;
     if (applied is not null && File.Exists(applied))
     {
-      try { return WallpaperPreview.DecodeImage(applied); }
+      try { return WallpaperMediaView.DecodeImage(applied); }
       catch (Exception error) when (error is IOException or NotSupportedException or System.Runtime.InteropServices.COMException)
       {
         // The active frame may have changed while the preview was scheduled.
@@ -1890,11 +1915,11 @@ internal sealed partial class MainForm : Form
     var preferred = item.ApplyMode is "image" or "preview" or "animated-preview" ? item.ApplyPath : item.PreviewPath;
     var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, preferred, maxImageBytes);
     if (path is null) return null;
-    try { return WallpaperPreview.DecodeImage(path); }
+    try { return WallpaperMediaView.DecodeImage(path); }
     catch (Exception error) when (error is NotSupportedException or System.Runtime.InteropServices.COMException)
     {
       using var thumbnail = ShellThumbnail.Get(path, 1024, 768);
-      return thumbnail is Bitmap image ? WallpaperPreview.DecodeSceneFrame(image) : null;
+      return thumbnail is Bitmap image ? WallpaperMediaView.DecodeSceneFrame(image) : null;
     }
   }
 
@@ -2086,8 +2111,10 @@ internal sealed partial class MainForm : Form
   private void RefreshStatus()
   {
     var status = _service.GetStatus();
-    _refreshStudioSettings?.Invoke();
+    _trayIcon.Text = $"{DisplayName} · {status.Summary}";
     _pauseRequested = status.Paused;
+    if (!Visible || WindowState == FormWindowState.Minimized) return;
+    _refreshStudioSettings?.Invoke();
     _statusLabel.Text = $"{status.Summary}   ·   当前壁纸：{status.CurrentWallpaperLabel}";
     _toolTip.SetToolTip(_statusLabel, $"{status.Summary}；当前壁纸：{status.CurrentWallpaperLabel}");
     _statusDot.BackColor = status.Paused
@@ -2129,7 +2156,6 @@ internal sealed partial class MainForm : Form
       }
       UpdatePanelLabel(status.PanelTransparencyPercent is null);
     }
-    _trayIcon.Text = $"{DisplayName} · {status.Summary}";
   }
 
   private void UpdateRevealLabel()
@@ -2288,13 +2314,33 @@ internal sealed partial class MainForm : Form
     Show();
     Activate();
     BringToFront();
-    _preview.ResumeVideo();
   }
 
   internal void OpenManagedCodex()
   {
     ShowManager();
     if (!_busy) _startButton.PerformClick();
+  }
+
+  private bool _previewSuspended;
+
+  private void UpdatePreviewPlayback()
+  {
+    if (_disposed) return;
+    var suspend = !Visible || WindowState == FormWindowState.Minimized;
+    if (suspend == _previewSuspended) return;
+    _previewSuspended = suspend;
+    if (suspend)
+    {
+      _preview.PauseVideo();
+      if (_libraryDirty) _libraryLoad?.Cancel();
+    }
+    else
+    {
+      _preview.ResumeVideo();
+      if (_libraryDirty && _localLibraryButton.StudioSelected) _ = ReloadLibraryAsync();
+    }
+    QueueThumbnails();
   }
 
   private void OnFormClosing(object? sender, FormClosingEventArgs args)
@@ -2304,7 +2350,6 @@ internal sealed partial class MainForm : Form
       return;
     }
     args.Cancel = true;
-    _preview.PauseVideo();
     Hide();
     // The tray keeps rotation available after the window closes.
   }

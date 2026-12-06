@@ -60,10 +60,16 @@ namespace CodexSkinStudio
         private static Color TaskbarInk()
         {
             if (SystemInformation.HighContrast) return SystemColors.WindowText;
-            var light = Registry.GetValue(
-                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "SystemUsesLightTheme", 1);
-            return light is int && (int)light == 0 ? Color.White : Color.Black;
+            try
+            {
+                var light = Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "SystemUsesLightTheme", 1);
+                return light is int && (int)light == 0 ? Color.White : Color.Black;
+            }
+            catch (UnauthorizedAccessException) { return SystemColors.MenuText; }
+            catch (System.Security.SecurityException) { return SystemColors.MenuText; }
+            catch (System.IO.IOException) { return SystemColors.MenuText; }
         }
 
         internal static Icon Draw(int pixels, Color color)

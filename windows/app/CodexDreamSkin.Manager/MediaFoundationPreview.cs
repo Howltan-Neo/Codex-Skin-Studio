@@ -22,13 +22,16 @@ internal sealed class MediaFoundationPreview
   private static readonly Guid DisplayAperture = new("d7388766-18fe-48c6-a177-ee894867c8c4");
   private readonly object _gate = new();
   private bool _paused;
+  private long _positionTicks;
+
+  public TimeSpan Position => TimeSpan.FromTicks(Math.Max(0, Interlocked.Read(ref _positionTicks)));
 
   public void Pause(bool value)
   {
     lock (_gate) { _paused = value; Monitor.PulseAll(_gate); }
   }
 
-  public void Play(string path, Action<BitmapSource> present, CancellationToken token)
+  public void Play(string path, Action<BitmapSource> present, CancellationToken token, TimeSpan resumePosition = default)
   {
     using var wake = token.Register(() => { lock (_gate) Monitor.PulseAll(_gate); });
     token.ThrowIfCancellationRequested();
@@ -36,12 +39,16 @@ internal sealed class MediaFoundationPreview
     try
     {
       // Reopen on loop. All COM objects and buffers belong to this decoder thread.
-      do { ReadOnce(path, present, token); } while (!token.IsCancellationRequested);
+      do
+      {
+        ReadOnce(path, present, token, resumePosition);
+        resumePosition = TimeSpan.Zero;
+      } while (!token.IsCancellationRequested);
     }
     finally { MFShutdown(); }
   }
 
-  private void ReadOnce(string path, Action<BitmapSource> present, CancellationToken token)
+  private void ReadOnce(string path, Action<BitmapSource> present, CancellationToken token, TimeSpan resumePosition)
   {
     MFCreateAttributes(out var options, 1);
     ISourceReader? reader = null;
@@ -55,6 +62,12 @@ internal sealed class MediaFoundationPreview
       attributes.SetGUID(MajorType, Video);
       attributes.SetGUID(Subtype, Rgb32);
       reader.SetCurrentMediaType(VideoStream, IntPtr.Zero, output);
+      if (resumePosition > TimeSpan.Zero)
+      {
+        var position = new PositionVariant { Type = 20, Ticks = resumePosition.Ticks }; // VT_I8 in 100 ns units.
+        try { reader.SetCurrentPosition(Guid.Empty, in position); }
+        catch (COMException) { /* A non-seekable stream starts from its beginning. */ }
+      }
       var format = GetFormat(reader);
       var clock = Stopwatch.StartNew();
       long? first = null;
@@ -69,11 +82,14 @@ internal sealed class MediaFoundationPreview
           if ((flags & TypeChanged) != 0) format = GetFormat(reader);
           if (sample is not null)
           {
+            // Seeking can land on an earlier keyframe. Do not display stale frames.
+            if (timestamp < resumePosition.Ticks) continue;
             if (first is null) { first = timestamp; clock.Restart(); }
             var offset = checked(timestamp - first.Value);
             if (offset < 0 || offset > TimeSpan.TicksPerDay) throw new InvalidDataException();
             WaitFor(clock, TimeSpan.FromTicks(offset), token);
             present(CopyFrame(sample, format));
+            Interlocked.Exchange(ref _positionTicks, Math.Max(0, timestamp));
             end = offset;
             if (sample.GetSampleDuration(out var duration) >= 0 && duration is > 0 and <= TimeSpan.TicksPerSecond)
               end += duration;
@@ -165,6 +181,12 @@ internal sealed class MediaFoundationPreview
     finally { Marshal.ReleaseComObject(buffer); }
   }
 
+  [StructLayout(LayoutKind.Explicit, Size = 24)]
+  private struct PositionVariant
+  {
+    [FieldOffset(0)] public ushort Type;
+    [FieldOffset(8)] public long Ticks;
+  }
   [StructLayout(LayoutKind.Sequential)]
   private struct VideoArea { public ushort FractionX; public short X; public ushort FractionY; public short Y; public int Width; public int Height; }
 
@@ -197,7 +219,7 @@ internal sealed class MediaFoundationPreview
     void _VtblGap1_3();
     void GetCurrentMediaType(uint stream, out IMediaType type);
     void SetCurrentMediaType(uint stream, IntPtr reserved, IMediaType type);
-    void _VtblGap2_1();
+    void SetCurrentPosition(in Guid timeFormat, in PositionVariant position);
     void ReadSample(uint stream, uint control, out uint actual, out uint flags, out long timestamp, out ISample? sample);
   }
   [ComImport, Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

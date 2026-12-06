@@ -7,7 +7,148 @@ using WpfMedia = System.Windows.Media;
 
 namespace CodexDreamSkin.Manager;
 
-internal sealed class WallpaperPreview : ElementHost
+// The empty state needs only text. Create the WPF compositor and media controls
+// on the first real image, video, or scene cover.
+internal sealed class WallpaperPreview : Panel
+{
+  private WallpaperMediaView? _media;
+  private string _message = "请选择壁纸";
+  private WallpaperFraming _framing = WallpaperFraming.Default;
+  private bool _editing;
+  private bool _paused;
+  private readonly System.Windows.Forms.Timer _releaseTimer = new() { Interval = 500 };
+  private string? _videoPath;
+  private TimeSpan _videoPosition;
+  private Size _suspendedSize;
+
+  public WallpaperPreview()
+  {
+    AccessibleName = "壁纸预览与裁切画布";
+    DoubleBuffered = true;
+    ResizeRedraw = true;
+    _releaseTimer.Tick += (_, _) => ReleasePausedVideo();
+  }
+
+  public bool HasMedia => _media?.HasMedia == true || !_suspendedSize.IsEmpty;
+  public Size SourceSize => _media is { HasMedia: true } view ? view.SourceSize : _suspendedSize;
+  public event Action? MediaChanged;
+  public event Action<WallpaperFraming>? FramingDragged;
+
+  private WallpaperMediaView Media()
+  {
+    if (_media is not null) return _media;
+    var view = new WallpaperMediaView { Dock = DockStyle.Fill, BackColor = BackColor };
+    _media = view;
+    view.MediaChanged += () => { if (view.HasMedia) _suspendedSize = Size.Empty; MediaChanged?.Invoke(); };
+    view.FramingDragged += value => FramingDragged?.Invoke(value);
+    if (_paused) view.PauseVideo();
+    view.SetFraming(_framing, _editing);
+    Controls.Add(view);
+    return view;
+  }
+
+  public void SetFraming(WallpaperFraming value, bool editing)
+  {
+    _framing = value;
+    _editing = editing;
+    _media?.SetFraming(value, editing);
+  }
+
+  public void ShowStatus(string message, BitmapSource? placeholder = null)
+  {
+    _releaseTimer.Stop();
+    _videoPath = null;
+    _videoPosition = TimeSpan.Zero;
+    _suspendedSize = Size.Empty;
+    _message = message;
+    if (_media is not null || placeholder is not null)
+      Media().ShowStatus(message, placeholder);
+    else Invalidate();
+  }
+
+  public void ShowImage(BitmapSource source)
+  {
+    _releaseTimer.Stop();
+    _videoPath = null;
+    _videoPosition = TimeSpan.Zero;
+    _suspendedSize = Size.Empty;
+    Media().ShowImage(source);
+  }
+
+  public void ShowVideo(string path)
+  {
+    _releaseTimer.Stop();
+    _videoPath = path;
+    _videoPosition = TimeSpan.Zero;
+    _suspendedSize = Size.Empty;
+    if (_paused)
+    {
+      if (_media is not null) { Controls.Remove(_media); _media.Dispose(); _media = null; }
+      _message = "正在加载视频…";
+      Invalidate();
+      return;
+    }
+    Media().ShowVideo(path);
+  }
+
+  public void PauseVideo()
+  {
+    _paused = true;
+    _media?.PauseVideo();
+    if (_videoPath is not null && _media is not null) _releaseTimer.Start();
+  }
+
+  public void ResumeVideo()
+  {
+    _releaseTimer.Stop();
+    _paused = false;
+    if (_media is null && _videoPath is { } path)
+    {
+      var position = _videoPosition;
+      Media().ShowVideo(path, position);
+    }
+    else _media?.ResumeVideo();
+  }
+
+  private void ReleasePausedVideo()
+  {
+    _releaseTimer.Stop();
+    if (!_paused || _videoPath is null || _media is not { } view) return;
+    if (view.HasMedia)
+    {
+      _videoPosition = view.VideoPosition;
+      _suspendedSize = view.SourceSize;
+    }
+    Controls.Remove(view);
+    _media = null;
+    view.Dispose();
+    _message = "正在加载视频…";
+    Invalidate();
+  }
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) _releaseTimer.Dispose();
+    base.Dispose(disposing);
+  }
+
+  protected override void OnPaint(PaintEventArgs e)
+  {
+    base.OnPaint(e);
+    if (_media is not null || Width < 2 || Height < 2) return;
+    var bounds = ClientRectangle;
+    var diameter = Math.Min(Math.Min(Width, Height), LogicalToDeviceUnits(24));
+    using var outline = ActionButton.Round(bounds, diameter);
+    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+    e.Graphics.FillPath(Brushes.Black, outline);
+    bounds.Inflate(-LogicalToDeviceUnits(12), 0);
+    if (bounds.Width > 0)
+      TextRenderer.DrawText(e.Graphics, _message, Font, bounds, Color.Gainsboro,
+        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+  }
+}
+
+internal sealed class WallpaperMediaView : ElementHost
 {
   private readonly WpfControls.Grid _surface = new() { Background = WpfMedia.Brushes.Black, ClipToBounds = true };
   private readonly WpfControls.Canvas _canvas = new() { ClipToBounds = true };
@@ -38,7 +179,7 @@ internal sealed class WallpaperPreview : ElementHost
   private bool _editing;
   private (Wpf.Point Start, double X, double Y, double OverflowX, double OverflowY)? _drag;
 
-  public WallpaperPreview()
+  public WallpaperMediaView()
   {
     AccessibleName = "壁纸预览与裁切画布";
     _image.RenderTransform = _mediaOffset;
@@ -62,6 +203,7 @@ internal sealed class WallpaperPreview : ElementHost
 
   public bool HasMedia => !_mediaSize.IsEmpty;
   public Size SourceSize => Size.Round(_mediaSize);
+  public TimeSpan VideoPosition => _systemDecoder?.Position ?? _video?.Position ?? TimeSpan.Zero;
   public event Action? MediaChanged;
   public event Action<WallpaperFraming>? FramingDragged;
 
@@ -109,7 +251,7 @@ internal sealed class WallpaperPreview : ElementHost
     SetMediaSize(new SizeF(source.PixelWidth, source.PixelHeight));
   }
 
-  public void ShowVideo(string path)
+  public void ShowVideo(string path, TimeSpan? resumePosition = null)
   {
     var uri = new Uri(path, UriKind.Absolute);
     ShowStatus("正在加载视频…");
@@ -129,6 +271,11 @@ internal sealed class WallpaperPreview : ElementHost
     {
       if (ReferenceEquals(_video, video) && video.NaturalVideoWidth > 0 && video.NaturalVideoHeight > 0)
       {
+        if (resumePosition is { } position && position > TimeSpan.Zero)
+        {
+          try { video.Position = position; }
+          catch (InvalidOperationException) { }
+        }
         _status.Visibility = Wpf.Visibility.Collapsed;
         SetMediaSize(new SizeF(video.NaturalVideoWidth, video.NaturalVideoHeight));
       }
@@ -146,7 +293,7 @@ internal sealed class WallpaperPreview : ElementHost
         if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
             video.Position == TimeSpan.Zero && (!video.NaturalDuration.HasTimeSpan || video.NaturalDuration.TimeSpan == TimeSpan.Zero))
         {
-          _ = ShowSystemVideoAsync(path);
+          _ = ShowSystemVideoAsync(path, resumePosition ?? TimeSpan.Zero);
           return;
         }
         video.Position = TimeSpan.Zero;
@@ -158,7 +305,7 @@ internal sealed class WallpaperPreview : ElementHost
       if (ReferenceEquals(_video, video))
       {
         if (Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase))
-          _ = ShowSystemVideoAsync(path);
+          _ = ShowSystemVideoAsync(path, resumePosition ?? TimeSpan.Zero);
         else
           ShowStatus("当前系统无法解码此视频");
       }
@@ -167,7 +314,7 @@ internal sealed class WallpaperPreview : ElementHost
     if (_videoPaused) video.Pause(); else video.Play();
   }
 
-  private async Task ShowSystemVideoAsync(string path)
+  private async Task ShowSystemVideoAsync(string path, TimeSpan resumePosition)
   {
     ShowStatus("正在使用系统解码器加载视频…");
     using var load = new CancellationTokenSource();
@@ -188,12 +335,12 @@ internal sealed class WallpaperPreview : ElementHost
           _status.Visibility = Wpf.Visibility.Collapsed;
           var size = new SizeF(frame.PixelWidth, frame.PixelHeight);
           if (size != _mediaSize) SetMediaSize(size);
-        }, System.Windows.Threading.DispatcherPriority.Render, token), token), token);
+        }, System.Windows.Threading.DispatcherPriority.Render, token), token, resumePosition), token);
     }
     catch (Exception) when (token.IsCancellationRequested) { }
     catch (Exception)
     {
-      ShowStatus("当前系统无法解码此视频");
+      if (ReferenceEquals(_videoLoad, load)) ShowStatus("当前系统无法解码此视频");
     }
     finally
     {
