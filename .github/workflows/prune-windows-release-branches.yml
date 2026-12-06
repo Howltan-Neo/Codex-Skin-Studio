@@ -1,0 +1,42 @@
+name: Clean up Windows release branches
+
+on:
+  workflow_run:
+    workflows: [Publish the tested Windows installer]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      publish_run:
+        description: Successful release publishing run ID
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: windows-release-branch-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: >-
+      github.repository == 'Howltan-Neo/Codex-Skin-Studio' &&
+      (github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'codex/windows-studio-publish' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      ))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: main
+      - name: Verify the release and remove its temporary branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_RUN: ${{ github.event.workflow_run.id || inputs.publish_run }}
+        run: node .github/scripts/prune-windows-release-branches.mjs
