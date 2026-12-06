@@ -21,6 +21,7 @@ internal sealed class WallpaperWorkspace : IDisposable
   private WallpaperEngineLibrary _library = new([], []);
   private DateTime _loaded;
   private readonly Dictionary<string, string> _covers = new();
+  private (string Id, string Data)? _currentCover;
   private bool _busy;
 
   public WallpaperWorkspace(DreamSkinService service, WallpaperRotation rotation,
@@ -157,6 +158,7 @@ internal sealed class WallpaperWorkspace : IDisposable
       {
         _library = await _rotation.LoadLibraryAsync(token);
         _covers.Clear();
+        _currentCover = null;
         _loaded = DateTime.UtcNow;
       }
       return Snapshot(includeLibrary: true);
@@ -271,7 +273,8 @@ internal sealed class WallpaperWorkspace : IDisposable
     return new
     {
       current = new { id = active?.Id, title = status.ActiveTheme, type = active?.TypeLabel, mode,
-        cover = active?.PreviewPath is not null, canFavorite = active?.CanApply == true,
+        cover = active?.PreviewPath is not null || active is { Type: "video" or "picture", ApplyPath: not null },
+        canFavorite = active?.CanApply == true,
         favorite = _rotation.IsFavorite(active?.Id) },
       favoriteListId = WallpaperPlaylist.FavoritesId,
       favoritePlaylist = _rotation.Favorites,
@@ -292,8 +295,23 @@ internal sealed class WallpaperWorkspace : IDisposable
   private async Task<object> LoadCoversAsync(JsonElement request, CancellationToken token)
   {
     var result = new Dictionary<string, string>();
-    foreach (var id in ReadIds(request, 10).Distinct())
+    var ids = ReadIds(request, 10).Distinct().ToArray();
+    var currentId = request.TryGetProperty("currentId", out _) ? ReadString(request, "currentId", 64) : null;
+    var status = currentId is not null && ids.Contains(currentId) ? _service.GetStatus() : null;
+    var active = status is not null ? _rotation.ResolveCurrent(status) : null;
+    foreach (var id in ids)
     {
+      if (active is not null && active.Id == id && id == currentId)
+      {
+        if (_currentCover is not { } cached || cached.Id != id)
+        {
+          var image = status is not null ? _service.GetActivePreviewImage(status) : null;
+          cached = (id, await Task.Run(() => LoadCurrentCover(active, image), token));
+          _currentCover = cached;
+        }
+        if (cached.Data.Length > 0) result[id] = cached.Data;
+        continue;
+      }
       var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id && entry.PreviewPath is not null);
       if (item is null) continue;
       if (!_covers.TryGetValue(id, out var data))
@@ -301,10 +319,7 @@ internal sealed class WallpaperWorkspace : IDisposable
         data = await Task.Run(() =>
         {
           using var cover = WallpaperEngineDialog.LoadCover(item, new Size(236, 152));
-          if (cover is null) return "";
-          using var bytes = new MemoryStream();
-          cover.Save(bytes, ImageFormat.Jpeg);
-          return bytes.Length <= 44_000 ? "data:image/jpeg;base64," + Convert.ToBase64String(bytes.ToArray()) : "";
+          return EncodeCover(cover);
         }, token);
         if (_covers.Count >= 512) _covers.Remove(_covers.Keys.First());
         _covers[id] = data;
@@ -312,6 +327,33 @@ internal sealed class WallpaperWorkspace : IDisposable
       if (data.Length > 0) result[id] = data;
     }
     return result;
+  }
+
+  private static string LoadCurrentCover(WallpaperEngineGalleryItem item, string? appliedImage)
+  {
+    var video = item is { Type: "video", ApplyPath: { } path } && WallpaperCatalog.GetKind(path) == WallpaperKind.Video
+      ? WallpaperEngineReferenceCatalog.GetGalleryFile(item, path, WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes)
+      : null;
+    var preview = item.PreviewPath is { } cover
+      ? WallpaperEngineReferenceCatalog.GetGalleryFile(item, cover, WallpaperCatalog.GetKind(cover) == WallpaperKind.Video
+        ? 128 * 1024 * 1024 : 10 * 1024 * 1024)
+      : null;
+    foreach (var source in new[] { video, appliedImage, preview }.Distinct())
+    {
+      if (source is null) continue;
+      using var image = WallpaperEngineDialog.LoadCover(source, new Size(236, 152), preserveAspect: true);
+      var data = EncodeCover(image);
+      if (data.Length > 0) return data;
+    }
+    return "";
+  }
+
+  private static string EncodeCover(Bitmap? cover)
+  {
+    if (cover is null) return "";
+    using var bytes = new MemoryStream();
+    cover.Save(bytes, ImageFormat.Jpeg);
+    return bytes.Length <= 44_000 ? "data:image/jpeg;base64," + Convert.ToBase64String(bytes.ToArray()) : "";
   }
 
   private static string ReadString(JsonElement document, string key, int max)

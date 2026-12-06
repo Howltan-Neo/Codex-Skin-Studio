@@ -54,8 +54,23 @@
         padding: .8em 1em; margin-inline: auto;
       }
       .dock-controls { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .15em; }
-      .dock-heading { display: flex; align-items: center; justify-content: space-between; gap: .6em; }
-      .dock-heading .item { width: auto; color: inherit; }
+      .dock-heading {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6em;
+      }
+      .dock-heading-actions, .studio-refresh-actions {
+        display: inline-flex; align-items: stretch; gap: .55em; min-width: 0; max-width: 100%;
+      }
+      .dock-heading-actions { margin-inline-start: auto; }
+      .dock-heading-actions .item, .studio-refresh-actions .item { min-width: 0; overflow-wrap: anywhere; }
+      .dock-close { flex: none; white-space: nowrap; }
+      .dock-content .dock-heading .dock-close:is(:hover, :focus-visible) {
+        background: #bc3042; border-color: #bc3042; color: #fff;
+      }
+      @media (forced-colors: active) {
+        .dock-content .dock-heading .dock-close:is(:hover, :focus-visible) {
+          background: Highlight; border-color: Highlight; color: HighlightText;
+        }
+      }
       .settings[data-studio-docked] {
         --studio-outline: color-mix(in srgb, currentColor 13%, transparent);
         --studio-accent: var(--ds-wallpaper-accent, #598e91);
@@ -90,7 +105,10 @@
         accent-color: var(--studio-accent); }
       .studio-bar { background: color-mix(in srgb, var(--studio-accent) 9%, var(--studio-reading));
         border: 1px solid var(--studio-outline); border-radius: 1em; padding: .6em; }
-      .studio-current-cover { border-radius: .6em; width: 3.25em; height: 3em; object-fit: cover; }
+      .studio-current-cover {
+        display: block; flex: none; width: auto; height: auto; max-width: min(10em, 100%); max-height: 4.25em;
+        border-radius: .6em; object-fit: contain;
+      }
       .studio-current { flex: 1 0 min(8em, 100%); min-width: 0; }
       .studio-current strong { overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap; }
       .studio-current small { opacity: .78; }
@@ -576,13 +594,16 @@
         const header = document.createElement("div");
         header.className = "dock-heading";
         heading.textContent = "壁纸设置";
-        header.appendChild(heading);
-        button(header, "关闭", () => { setView("closed"); dockTrigger?.focus(); });
+        const headingActions = document.createElement("div");
+        headingActions.className = "dock-heading-actions";
+        const close = button(headingActions, "关闭", () => { setView("closed"); dockTrigger?.focus(); });
+        close.classList.add("dock-close");
+        header.append(heading, headingActions);
         dockControls = document.createElement("div");
         dockControls.className = "dock-controls";
         for (const item of children.slice(1)) dockControls.appendChild(item);
         body.append(header, dockControls);
-        if (onWorkspace) dockWorkspace = buildDockWorkspace(body, dockControls);
+        if (onWorkspace) dockWorkspace = buildDockWorkspace(body, dockControls, headingActions, close);
         panel.appendChild(body);
       } else {
         const body = dockControls.parentElement;
@@ -596,7 +617,7 @@
       returnButton.hidden = docked;
     }
 
-    function buildDockWorkspace(body, controls) {
+    function buildDockWorkspace(body, controls, headingActions, close) {
       const element = (tag, css, value) => {
         const node = document.createElement(tag);
         if (css) node.className = css;
@@ -616,9 +637,13 @@
       const pause = button(banner, "暂停壁纸", () => run(state.paused ? "resume" : "pause"));
       const skip = button(banner, "下一张", () => void operation("next-active"));
       skip.setAttribute("aria-label", "下一张壁纸");
-      button(banner, "刷新", () => void operation("refresh"));
-      const clear = button(banner, "清除壁纸", () => void operation("clear"));
-      const favorite = button(banner, "♡ 收藏", () => {
+      const clear = button(headingActions, "清除壁纸", () => void operation("clear"));
+      clear.disabled = true;
+      headingActions.insertBefore(clear, close);
+      const refreshActions = element("div", "studio-refresh-actions");
+      banner.appendChild(refreshActions);
+      button(refreshActions, "刷新", () => void operation("refresh"));
+      const favorite = button(refreshActions, "♡ 收藏", () => {
         const item = snapshot.current;
         if (item?.canFavorite) void operation("favorite", { id: item.id, enabled: !item.favorite });
       });
@@ -873,7 +898,8 @@
           if (!ids.length) return;
           loadingCovers = true;
           try {
-            const loaded = await send("covers", { ids }) ?? {};
+            const request = current && ids.includes(current) ? { ids, currentId: current } : { ids };
+            const loaded = await send("covers", request) ?? {};
             if (closed) return;
             for (const id of ids) cache.set(id, loaded[id] || "");
             for (const id of ids) {
@@ -905,6 +931,7 @@
         const image = cache.get(item?.id);
         cover.hidden = !image;
         if (image && cover.getAttribute("src") !== image) cover.src = image;
+        else if (!image) cover.removeAttribute("src");
       }
       function favoriteIds() {
         return snapshot.favoritePlaylist?.wallpaperIds ?? [];
@@ -1119,6 +1146,7 @@
             if (Object.hasOwn(result, "selected")) updates.selected = result.selected;
             snapshot = { ...snapshot, ...updates };
             if (kind === "refresh") cache.clear();
+            else if (snapshot.current?.id && previousId !== snapshot.current.id) cache.delete(snapshot.current.id);
             paintCurrent();
             if (kind !== "status" || previousLists !== JSON.stringify([snapshot.lists, snapshot.selected, snapshot.rotating,
                 snapshot.favoritePlaylist, snapshot.favoriteRotating, snapshot.standardMinutes, snapshot.standardShuffle]))

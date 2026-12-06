@@ -1610,7 +1610,7 @@ try {
         const [panel, native] = [root.querySelector('.settings'), document.querySelector('[data-app-shell-tab-panel-controller=right]')];
         const panelRect = panel.getBoundingClientRect(), nativeRect = native.getBoundingClientRect();
         const error = Math.max(...['top','left','right','bottom'].map(edge => Math.abs(panelRect[edge] - nativeRect[edge])));
-        const controls = [...root.querySelectorAll('.studio-tabs, .studio-bar, .studio-list-tools, .studio-filters')];
+        const controls = [...root.querySelectorAll('.studio-tabs, .studio-bar, .dock-heading, .dock-heading-actions, .studio-refresh-actions, .studio-list-tools, .studio-filters')];
         const overflow = controls.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className);
         const button = ${dock}.getBoundingClientRect();
         const toggle = document.getElementById('workspace-layout-toggle').getBoundingClientRect();
@@ -1665,7 +1665,40 @@ try {
       ordinaryOptions: [...root.querySelector('[aria-label="播放列表"]').options].map(option => option.value) };
   })()`), { ordinary: "ordinary", ordinaryRotating: true, favoriteRotating: false, ordinaryOptions: ["", "ordinary"] },
   "Opening favorites leaves the regular playlist and its rotation untouched");
-  assert.equal(await evaluate(`[...${root}.querySelectorAll('.studio-bar button')].find(button => button.textContent.includes('清除')).textContent`), "清除壁纸并停止轮播");
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${root};
+    const labels = selector => [...root.querySelectorAll(selector)].map(button => button.textContent);
+    return {
+      header: labels('.dock-heading-actions button'),
+      current: labels('.studio-bar button'),
+      adjacent: root.querySelector('.studio-refresh-actions button').nextElementSibling
+        .getAttribute('aria-label') === '取消收藏当前壁纸',
+    };
+  })()`), { header: ["清除壁纸并停止轮播", "关闭"], current: ["暂停壁纸", "下一张", "刷新", "♥ 已收藏"], adjacent: true });
+  const closeBox = await evaluate(`(() => {
+    const box = ${root}.querySelector('.dock-close').getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  })()`);
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...closeBox });
+  assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.dock-close')).backgroundColor`),
+    "rgb(188, 48, 66)", "Only the close button gets the red hover treatment");
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+  assert.deepEqual(await evaluate(`(async () => {
+    const image = ${root}.querySelector('.studio-current-cover');
+    const bounds = [];
+    image.hidden = false;
+    for (const [width, height] of [[240, 135], [90, 160]]) {
+      const canvas = document.createElement('canvas');
+      Object.assign(canvas, { width, height });
+      image.src = canvas.toDataURL();
+      await image.decode();
+      const box = image.getBoundingClientRect();
+      bounds.push(Math.abs(box.width / box.height - width / height) < 0.03);
+    }
+    image.hidden = true;
+    image.removeAttribute('src');
+    return bounds;
+  })()`), [true, true], "The current preview preserves landscape and portrait proportions");
   await evaluate(`${root}.querySelector('[aria-label="切换到收藏轮播"]').click()`);
   assert.deepEqual(await readControlAction(session), {
     action: null, workspace: { operation: "favorite-auto", enabled: true },

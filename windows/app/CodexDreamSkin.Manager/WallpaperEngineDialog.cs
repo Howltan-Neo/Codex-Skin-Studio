@@ -1124,17 +1124,26 @@ internal sealed class WallpaperEngineDialog : Form
     var maxBytes = wallpaper.PreviewPath is { } path && WallpaperCatalog.GetKind(path) == WallpaperKind.Video
       ? 128 * 1024 * 1024 : 10 * 1024 * 1024;
     var file = WallpaperEngineReferenceCatalog.GetGalleryFile(wallpaper, wallpaper.PreviewPath, maxBytes);
-    if (file is null) return null;
+    return file is null ? null : LoadCover(file, size, preserveAspect: false);
+  }
+
+  internal static Bitmap? LoadCover(string file, Size size, bool preserveAspect)
+  {
     using var source = ShellThumbnail.Get(file, size.Width, size.Height);
     if (source is null) return null;
-    var card = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+    var scaleX = size.Width / (float)source.Width;
+    var scaleY = size.Height / (float)source.Height;
+    var scale = preserveAspect ? Math.Min(scaleX, scaleY) : Math.Max(scaleX, scaleY);
+    var output = preserveAspect
+      ? new Size(Math.Max(1, (int)MathF.Round(source.Width * scale)), Math.Max(1, (int)MathF.Round(source.Height * scale)))
+      : size;
+    var card = new Bitmap(output.Width, output.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
     using var graphics = Graphics.FromImage(card);
     graphics.Clear(CoverBackdrop);
-    var scale = Math.Max(size.Width / (float)source.Width, size.Height / (float)source.Height);
     var width = source.Width * scale;
     var height = source.Height * scale;
     graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-    graphics.DrawImage(source, (size.Width - width) / 2, (size.Height - height) / 2, width, height);
+    graphics.DrawImage(source, (output.Width - width) / 2, (output.Height - height) / 2, width, height);
     return card;
   }
 
