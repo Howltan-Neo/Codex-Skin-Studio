@@ -16,30 +16,54 @@ const browserPaths = [
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
 ];
-let executable;
-for (const candidate of browserPaths) {
-  try { await access(candidate); executable = candidate; break; } catch { /* Try the next browser. */ }
-}
-if (!executable) throw new Error("Chrome or Edge is required for the isolated browser test");
-
-const profile = await mkdtemp(join(await realpath(tmpdir()), "studio-appearance-browser-"));
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
-const browser = spawn(executable, [
-  "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
-], { stdio: "ignore", windowsHide: true });
+
+async function closeBrowser(browser, profile) {
+  if (browser.exitCode === null && browser.signalCode === null && browser.pid) {
+    const exit = new Promise((done) => browser.once("exit", done));
+    browser.kill();
+    await Promise.race([exit, new Promise((done) => setTimeout(done, 5000).unref())]);
+  }
+  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+}
+
+async function startBrowser() {
+  const temp = await realpath(tmpdir());
+  const failures = [];
+  for (const executable of browserPaths) {
+    try { await access(executable); } catch { continue; }
+    const profile = await mkdtemp(join(temp, "studio-appearance-browser-"));
+    const browser = spawn(executable, [
+      "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
+      "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
+    ], { stdio: "ignore", windowsHide: true });
+    let spawnError;
+    browser.once("error", (error) => { spawnError = error; });
+    const deadline = Date.now() + 45_000;
+    while (!spawnError && browser.exitCode === null && browser.signalCode === null && Date.now() < deadline) {
+      try {
+        const lines = await readFile(join(profile, "DevToolsActivePort"), "utf8");
+        const port = Number(lines.split("\n")[0]);
+        if (Number.isInteger(port) && port > 0 && port <= 65535) return { browser, profile, port };
+      } catch (error) {
+        if (error.code !== "ENOENT" && error.code !== "EBUSY" && error.code !== "EPERM") {
+          await closeBrowser(browser, profile);
+          throw error;
+        }
+      }
+      await new Promise((done) => setTimeout(done, 150));
+    }
+    failures.push(`${executable.split("/").pop()} (${spawnError?.code ?? browser.exitCode ?? "startup timeout"})`);
+    await closeBrowser(browser, profile);
+  }
+  throw new Error(`No independent Chrome or Edge test endpoint available: ${failures.join(", ")}`);
+}
+
+const { browser, profile, port } = await startBrowser();
 let socket;
 let fixtureServer;
-let processExited = false;
-browser.once("exit", () => { processExited = true; });
 try {
-  let port;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try { port = Number((await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]); break; }
-    catch { await new Promise((resolveDelay) => setTimeout(resolveDelay, 100)); }
-  }
-  assert.ok(port, "The independent browser did not expose its test endpoint");
   const target = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" }).then((response) => response.json());
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolveOpen, reject) => {
@@ -1716,10 +1740,5 @@ try {
 } finally {
   socket?.close();
   fixtureServer?.close();
-  if (!processExited) browser.kill();
-  if (!processExited) await Promise.race([
-    new Promise((resolveExit) => browser.once("exit", resolveExit)),
-    new Promise((resolveDelay) => setTimeout(resolveDelay, 5000)),
-  ]);
-  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+  await closeBrowser(browser, profile);
 }
