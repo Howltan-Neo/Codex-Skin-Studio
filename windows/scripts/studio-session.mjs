@@ -34,7 +34,7 @@ export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
   "select", "auto", "save", "import", "delete", "workshop", "favorite", "favorite-auto",
-  "favorite-next", "favorite-playback", "show"]);
+  "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {
   if (!workspaceOperations.has(request?.operation)) throw new Error("壁纸操作无效");

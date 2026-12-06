@@ -32,8 +32,13 @@ internal sealed class WallpaperRotation : IDisposable
   public IReadOnlyList<WallpaperEngineGalleryItem> Inventory => _items;
   public IReadOnlyList<WallpaperPlaylist> Lists => _settings.WallpaperPlaylists;
   public WallpaperPlaylist? SelectedPlaylist => Lists.FirstOrDefault(item => item.Id == _settings.ActiveWallpaperPlaylist);
+  public int StandardMinutes => SelectedPlaylist?.IntervalMinutes ?? _settings.AllRotationMinutes;
+  public bool StandardShuffle => SelectedPlaylist?.Shuffle ?? _settings.AllRotationShuffle;
+  public bool CanRotateStandard => SelectedPlaylist is { } list ? list.WallpaperIds.Length > 0
+    : _settings.ActiveWallpaperPlaylist is null && _items.Any(item => item.CanApply);
   public WallpaperPlaylist? Current => FavoriteEnabled ? Favorites : SelectedPlaylist;
-  public bool StandardEnabled => _settings.WallpaperRotationEnabled && SelectedPlaylist is { WallpaperIds.Length: > 0 };
+  public bool StandardEnabled => _settings.WallpaperRotationEnabled &&
+    (_settings.ActiveWallpaperPlaylist is null || SelectedPlaylist is { WallpaperIds.Length: > 0 });
   public bool FavoriteEnabled => _settings.FavoriteRotationEnabled && Favorites.WallpaperIds.Length > 0;
   public bool Enabled => StandardEnabled || FavoriteEnabled;
   public string? CurrentWallpaperId => _current;
@@ -120,14 +125,14 @@ internal sealed class WallpaperRotation : IDisposable
   {
     if (_settings.ActiveWallpaperPlaylist == id) return;
     _settings.ActiveWallpaperPlaylist = id;
-    if (SelectedPlaylist is not { WallpaperIds.Length: > 0 }) _settings.WallpaperRotationEnabled = false;
+    if (!CanRotateStandard) _settings.WallpaperRotationEnabled = false;
     _shuffle.Clear();
     Save(restart: !FavoriteEnabled);
   }
 
   public void SetEnabled(bool enabled)
   {
-    _settings.WallpaperRotationEnabled = enabled && SelectedPlaylist is { WallpaperIds.Length: > 0 };
+    _settings.WallpaperRotationEnabled = enabled && CanRotateStandard;
     if (_settings.WallpaperRotationEnabled) _settings.FavoriteRotationEnabled = false;
     Save(restart: !FavoriteEnabled);
   }
@@ -145,6 +150,26 @@ internal sealed class WallpaperRotation : IDisposable
   {
     _settings.WallpaperRotationEnabled = _settings.FavoriteRotationEnabled = false;
     Save();
+  }
+
+  public void SetStandardPlayback(int minutes, bool shuffle)
+  {
+    if (minutes is < 1 or > 1440) throw new ArgumentOutOfRangeException(nameof(minutes));
+    if (StandardMinutes == minutes && StandardShuffle == shuffle) return;
+    if (SelectedPlaylist is { } list)
+    {
+      SavePlaylist(list with { IntervalMinutes = minutes, Shuffle = shuffle });
+      return;
+    }
+    var previous = (_settings.AllRotationMinutes, _settings.AllRotationShuffle);
+    (_settings.AllRotationMinutes, _settings.AllRotationShuffle) = (minutes, shuffle);
+    _shuffle.Clear();
+    try { Save(restart: !FavoriteEnabled); }
+    catch
+    {
+      (_settings.AllRotationMinutes, _settings.AllRotationShuffle) = previous;
+      throw;
+    }
   }
 
   public void SetFavoritePlayback(int minutes, bool shuffle)
@@ -220,9 +245,9 @@ internal sealed class WallpaperRotation : IDisposable
     if (_items.Length == 0 && (_backgroundRefresh is null || _backgroundRefresh.IsCompleted))
       _backgroundRefresh = RefreshLibraryInBackgroundAsync(_lifetime.Token);
     _timer.Stop();
-    if (Enabled && Current is { } playlist)
+    if (Enabled)
     {
-      _timer.Interval = delay ?? playlist.IntervalMinutes * 60_000;
+      _timer.Interval = delay ?? (FavoriteEnabled ? Favorites.IntervalMinutes : StandardMinutes) * 60_000;
       _timer.Start();
     }
     PrepareCandidate();
@@ -294,14 +319,14 @@ internal sealed class WallpaperRotation : IDisposable
         _current = ResolveActive(status, available.Values)?.Id;
         _currentMode = null;
       }
-      var ids = selected?.WallpaperIds ?? available.Values.Where(item => item.Source != "manager-local").Select(item => item.Id).ToArray();
+      var ids = selected?.WallpaperIds ?? available.Keys.ToArray();
       var candidates = ids.Where(available.ContainsKey).Distinct().ToArray();
       var shuffle = selected?.Id == WallpaperPlaylist.FavoritesId ? _favoriteShuffle : _shuffle;
-      var order = OrderedCandidates(candidates, _current, selected?.Shuffle == true, shuffle);
+      var order = OrderedCandidates(candidates, _current, (selected?.Shuffle ?? _settings.AllRotationShuffle), shuffle);
       foreach (var id in order)
       {
         token.ThrowIfCancellationRequested();
-        if (selected?.Shuffle == true && shuffle.Count > 0 && shuffle.Peek() == id) shuffle.Dequeue();
+        if ((selected?.Shuffle ?? _settings.AllRotationShuffle) && shuffle.Count > 0 && shuffle.Peek() == id) shuffle.Dequeue();
         try
         {
           var item = available[id];
@@ -351,10 +376,10 @@ internal sealed class WallpaperRotation : IDisposable
     }
     var available = _items.Where(item => item.CanApply).DistinctBy(item => item.Id).ToDictionary(item => item.Id);
     var selected = Current ?? SelectedPlaylist;
-    var ids = selected?.WallpaperIds ?? available.Values.Where(item => item.Source != "manager-local").Select(item => item.Id).ToArray();
+    var ids = selected?.WallpaperIds ?? available.Keys.ToArray();
     var candidates = ids.Where(available.ContainsKey).Distinct().ToArray();
     var shuffle = selected?.Id == WallpaperPlaylist.FavoritesId ? _favoriteShuffle : _shuffle;
-    var next = OrderedCandidates(candidates, _current, selected?.Shuffle == true, shuffle).FirstOrDefault();
+    var next = OrderedCandidates(candidates, _current, (selected?.Shuffle ?? _settings.AllRotationShuffle), shuffle).FirstOrDefault();
     _service.PreloadGalleryWallpaper(next is not null ? available[next] : null);
   }
 

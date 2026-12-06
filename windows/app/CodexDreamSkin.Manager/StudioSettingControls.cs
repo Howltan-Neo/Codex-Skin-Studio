@@ -354,8 +354,77 @@ internal sealed class StudioMenu : ContextMenuStrip
     Renderer = new MenuRenderer();
   }
 
+  protected override void OnOpening(System.ComponentModel.CancelEventArgs e)
+  {
+    Padding = SystemInformation.HighContrast
+      ? new Padding(1, 2, 1, 2)
+      : new Padding(3 * DeviceDpi / 96, 5 * DeviceDpi / 96, 3 * DeviceDpi / 96, 5 * DeviceDpi / 96);
+    base.OnOpening(e);
+    UpdateOutline();
+  }
+
+  protected override void OnSizeChanged(EventArgs e)
+  {
+    base.OnSizeChanged(e);
+    UpdateOutline();
+  }
+
+  private void UpdateOutline()
+  {
+    var previous = Region;
+    if (SystemInformation.HighContrast || ClientSize.Width < 12 || ClientSize.Height < 12)
+      Region = null;
+    else
+    {
+      using var outline = ActionButton.Round(ClientRectangle, 16 * DeviceDpi / 96);
+      Region = new Region(outline);
+    }
+    previous?.Dispose();
+  }
+
   private sealed class MenuRenderer() : ToolStripProfessionalRenderer(new MenuColors())
   {
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast) { base.OnRenderToolStripBackground(e); return; }
+      e.Graphics.Clear(StudioTheme.Current.Raised);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast) { base.OnRenderToolStripBorder(e); return; }
+      var bounds = e.ToolStrip.ClientRectangle;
+      if (bounds.Width < 4 || bounds.Height < 4) return;
+      bounds.Width--;
+      bounds.Height--;
+      var saved = e.Graphics.Save();
+      e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+      using var outline = ActionButton.Round(bounds, 16 * e.ToolStrip.DeviceDpi / 96);
+      using var edge = new Pen(StudioTheme.Current.Edge);
+      e.Graphics.DrawPath(edge, outline);
+      e.Graphics.Restore(saved);
+    }
+
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast) base.OnRenderImageMargin(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast) { base.OnRenderItemCheck(e); return; }
+      var scale = e.ToolStrip.DeviceDpi / 96f;
+      var x = e.ImageRectangle.Left + e.ImageRectangle.Width / 2f;
+      var y = e.Item.Height / 2f;
+      var saved = e.Graphics.Save();
+      e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+      using var pen = new Pen(e.Item.Enabled ? StudioTheme.Current.Accent : StudioTheme.Current.Muted, 1.6f * scale)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+      e.Graphics.DrawLines(pen, [new PointF(x - 4 * scale, y), new PointF(x - scale, y + 3 * scale),
+        new PointF(x + 5 * scale, y - 3 * scale)]);
+      e.Graphics.Restore(saved);
+    }
+
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
     {
       if (SystemInformation.HighContrast || e.Item is not ToolStripMenuItem)
@@ -363,15 +432,30 @@ internal sealed class StudioMenu : ContextMenuStrip
         base.OnRenderMenuItemBackground(e);
         return;
       }
-      if (!e.Item.Selected && !e.Item.Pressed) return;
-      using var selection = new SolidBrush(StudioTheme.Current.Hover);
-      e.Graphics.FillRectangle(selection, new Rectangle(2, 0, e.Item.Width - 4, e.Item.Height));
+      var isChecked = e.Item is ToolStripMenuItem { Checked: true };
+      if (!isChecked && !e.Item.Selected && !e.Item.Pressed) return;
+      var bounds = Rectangle.Inflate(new Rectangle(Point.Empty, e.Item.Size), -2, -1);
+      if (bounds.Width <= 0 || bounds.Height <= 0) return;
+      var saved = e.Graphics.Save();
+      e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+      using var outline = ActionButton.Round(bounds, 12 * e.ToolStrip.DeviceDpi / 96);
+      using var selection = new SolidBrush(e.Item.Selected || e.Item.Pressed ? StudioTheme.Current.Hover : StudioTheme.Current.Selection);
+      e.Graphics.FillPath(selection, outline);
+      e.Graphics.Restore(saved);
     }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
       e.TextColor = SystemInformation.HighContrast ? e.Item.Selected ? SystemColors.HighlightText : SystemColors.MenuText :
         e.Item.Enabled ? StudioTheme.Current.Ink : StudioTheme.Current.Muted;
+      if (!SystemInformation.HighContrast && e.Item is ToolStripMenuItem)
+      {
+        // Native text bounds can retain their original vertical offset after a row is resized.
+        var text = e.TextRectangle;
+        e.TextRectangle = new Rectangle(text.X, 0, text.Width, e.Item.Height);
+        e.TextFormat = (e.TextFormat & ~TextFormatFlags.Bottom) |
+          TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
+      }
       base.OnRenderItemText(e);
     }
   }
@@ -576,6 +660,11 @@ internal sealed class StudioChoice : Button
   private readonly StudioMenu _menu = new();
   private int _index = -1;
   private bool _hovered;
+  private int? _dismissedOnPress;
+  private bool _suppressMouseClick;
+
+  [DllImport("user32.dll")]
+  private static extern int GetMessageTime();
   internal string[] Options { get; set; } = [];
   internal bool DroppedDown => _menu.Visible;
   internal event EventHandler? SelectedIndexChanged;
@@ -600,19 +689,38 @@ internal sealed class StudioChoice : Button
     FlatStyle = FlatStyle.Flat;
     Cursor = Cursors.Hand;
     AccessibleRole = AccessibleRole.ButtonDropDown;
+    _menu.Closing += (_, args) =>
+    {
+      // ToolStrip can dismiss on mouse-down before Button raises Click on mouse-up.
+      _dismissedOnPress = args.CloseReason == ToolStripDropDownCloseReason.AppClicked &&
+        ClientRectangle.Contains(PointToClient(Cursor.Position)) ? GetMessageTime() : null;
+    };
     _menu.Closed += (_, _) => Invalidate();
+  }
+
+  protected override void OnMouseDown(MouseEventArgs e)
+  {
+    _suppressMouseClick = e.Button == MouseButtons.Left && _dismissedOnPress == GetMessageTime();
+    _dismissedOnPress = null;
+    base.OnMouseDown(e);
   }
 
   protected override void OnClick(EventArgs e)
   {
+    if (_suppressMouseClick) return;
     base.OnClick(e);
-    if (_menu.Visible) return;
+    if (_menu.Visible)
+    {
+      _menu.Close();
+      return;
+    }
     foreach (var previous in _menu.Items.Cast<ToolStripItem>().ToArray())
     {
       _menu.Items.Remove(previous);
       previous.Dispose();
     }
     _menu.Font = Font;
+    _menu.MinimumSize = SystemInformation.HighContrast ? Size.Empty : new Size(Width, 0);
     _menu.BackColor = SystemInformation.HighContrast ? SystemColors.Menu : BackColor;
     _menu.ForeColor = SystemInformation.HighContrast ? SystemColors.MenuText : ForeColor;
     for (var i = 0; i < Options.Length; i++)
@@ -622,6 +730,7 @@ internal sealed class StudioChoice : Button
       {
         Checked = i == SelectedIndex,
         ForeColor = _menu.ForeColor,
+        Padding = SystemInformation.HighContrast ? Padding.Empty : new Padding(0, 4 * DeviceDpi / 96, 8 * DeviceDpi / 96, 4 * DeviceDpi / 96),
       };
       item.Click += (_, _) =>
       {
@@ -631,13 +740,27 @@ internal sealed class StudioChoice : Button
       };
       _menu.Items.Add(item);
     }
+    if (!SystemInformation.HighContrast)
+    {
+      // MinimumSize expands the popup window but does not expand its option hit targets.
+      var rowWidth = Math.Max(Width - 6 * DeviceDpi / 96,
+        _menu.Items.Cast<ToolStripItem>().Select(item => item.GetPreferredSize(Size.Empty).Width).DefaultIfEmpty().Max());
+      foreach (ToolStripItem item in _menu.Items)
+      {
+        var preferred = item.GetPreferredSize(Size.Empty);
+        item.AutoSize = false;
+        item.Size = new Size(rowWidth, preferred.Height);
+      }
+    }
     _menu.Show(this, new Point(0, Height + 2));
     Invalidate();
   }
 
   protected override void WndProc(ref Message m)
   {
+    const int leftButtonUp = 0x0202;
     if (!SettingWheel.Forward(this, ref m)) base.WndProc(ref m);
+    if (m.Msg == leftButtonUp) _suppressMouseClick = false;
   }
   protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
   protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
@@ -663,8 +786,9 @@ internal sealed class StudioChoice : Button
     var x = Width - 14 * scale;
     var y = Height / 2f;
     using var chevron = new Pen(ink, 1.5f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-    g.DrawLines(chevron, [new PointF(x - 3 * scale, y - scale), new PointF(x, y + 2 * scale),
-      new PointF(x + 3 * scale, y - scale)]);
+    var direction = _menu.Visible ? -1 : 1;
+    g.DrawLines(chevron, [new PointF(x - 3 * scale, y - direction * scale), new PointF(x, y + direction * 2 * scale),
+      new PointF(x + 3 * scale, y - direction * scale)]);
   }
 
   protected override void Dispose(bool disposing)

@@ -234,7 +234,12 @@ try {
       [data-d-component="radio-group"]{--radio-group-indicator-border-color:rgb(26 28 31/.117)}
       #structured-radio{color:var(--radio-group-indicator-border-color);
         box-shadow:0 0 0 1px var(--radio-group-indicator-border-color) inset}
-      #structured-submit:disabled{color:rgb(26 28 31/.495);background:transparent}
+      .fixture-quiz-submit{--button-text-color:#1a1c1f;--button-background-color:#1a1c1f;
+        --button-background-color-hover:#26272b;--button-background-color-active:#242428;
+        position:relative;isolation:isolate;color:var(--button-text-color);background:transparent}
+      .fixture-quiz-submit::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--button-background-color)}
+      .fixture-quiz-submit:not([data-disabled]):hover::before{background:var(--button-background-color-hover)}
+      .fixture-quiz-submit[data-disabled][data-variant]{--button-text-color:rgb(26 28 31/.495);--button-background-color:rgb(26 28 31/.05)}
       #user{color:var(--color-text-user-message)}
       html[data-theme="light"] aside{--wallpaper-sidebar-text:#101010}
       html[data-theme="dark"] aside{--wallpaper-sidebar-text:#fff}
@@ -249,6 +254,8 @@ try {
       .text-mode-toggle-primary{color:var(--color-text-mode-toggle-primary,var(--color-text-primary-ghost))}
       .text-mode-toggle-inactive{color:var(--color-text-mode-toggle-inactive,#303030)}
       .text-codex-description{color:var(--color-codex-description,#343434)}
+      #add-menu [data-mention-section-id] > header{background:var(--suggestion-menu-header-background,#6b151e)}
+      #add-menu .text-secondary{color:var(--color-text-secondary,#343434)}
       .text-default{color:var(--color-text)}
       .text-warning{color:var(--color-text-warning,#e25507)}
       .text-danger{color:var(--color-text-danger,#b00)}
@@ -258,6 +265,9 @@ try {
       .bg-primary-soft{background:var(--color-background-primary-soft,#f6f6f6)}
       .bg-background-neutral-soft-alpha{background:var(--color-background-neutral-soft-alpha,#f6f6f6)}
       .bg-background-neutral-soft-alpha[data-state="open"]{background:var(--color-background-secondary-ghost-hover,#eee)}
+      button.bg-primary-solid{background:var(--color-background-primary-solid,#465168);color:var(--color-text-primary-solid,#000)}
+      button.bg-primary-solid:disabled{opacity:.4}
+      #question-card.rounded-3xl{border-radius:1.5rem}
       #rename-save{background:var(--color-background-primary-solid,#222);color:var(--color-text-primary-solid,#fff)}
       [data-app-shell-surface-backing]::after{content:"";position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 .5px rgb(255 255 255 / .08);pointer-events:none}
     </style>
@@ -810,8 +820,52 @@ try {
       standaloneReply: style("assistant").boxShadow !== "none",
     };
   })()`), { painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  const questionCardFixture = `
+    <section id="question-card" data-codex-composer-request-navigation tabindex="0"
+      class="rounded-3xl border border-default bg-surface-elevated-secondary text-default @container/request-card">
+      <header class="text-codex-description">问题</header>
+      <p class="text-default">请选择需要验证的界面状态。</p>
+      <button type="button" role="radio" aria-checked="false" class="text-default">
+        <span class="text-tertiary">1</span> 默认设置
+      </button>
+      <button type="button" role="radio" aria-checked="true" class="text-default">
+        <span class="text-tertiary">2</span> 深色主题
+      </button>
+      <div class="ProseMirror" role="textbox" contenteditable="true">
+        <p class="placeholder" data-placeholder="或自行撰写回复"></p>
+      </div>
+      <footer>
+        <button id="question-skip" class="h-token-button-composer bg-background-neutral-soft-alpha" type="button"><span class="text-sm">跳过</span></button>
+        <button id="question-send" class="h-token-button-composer bg-primary-solid text-primary-solid" type="button" disabled><span class="text-sm">发送</span></button>
+      </footer>
+    </section>`;
   const nativeControlFixture = `
     <div id="native-control-fixture">
+      ${questionCardFixture}
+      <div data-composer-overlay-floating-ui="true">
+        <div id="add-menu" class="bg-surface-elevated-secondary">
+          <div data-mention-list-scroll-area>
+            <div data-mention-section-id="context-actions">
+              <header class="text-codex-description">添加</header>
+              <button type="button" class="text-default" data-list-navigation-item="true">
+                绘图 <span class="text-codex-description">绘制草图</span>
+              </button>
+            </div>
+            <div data-mention-section-id="plugins">
+              <header class="text-codex-description">插件</header>
+              <button type="button" class="text-default" data-list-navigation-item="true">
+                Calendar <span class="text-secondary">管理日历活动</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="group/resource-card">
+        <button id="file-card-open" class="text-default bg-background-neutral-soft-alpha">打开</button>
+      </div>
+      <div class="[--resource-card-row-padding-x:0.75rem]">
+        <span id="file-card-open-label" class="h-token-button-composer rounded-lg border-default text-default bg-background-neutral-soft-alpha">打开</span>
+      </div>
       <div>
         <div id="mode-track" class="bg-background-mode-toggle-track"></div><div id="mode-indicator"></div>
         <button id="mode-chat" class="text-mode-toggle-primary" aria-pressed="true">聊天</button>
@@ -971,7 +1025,28 @@ try {
     ["#approval-card button:last-of-type", "#approval-card"],
     ["#approval-group p", "#approval-group"], ["#approval-dialog p", "#approval-dialog"],
   ];
+  const fileCardChecks = [
+    ["#file-card-open", "#file-card-open"], ["#file-card-open-label", "#file-card-open-label"],
+  ];
+  const questionCardChecks = [
+    ["#question-card header", "#question-card"], ["#question-card > p", "#question-card"],
+    ...["false", "true"].flatMap(checked => {
+      const row = `#question-card [aria-checked="${checked}"]`;
+      return [[row, "#question-card"], [`${row} span`, "#question-card"]];
+    }),
+    ["#question-card .placeholder", "#question-card", "::before"],
+    ["#question-skip span", "#question-skip"], ["#question-send span", "#question-send"],
+  ];
+  const addMenuChecks = [
+    ["#add-menu [data-mention-section-id='context-actions'] header", "#add-menu [data-mention-section-id='context-actions'] header"],
+    ["#add-menu [data-mention-section-id='plugins'] header", "#add-menu [data-mention-section-id='plugins'] header"],
+    ["#add-menu button", "#add-menu"], ["#add-menu button .text-codex-description", "#add-menu"],
+    ["#add-menu button .text-secondary", "#add-menu"],
+  ];
   const nativeControlChecks = [
+    ...fileCardChecks,
+    ...questionCardChecks,
+    ...addMenuChecks,
     ["#mode-chat", "#mode-indicator"], ["#mode-work", "#mode-track"],
     ["#sidebar-mode-menu > :first-child .text-codex-description", "#sidebar-mode-menu"],
     ["#sidebar-mode-menu > :last-child .text-codex-description", "#sidebar-mode-menu"],
@@ -1040,8 +1115,12 @@ try {
             <button id="structured-radio" role="radio" aria-checked="false"></button>Option
           </label></div>
         </div>
-        <button id="structured-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" disabled>Submit</button>
+        <button id="structured-submit" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid"><span>Submit</span></button>
+        <button id="structured-submit-disabled" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" data-disabled disabled><span>Submit</span></button>
+        <button id="structured-submit-aria-disabled" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid" data-disabled aria-disabled="true"><span>Submit</span></button>
         <div data-d-component="math"><span class="katex"><span id="structured-formula" class="base">2 + 2</span></span></div>
+      </div><div data-dil-response>
+        <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
     </div>`;
   await evaluate(`(() => {
@@ -1051,11 +1130,17 @@ try {
   })()`);
   const structuredChecks = ["#structured-heading", "#structured-paragraph", "#structured-paragraph strong",
     "#structured-paragraph a", "#structured-list li", "#structured-quiz-label", "#structured-formula"].map(selector => [selector, "#assistant"]);
+  const quizChecks = ["#structured-submit", "#structured-submit-disabled", "#structured-submit-aria-disabled"]
+    .map(selector => [`${selector} span`, selector, null, "::before"]);
   structuredChecks.push(["#structured-box h2", "#structured-box"], ["#structured-box span", "#structured-box"],
     ["#structured-card p", "#structured-card"], ["#structured-badge span", "#structured-badge"],
     ["#structured-badge strong", "#structured-badge"], ["#structured-progress", "#structured-progress"],
-    ["#structured-table-heading", "#structured-table"], ["#structured-cell", "#structured-table"],
-    ["#structured-submit", "#structured-submit"]);
+    ["#structured-table-heading", "#structured-table"], ["#structured-cell", "#structured-table"], ...quizChecks);
+  await command("DOM.enable");
+  await command("CSS.enable");
+  const { root: { nodeId: quizRoot } } = await command("DOM.getDocument");
+  const { nodeId: quizButton } = await command("DOM.querySelector", { nodeId: quizRoot, selector: "#structured-submit" });
+  const quizFill = `getComputedStyle(document.getElementById('structured-submit'), '::before').backgroundColor`;
   for (const [index, [native, palette, color]] of [
     ["dark", "light", "#fdfdfd"], ["light", "dark", "#090909"],
     ["dark", "light", "#a2eec2"], ["light", "dark", "#9c2820"],
@@ -1086,7 +1171,16 @@ try {
       ctx.fillRect(0, 0, 1, 1);
       return outside && ctx.getImageData(0, 0, 1, 1).data[3] === 255;
     })()`), true, "The table backing follows the cells beyond the message");
-    assert.equal(await evaluate("document.getElementById('structured-submit').disabled"), true);
+    assert.equal(await evaluate("document.getElementById('structured-submit-disabled').disabled"), true);
+    assert.equal(await evaluate("document.getElementById('structured-submit-aria-disabled').getAttribute('aria-disabled')"), "true");
+    const submitFill = await evaluate(quizFill);
+    assert.notEqual(submitFill, await evaluate("getComputedStyle(document.getElementById('structured-submit-disabled'), '::before').backgroundColor"));
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-unrelated-button'), '::before').backgroundColor"), "rgb(26, 28, 31)");
+    await command("CSS.forcePseudoState", { nodeId: quizButton, forcedPseudoClasses: ["hover"] });
+    assert.notEqual(await evaluate(quizFill), submitFill);
+    const [hoverRatio] = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks.slice(0, 1))}, 255)`);
+    assert.ok(hoverRatio >= 4.5, `Quiz submit hover contrast: ${hoverRatio}`);
+    await command("CSS.forcePseudoState", { nodeId: quizButton, forcedPseudoClasses: [] });
     const nativeRatios = await evaluate(`(${contrastOf})(${JSON.stringify(nativeControlChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(nativeRatios.every((ratio) => ratio >= 4.5), `${palette} native control contrast: ${nativeRatios}`);
     const featureRatios = await evaluate(`(${contrastOf})(${JSON.stringify(featureChecks)}, ${palette === "light" ? 0 : 255})`);
@@ -1103,6 +1197,8 @@ try {
       native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('root')).color"),
       native === "dark" ? "rgb(255, 255, 255)" : "rgb(16, 16, 16)");
+    const nativeQuizRatios = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks)}, ${native === "dark" ? 255 : 0})`);
+    assert.ok(nativeQuizRatios.every(ratio => ratio >= 4.5), `Native ${native} quiz contrast: ${nativeQuizRatios}`);
   }
   await evaluate(`document.getElementById("structured-fixture").remove();
     document.getElementById("messaging-fixture").remove();
@@ -1147,13 +1243,68 @@ try {
     ["#home-project", "#home-project"],
     ["#home-permissions span", "#home-permissions"],
   ];
+  const { root: { nodeId: rootNode } } = await command("DOM.getDocument");
+  const fileCardNodes = await Promise.all(fileCardChecks.map(async ([selector], index) => {
+    const { nodeId } = await command("DOM.querySelector", { nodeId: rootNode, selector });
+    return { nodeId, forcedPseudoClasses: [index === 0 ? "focus-visible" : "hover"] };
+  }));
+  const fileCardFills = `(${JSON.stringify(fileCardChecks)}).map(([selector]) =>
+    getComputedStyle(document.querySelector(selector)).backgroundColor)`;
   for (const [mode, shell] of [[2, "light"], [3, "dark"]]) {
     await evaluate(`${active}.setStudioPaletteMode(${mode})`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), shell);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), true);
     const ratios = await evaluate(`(${contrastOf})(${JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...featureChecks, ...homeChecks])}, ${shell === "light" ? 0 : 255})`);
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `Fixed ${shell} color contrast: ${ratios}`);
+    assert.deepEqual(await evaluate(`(() => {
+      const panel = document.getElementById('add-menu');
+      const scrollArea = panel.firstElementChild;
+      const paper = getComputedStyle(panel).backgroundColor;
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, 1, 1);
+      const headersMatch = [...panel.querySelectorAll('header')].every(header => getComputedStyle(header).backgroundColor === paper);
+      scrollArea.setAttribute('role', 'listbox');
+      const innerPaper = getComputedStyle(scrollArea).backgroundColor;
+      scrollArea.removeAttribute('role');
+      return [ctx.getImageData(0, 0, 1, 1).data[3], headersMatch, innerPaper];
+    })()`), [255, true, "rgba(0, 0, 0, 0)"]);
+    const normalFills = await evaluate(fileCardFills);
+    await Promise.all(fileCardNodes.map(node => command("CSS.forcePseudoState", node)));
+    const activeFills = await evaluate(fileCardFills);
+    assert.ok(activeFills.every((fill, index) => fill !== normalFills[index]), "File card focus and hover have a visible fill");
+    const activeRatios = await evaluate(`(${contrastOf})(${JSON.stringify(fileCardChecks)}, ${shell === "light" ? 0 : 255})`);
+    assert.ok(activeRatios.every(ratio => ratio >= 4.5), `Fixed ${shell} file card action contrast: ${activeRatios}`);
+    await Promise.all(fileCardNodes.map(({ nodeId }) => command("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] })));
+    for (const backdrop of [0, 255]) {
+      const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(questionCardChecks)}, ${backdrop})`);
+      assert.ok(ratios.every(ratio => ratio >= 4.5), `Fixed ${shell} question card on ${backdrop}: ${ratios}`);
+    }
+    assert.deepEqual(await evaluate(`(() => {
+      const card = document.querySelector('#question-card');
+      const send = document.querySelector('#question-send');
+      const panel = getComputedStyle(card);
+      const disabled = getComputedStyle(send);
+      const disabledFill = disabled.backgroundColor;
+      const opacity = disabled.opacity;
+      send.disabled = false;
+      const enabledFill = disabled.backgroundColor;
+      send.disabled = true;
+      return [panel.borderRadius, panel.backdropFilter.includes('blur'), opacity, disabledFill !== enabledFill];
+    })()`), ["24px", true, "1", true]);
+    const enabledSendRatio = await evaluate(`(() => {
+      const send = document.querySelector('#question-send');
+      send.disabled = false;
+      try { return (${contrastOf})([["#question-send span", "#question-send"]], 255)[0]; }
+      finally { send.disabled = true; }
+    })()`);
+    assert.ok(enabledSendRatio >= 4.5, `Fixed ${shell} enabled question send contrast: ${enabledSendRatio}`);
   }
+  await evaluate(`${active}.setStudioGlass({ enabled: false, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
+  assert.equal(await evaluate("getComputedStyle(document.getElementById('question-card')).backdropFilter"), "none");
+  const noBlurRatios = await evaluate(`(${contrastOf})(${JSON.stringify(questionCardChecks)}, 255)`);
+  assert.ok(noBlurRatios.every(ratio => ratio >= 4.5), `Question card without blur: ${noBlurRatios}`);
+  await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
   await evaluate(`${active}.setStudioPaletteMode(1)`);
   assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), false);
   assert.equal(await evaluate("getComputedStyle(document.getElementById('send')).backgroundColor"), "rgb(255, 255, 255)");
@@ -1392,15 +1543,30 @@ try {
   });
   const visibleIds = `[...${root}.querySelectorAll('.studio-tile')].map(tile => tile.dataset.id)`;
   assert.deepEqual(await evaluate(visibleIds), ["fixture-other"]);
+  await evaluate(`${root}.querySelector('#studio-tab-library').click()`);
   for (const [id, expected] of [["", ["fixture-scene", "fixture-other"]], ["ordinary", ["fixture-other"]]]) {
     await evaluate(`(() => {
       const select = ${root}.querySelector('[aria-label="图库播放列表"]');
+      if (!${JSON.stringify(id)}) return select.parentElement.querySelector('button').click();
       select.value = ${JSON.stringify(id)};
       select.dispatchEvent(new Event('change'));
     })()`);
     assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "select", id } });
     await finishStudioWorkspace(session, { selected: id || null, rotating: Boolean(id) });
     assert.deepEqual(await evaluate(visibleIds), expected);
+    assert.equal(await evaluate(`(() => {
+      const form = ${root}.querySelector('#studio-page-library form[data-playlist]');
+      if (!form?.getBoundingClientRect().height) return false;
+      form.querySelector('input').value = '12';
+      form.querySelector('select').value = 'true';
+      form.requestSubmit();
+      return true;
+    })()`), true);
+    assert.deepEqual(await readControlAction(session), {
+      action: null, workspace: { operation: "playlist-playback", id, minutes: 12, shuffle: true },
+    });
+    await finishStudioWorkspace(session, { standardMinutes: 12, standardShuffle: true });
+
   }
   await evaluate(`${root}.querySelector('#studio-tab-library').click()`);
   await evaluate(`${root}.querySelector('[data-id="fixture-other"]').focus()`);

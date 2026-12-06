@@ -211,6 +211,11 @@ internal sealed class WallpaperWorkspace : IDisposable
         case "favorite-auto":
           _rotation.SetFavoriteEnabled(request.GetProperty("enabled").GetBoolean());
           break;
+        case "playlist-playback":
+          if (ReadString(request, "id", 80) != (_rotation.SelectedPlaylist?.Id ?? ""))
+            throw new WorkspaceError("播放列表已切换，请重试。");
+          _rotation.SetStandardPlayback(request.GetProperty("minutes").GetInt32(), request.GetProperty("shuffle").GetBoolean());
+          break;
         case "favorite-playback":
           var interval = request.GetProperty("minutes").GetInt32();
           if (interval is < 1 or > 1440) throw new WorkspaceError("请填写 1 到 1440 分钟的间隔。");
@@ -275,6 +280,9 @@ internal sealed class WallpaperWorkspace : IDisposable
       imported = includeLibrary ? _library.Playlists.Select(list => new { list.Id, list.Name }) : null,
       selected = _rotation.SelectedPlaylist?.Id,
       rotating = _rotation.StandardEnabled,
+      standardMinutes = _rotation.StandardMinutes,
+      standardShuffle = _rotation.StandardShuffle,
+      canRotateStandard = _rotation.CanRotateStandard,
       items = includeLibrary ? _rotation.Inventory.Take(5000).Select(item => new
         { item.Id, item.Title, item.Type, item.Source, item.Rating, item.CanApply,
           cover = item.PreviewPath is not null, live = item.ScenePath is not null, item.ApplyMode }) : null,

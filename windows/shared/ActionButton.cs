@@ -5,6 +5,8 @@ namespace CodexDreamSkin.Manager;
 internal enum ActionGlyph
 {
   Play,
+  Power,
+  Resume,
   Pause,
   Add,
   ChangeLibrary,
@@ -17,7 +19,12 @@ internal enum ActionGlyph
   Back,
   Close,
   Trash,
-  Settings,
+  MoreSettings,
+  Picture,
+  Filter,
+  Playlist,
+  Grid,
+  Focus,
   Window,
   Search,
   Next,
@@ -285,6 +292,13 @@ internal sealed class ActionButton : Button
         graphics.DrawEllipse(pen, 2, 2, 14, 14);
         graphics.FillPolygon(solid, [new PointF(7.5f, 5.6f), new PointF(12.6f, 9), new PointF(7.5f, 12.4f)]);
         break;
+      case ActionGlyph.Power:
+        graphics.DrawArc(pen, 2.6f, 2.6f, 12.8f, 12.8f, -48, 276);
+        Line(new(9, 1.7f), new(9, 8.1f));
+        break;
+      case ActionGlyph.Resume:
+        graphics.FillPolygon(solid, [new PointF(5.4f, 3.1f), new PointF(14.7f, 9), new PointF(5.4f, 14.9f)]);
+        break;
       case ActionGlyph.Pause:
         using (var left = Round(new Rectangle(4, 3, 3, 12), 2))
         using (var right = Round(new Rectangle(11, 3, 3, 12), 2))
@@ -349,13 +363,40 @@ internal sealed class ActionButton : Button
         Line(new(7, 5), new(7, 3), new(11, 3), new(11, 5));
         Line(new(5, 5), new(6, 15), new(12, 15), new(13, 5));
         break;
-      case ActionGlyph.Settings:
-        Line(new(2.5f, 5.5f), new(5.3f, 5.5f));
-        Line(new(9.7f, 5.5f), new(15.5f, 5.5f));
-        graphics.DrawEllipse(pen, 5.4f, 3.4f, 4.2f, 4.2f);
-        Line(new(2.5f, 12.5f), new(9.2f, 12.5f));
-        Line(new(13.5f, 12.5f), new(15.5f, 12.5f));
-        graphics.DrawEllipse(pen, 9.3f, 10.4f, 4.2f, 4.2f);
+      case ActionGlyph.MoreSettings:
+        using (var frame = Round(new Rectangle(2, 2, 14, 14), 6))
+          graphics.DrawPath(pen, frame);
+        graphics.FillEllipse(solid, 4.4f, 8, 2, 2);
+        graphics.FillEllipse(solid, 8, 8, 2, 2);
+        graphics.FillEllipse(solid, 11.6f, 8, 2, 2);
+        break;
+      case ActionGlyph.Picture:
+        using (var frame = Round(new Rectangle(2, 3, 14, 12), 3))
+          graphics.DrawPath(pen, frame);
+        graphics.FillEllipse(solid, 5, 5, 2.6f, 2.6f);
+        Line(new(2.5f, 12.2f), new(6.4f, 9), new(9.2f, 11.1f), new(12.2f, 7.5f), new(15.6f, 11.2f));
+        break;
+      case ActionGlyph.Filter:
+        Line(new(2.5f, 3.3f), new(15.5f, 3.3f), new(11, 8.8f), new(11, 13.3f),
+          new(7, 15.7f), new(7, 8.8f), new(2.5f, 3.3f));
+        break;
+      case ActionGlyph.Playlist:
+        Line(new(2, 4.3f), new(12.2f, 4.3f));
+        Line(new(2, 8.8f), new(8.4f, 8.8f));
+        Line(new(2, 13.3f), new(6.4f, 13.3f));
+        Line(new(9, 14.7f), new(9.7f, 11.6f), new(14, 7.3f), new(16.4f, 9.7f),
+          new(12.1f, 14), new(9, 14.7f));
+        break;
+      case ActionGlyph.Grid:
+        graphics.DrawRectangles(pen, new Rectangle[] { new(2, 2, 5, 5), new Rectangle(11, 2, 5, 5),
+          new Rectangle(2, 11, 5, 5), new(11, 11, 5, 5) });
+        break;
+      case ActionGlyph.Focus:
+        Line(new(2.8f, 6.7f), new(2.8f, 2.8f), new(6.7f, 2.8f));
+        Line(new(11.3f, 2.8f), new(15.2f, 2.8f), new(15.2f, 6.7f));
+        Line(new(15.2f, 11.3f), new(15.2f, 15.2f), new(11.3f, 15.2f));
+        Line(new(6.7f, 15.2f), new(2.8f, 15.2f), new(2.8f, 11.3f));
+        graphics.FillEllipse(solid, 7.4f, 7.4f, 3.2f, 3.2f);
         break;
       case ActionGlyph.Window:
         graphics.DrawRectangle(pen, 2, 3, 14, 12);

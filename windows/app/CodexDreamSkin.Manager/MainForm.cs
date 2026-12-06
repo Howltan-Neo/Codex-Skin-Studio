@@ -45,7 +45,7 @@ internal sealed partial class MainForm : Form
   private readonly Label _librarySummary = new();
   private readonly Label _statusLabel = new();
   private readonly Panel _statusDot = new();
-  private readonly ActionButton _startButton = new(ActionGlyph.Play);
+  private readonly ActionButton _startButton = new(ActionGlyph.Power);
   private readonly ActionButton _importButton = new(ActionGlyph.Add);
   private readonly ActionButton _pauseButton = new(ActionGlyph.Pause);
   private readonly ActionButton _themesButton = new(ActionGlyph.SavedThemes);
@@ -64,7 +64,7 @@ internal sealed partial class MainForm : Form
   private readonly Label _selectionMeta = new();
   private readonly Label _messageLabel = new();
   private readonly Label _playlistStatus = new();
-  private readonly ActionButton _inspectPlaylist = new(ActionGlyph.Settings);
+  private readonly ActionButton _inspectPlaylist = new(ActionGlyph.Playlist);
   private readonly Label _libraryPathLabel = new();
   private readonly ToolStripMenuItem _autoStartItem = new("开机启动管理器");
   private readonly WallpaperPreview _preview = new();
@@ -397,7 +397,7 @@ internal sealed partial class MainForm : Form
         ClearPreview("选择一张本地壁纸");
       if (_libraryDirty) await ReloadLibraryAsync();
     };
-    var libraryOptions = new ActionButton(ActionGlyph.Settings);
+    var libraryOptions = new ActionButton(ActionGlyph.MoreSettings);
     ConfigureButton(libraryOptions, "更多设置", false);
     _managementMenu.Items.Add("更换壁纸库", null, async (_, _) => await ChooseLibraryAsync());
     _managementMenu.Items.Add("打开壁纸库文件夹", null, async (_, _) => await OpenLibraryFolderAsync());
@@ -659,7 +659,7 @@ internal sealed partial class MainForm : Form
       _searchTimer.Stop();
       _searchTimer.Start();
     };
-    var folders = new ActionButton(ActionGlyph.OpenFolder) { Dock = DockStyle.Top, Height = 36 };
+    var folders = new ActionButton(ActionGlyph.ChangeLibrary) { Dock = DockStyle.Top, Height = 36 };
     ConfigureButton(folders, "选择壁纸文件夹", false);
     var folderMenu = new StudioMenu();
     folders.Disposed += (_, _) => folderMenu.Dispose();
@@ -802,7 +802,7 @@ internal sealed partial class MainForm : Form
     _applyButton.Margin = new Padding(0, 4, 0, 0);
     footer.Controls.Add(_favoriteCurrent, 0, 0);
     footer.Controls.Add(_applyButton, 1, 0);
-    _previewActions.Controls.AddRange([cropControls, _designButton, _selectionMeta, _selectionTitle]);
+    _previewActions.Controls.AddRange([cropControls, _selectionMeta, _selectionTitle]);
 
     _revealSlider.Minimum = 0;
     _revealSlider.Maximum = 100;
@@ -837,7 +837,7 @@ internal sealed partial class MainForm : Form
       AccessibleName = "壁纸设置分类",
     };
     string[] pageNames = ["播放", "画面", "外观"];
-    ActionGlyph[] tabIcons = [ActionGlyph.Play, ActionGlyph.Settings, ActionGlyph.Appearance];
+    ActionGlyph[] tabIcons = [ActionGlyph.Play, ActionGlyph.Picture, ActionGlyph.Appearance];
     for (var index = 0; index < pages.Length; index++)
     {
       var page = pages[index];
@@ -991,6 +991,7 @@ internal sealed partial class MainForm : Form
       groups.Controls.Add(MakeSliderRow(label, slider, value));
     }
     AddSection("构图与适配");
+    groups.Controls.Add(_designButton);
     AddSelect("壁纸适配", "set-fit", ["填满窗口", "完整显示"], [0, 1], 0);
     AddSelect("水平翻转", "effect-flip", ["关闭", "开启"], [0, 1], 0);
     foreach (var (label, field, min, max, fallback, unit) in new (string, string, int, int, int, string)[]
@@ -1034,7 +1035,7 @@ internal sealed partial class MainForm : Form
       return action;
     }
     var pausePlayback = PlaybackAction("暂停壁纸", ActionGlyph.Pause, ToggleWallpaperPlaybackAsync);
-    var focusPlayback = PlaybackAction("专注模式", ActionGlyph.Window, async () =>
+    var focusPlayback = PlaybackAction("专注模式", ActionGlyph.Focus, async () =>
     {
       bool focused = _service.GetPlaybackPreferences().Focused;
       await RunOperationAsync("正在更新专注模式…", () => _service.SetPlaybackAsync(focused ? "unfocus" : "focus", _lifetime.Token),
@@ -1045,7 +1046,7 @@ internal sealed partial class MainForm : Form
       bool paused = values.GetValueOrDefault("paused") == 1;
       bool focused = values.GetValueOrDefault("focused") == 1;
       pausePlayback.Text = WallpaperPlaybackLabel(paused);
-      pausePlayback.Glyph = paused ? ActionGlyph.Play : ActionGlyph.Pause;
+      pausePlayback.Glyph = paused ? ActionGlyph.Resume : ActionGlyph.Pause;
       focusPlayback.Text = focused ? "退出专注模式" : "开启专注模式";
       focusPlayback.StudioSelected = focused;
     });
@@ -1054,7 +1055,7 @@ internal sealed partial class MainForm : Form
       if (await _rotation.NextAsync(favorites: _rotation.FavoriteEnabled) is null)
         throw new InvalidOperationException("当前列表没有可切换的壁纸。");
     }, "已切换到下一张壁纸。"));
-    var clearWallpaper = PlaybackAction("清除壁纸", ActionGlyph.Close, () => RunOperationAsync("正在清除当前壁纸…", async () =>
+    var clearWallpaper = PlaybackAction("清除壁纸", ActionGlyph.Trash, () => RunOperationAsync("正在清除当前壁纸…", async () =>
     {
       await _service.ClearWallpaperAsync(_lifetime.Token);
       _rotation.ClearCurrent();
@@ -1115,9 +1116,11 @@ internal sealed partial class MainForm : Form
 
   private Control BuildCropTools()
   {
-    ConfigureButton(_designButton, "调整画面", false);
+    ConfigureButton(_designButton, "在预览中调整取景", false);
+    _designButton.AccessibleName = _designButton.Text;
     _designButton.Dock = DockStyle.Top;
-    _designButton.Height = 40;
+    _designButton.Height = 34;
+    _designButton.Margin = new Padding(0, 0, 0, 6);
     _designButton.Click += async (_, _) => await BeginCropAsync();
 
     _designTools.Dock = DockStyle.Top;
@@ -1233,9 +1236,8 @@ internal sealed partial class MainForm : Form
     _selectionTitle.Height = Px(shortWindow ? 22 : 31);
     _selectionTitle.Padding = new Padding(0, Px(shortWindow ? 0 : 4), 0, 0);
     _selectionMeta.Height = Px(shortWindow ? 18 : 23);
-    _designButton.Height = Px(shortWindow ? 28 : 34);
     // Keep a usable parameter viewport while reserving the preview's original aspect ratio.
-    var reserved = _selectionTitle.Height + _selectionMeta.Height + _designButton.Height + Px(126);
+    var reserved = _selectionTitle.Height + _selectionMeta.Height + Px(126);
     int? previewLimit = _editingCrop ? null : Math.Max(Px(40), size.Height - reserved);
     if (shortWindow) previewLimit = Math.Min(previewLimit!.Value, Px(55));
     var bounds = ManagerLayout.PreviewBounds(size, dpi, target, design: _editingCrop, maxHeight: previewLimit);
@@ -1245,7 +1247,7 @@ internal sealed partial class MainForm : Form
       actionsWidth = Math.Min(actionsWidth, ScalePx(560, panel.DeviceDpi / 96f));
     }
     var actionsHeight = _selectionTitle.Height + _selectionMeta.Height +
-      (_editingCrop ? _designTools.Height : _designButton.Height);
+      (_editingCrop ? _designTools.Height : 0);
     var actions = new Rectangle(
       (_previewActionsSlot.ClientSize.Width - actionsWidth) / 2, 0, actionsWidth, actionsHeight);
     if ((bounds.IsEmpty || _preview.Bounds == bounds && _previewSlot.Height == bounds.Height) &&
@@ -2151,7 +2153,7 @@ internal sealed partial class MainForm : Form
     var favorites = _favoritesButton.StudioSelected;
     var list = favorites ? _rotation.Favorites : _rotation.SelectedPlaylist;
     var running = favorites ? _rotation.FavoriteEnabled : _rotation.StandardEnabled;
-    _playlistStatus.Text = list is null ? "尚未选择播放列表"
+    _playlistStatus.Text = list is null ? $"全部 · {(running ? "轮播中" : "轮播已关闭")}\r\n每 {_rotation.StandardMinutes} 分钟 · {(_rotation.StandardShuffle ? "随机播放" : "顺序播放")}"
       : $"{list.Name} · {(running ? "轮播中" : "轮播已关闭")}\r\n每 {list.IntervalMinutes} 分钟 · {(list.Shuffle ? "随机播放" : "顺序播放")}";
     _inspectPlaylist.Text = favorites ? "打开收藏轮播设置" : "管理播放列表";
   }
@@ -2173,7 +2175,7 @@ internal sealed partial class MainForm : Form
           ? Accent
           : Warning;
     _pauseButton.Text = status.Paused ? "恢复皮肤" : "暂停皮肤";
-    _pauseButton.Glyph = status.Paused ? ActionGlyph.Play : ActionGlyph.Pause;
+    _pauseButton.Glyph = status.Paused ? ActionGlyph.Resume : ActionGlyph.Pause;
     _pauseButton.Enabled = !_busy && (status.WatcherRunning || status.Paused);
     var active = _rotation.ResolveCurrent(status);
     var favorite = _rotation.IsFavorite(active?.Id);
@@ -2279,12 +2281,12 @@ internal sealed partial class MainForm : Form
     }
 
     AddItem("打开壁纸管理器", ActionGlyph.Window, (_, _) => ShowManager());
-    AddItem("启动 / 重新应用", ActionGlyph.Play, async (_, _) => await RunOperationAsync(
+    AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await RunOperationAsync(
       "正在启动 Codex 动态壁纸…",
       () => _service.StartAsync(_lifetime.Token),
       "Codex 动态壁纸已启动。"));
     var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
-    var focus = AddItem("开启专注模式", ActionGlyph.Window, async (_, _) =>
+    var focus = AddItem("开启专注模式", ActionGlyph.Focus, async (_, _) =>
     {
       var (_, focused) = _service.GetPlaybackPreferences();
       await RunOperationAsync(

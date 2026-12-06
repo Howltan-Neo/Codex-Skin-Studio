@@ -139,6 +139,28 @@
       .studio-controls-group { border: 1px solid var(--studio-outline); border-radius: .9em; padding: .65em;
         margin-bottom: .75em; background: var(--studio-reading); }
       .studio-controls-group h3 { margin: .15em .5em .45em; font-size: 1em; }
+      .studio-rotation { container-type: inline-size; }
+      .studio-rotation h3 { margin-inline: 0; }
+      .studio-rotation > .studio-list-tools { display: grid; align-items: stretch;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.8fr);
+        gap: .5em; }
+      .studio-rotation > form.studio-list-tools { margin: .6em 0 0; }
+      .studio-rotation > form > * { grid-column: span 2; }
+      .studio-rotation .studio-list-tools > * { min-width: 0; margin: 0; box-sizing: border-box; }
+      .studio-rotation .studio-list-tools > label { flex-wrap: nowrap; }
+      .studio-rotation label input[type=number] { flex: 1; min-width: 0; box-sizing: border-box; }
+      @container (max-width: 38em) {
+        .studio-rotation > .studio-list-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .studio-rotation > form > * { grid-column: auto; }
+        .studio-rotation > form > label { grid-column: 1 / -1; }
+      }
+      @container (max-width: 25em) {
+        .studio-rotation > .studio-list-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .studio-rotation select[aria-label="导入 Steam 列表"] { grid-column: 1 / -1; }
+      }
+      @container (max-width: 15em) {
+        .studio-rotation > .studio-list-tools { grid-template-columns: minmax(0, 1fr); }
+      }
       .dock-content .setting input { accent-color: var(--studio-accent); }
       .studio-draft { padding: .65em; border: 1px solid var(--studio-outline); border-radius: .8em; }
       .studio-draft input[type=text] { flex: 1; min-width: 6em; padding: .3em .55em; }
@@ -629,7 +651,13 @@
         return control;
       };
       const types = { scene: "场景", video: "视频", picture: "图片", web: "网页", slideshow: "幻灯片", application: "应用" };
-      const galleryList = choose(filters, "图库播放列表", [["", "全部"]]);
+      const collection = element("section", "studio-controls-group studio-rotation");
+      const collectionRow = element("div", "studio-list-tools");
+      collection.append(element("h3", "", "播放列表与自动轮播"), collectionRow);
+      const allWallpapers = button(collectionRow, "全部", () => {
+        if (snapshot.selected) void operation("select", { id: "" });
+      });
+      const galleryList = choose(collectionRow, "图库播放列表", [["", "全部"]]);
       galleryList.addEventListener("change", () => void operation("select", { id: galleryList.value }));
       const type = choose(filters, "壁纸类型", [["", "全部类型"], ...Object.entries(types)]);
       const rating = choose(filters, "内容分级", [["", "全部分级"], ["everyone", "全年龄"],
@@ -704,27 +732,30 @@
       });
       const favoriteNext = button(favoriteControls, "下一张", () => void operation("favorite-next"));
       favoriteNext.setAttribute("aria-label", "收藏下一张");
-      const favoriteMinutes = element("input");
-      favoriteMinutes.type = "number";
-      favoriteMinutes.min = "1";
-      favoriteMinutes.max = "1440";
-      favoriteMinutes.required = true;
-      favoriteMinutes.setAttribute("aria-label", "收藏切换间隔（分钟）");
-      favoriteMinutes.style.width = "5em";
-      const favoriteMinutesLabel = element("label", "", "间隔（分钟）");
-      favoriteMinutesLabel.appendChild(favoriteMinutes);
-      favoriteControls.appendChild(favoriteMinutesLabel);
-      const favoriteShuffle = choose(favoriteControls, "收藏播放顺序", [["false", "顺序播放"], ["true", "随机播放"]]);
-      const favoriteSave = element("button", "item", "保存轮播设置");
-      favoriteSave.type = "submit";
-      favoriteControls.appendChild(favoriteSave);
-      favoriteControls.addEventListener("submit", event => {
-        event.preventDefault();
-        if (favoriteControls.reportValidity()) void operation("favorite-playback", {
-          minutes: Number(favoriteMinutes.value), shuffle: favoriteShuffle.value === "true",
+      function playbackFields(form, label, commit) {
+        const minutes = element("input");
+        minutes.type = "number";
+        minutes.min = "1";
+        minutes.max = "1440";
+        minutes.required = true;
+        minutes.setAttribute("aria-label", label + "切换间隔（分钟）");
+        minutes.style.width = "5em";
+        const caption = element("label", "", "间隔（分钟）");
+        caption.appendChild(minutes);
+        form.appendChild(caption);
+        const shuffle = choose(form, label + "播放顺序", [["false", "顺序播放"], ["true", "随机播放"]]);
+        const save = element("button", "item", "保存轮播设置");
+        save.type = "submit";
+        form.appendChild(save);
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          if (form.reportValidity()) commit({ minutes: Number(minutes.value), shuffle: shuffle.value === "true" });
         });
-      });
-      gallery.append(tools, favoriteControls, draft, filters, details, grid, feedback);
+        return { minutes, shuffle, save };
+      }
+      const { minutes: favoriteMinutes, shuffle: favoriteShuffle, save: favoriteSave } =
+        playbackFields(favoriteControls, "收藏", values => void operation("favorite-playback", values));
+      gallery.append(collection, tools, favoriteControls, draft, filters, details, grid, feedback);
       const look = element("div", "");
       const play = element("div", "");
       const group = (parent, label, rows = []) => {
@@ -736,8 +767,13 @@
       group(look, "主题与界面", [palette, transparency, scaling]);
       group(look, "玻璃材质", [glass, blur, gloss, glassSidebar, glassTitlebar]);
       const rotation = group(play, "播放列表与自动轮播");
+      rotation.classList.add("studio-rotation");
       const rotationControls = element("div", "studio-list-tools");
       rotation.appendChild(rotationControls);
+      const standardForm = element("form", "studio-list-tools");
+      rotation.appendChild(standardForm);
+      const standardFields = playbackFields(standardForm, "列表", values =>
+        void operation("playlist-playback", { ...values, id: lists.value }));
       const lists = choose(rotationControls, "播放列表", [["", "全部"]]);
       lists.addEventListener("change", () => void operation("select", { id: lists.value }));
       const auto = element("input");
@@ -881,6 +917,7 @@
       }
       function renderLibrary() {
         properties.setAttribute("aria-pressed", String(showingProperties));
+        collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
         details.hidden = !showingProperties;
         filters.hidden = grid.hidden = showingProperties;
         if (showingProperties) {
@@ -895,7 +932,7 @@
         const favorites = new Set(favoriteIds());
         const idsInList = selectedMembers();
         const members = !editing && idsInList ? new Set(idsInList) : null;
-        galleryList.hidden = favoritesOnly || Boolean(editing);
+
         const items = (snapshot.items ?? []).filter(item =>
           (!type.value || item.type === type.value) && (!rating.value || (item.rating || "unknown") === rating.value) &&
           includeInCollection(item, favorites, members) &&
@@ -983,11 +1020,21 @@
           }
           select.value = selected ?? "";
         }
+        allWallpapers.setAttribute("aria-pressed", String(!snapshot.selected));
         auto.checked = Boolean(snapshot.rotating);
         autoText.data = snapshot.favoriteRotating ? "切换到列表轮播" : "自动轮播";
         edit.disabled = !snapshot.selected;
-        auto.disabled = !snapshot.selected;
-        nextWallpaper.disabled = false;
+        nextWallpaper.disabled = !(snapshot.canRotateStandard ??
+          (snapshot.selected ? snapshot.lists?.find(list => list.id === snapshot.selected)?.wallpaperIds?.length
+            : snapshot.items?.some(item => item.canApply)));
+        auto.disabled = !auto.checked && nextWallpaper.disabled;
+        const selectedList = snapshot.lists?.find(list => list.id === snapshot.selected);
+        const changedList = standardForm.dataset.playlist !== lists.value;
+        standardForm.dataset.playlist = lists.value;
+        if (changedList || root.activeElement !== standardFields.minutes)
+          standardFields.minutes.value = String(snapshot.standardMinutes ?? selectedList?.intervalMinutes ?? 5);
+        if (changedList || root.activeElement !== standardFields.shuffle)
+          standardFields.shuffle.value = String(Boolean(snapshot.standardShuffle ?? selectedList?.shuffle));
         const favorites = snapshot.favoritePlaylist;
         favoriteAuto.checked = Boolean(snapshot.favoriteRotating);
         favoriteAutoText.data = snapshot.rotating ? "切换到收藏轮播" : "收藏自动轮播";
@@ -1007,6 +1054,14 @@
           favoritesOnly = key === "favorites";
           visibleCollection = favoritesOnly;
         }
+        if (key === "library") {
+          collectionRow.appendChild(autoLabel);
+          collection.appendChild(standardForm);
+        } else if (key === "play") {
+          rotationControls.insertBefore(autoLabel, nextWallpaper);
+          rotation.appendChild(standardForm);
+        }
+        collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
         gallery.hidden = !showGallery;
         if (!showGallery) hintWallpaper(null);
         look.hidden = key !== "look";
@@ -1059,14 +1114,14 @@
             const previousFavorites = JSON.stringify(favoriteIds());
             const previousMembers = JSON.stringify(selectedMembers());
             const previousLists = JSON.stringify([snapshot.lists, snapshot.selected, snapshot.rotating,
-              snapshot.favoritePlaylist, snapshot.favoriteRotating]);
+              snapshot.favoritePlaylist, snapshot.favoriteRotating, snapshot.standardMinutes, snapshot.standardShuffle]);
             const updates = Object.fromEntries(Object.entries(result).filter(([, value]) => value !== null));
             if (Object.hasOwn(result, "selected")) updates.selected = result.selected;
             snapshot = { ...snapshot, ...updates };
             if (kind === "refresh") cache.clear();
             paintCurrent();
             if (kind !== "status" || previousLists !== JSON.stringify([snapshot.lists, snapshot.selected, snapshot.rotating,
-                snapshot.favoritePlaylist, snapshot.favoriteRotating]))
+                snapshot.favoritePlaylist, snapshot.favoriteRotating, snapshot.standardMinutes, snapshot.standardShuffle]))
               paintLists();
             if (Array.isArray(result.items) || previousMembers !== JSON.stringify(selectedMembers()) || (showingProperties && previousId !== snapshot.current?.id) ||
               (favoritesOnly && previousFavorites !== JSON.stringify(favoriteIds()))) {

@@ -15,7 +15,9 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly WallpaperRotation _rotation;
   private readonly CancellationTokenSource _lifetime;
   private readonly bool _embedded;
-  private readonly ListView _view = new BufferedGallery();
+  private readonly BufferedGallery _view = new();
+  private readonly Dictionary<ListViewItem, (Point Position, Rectangle Bounds)> _heartTargets = new();
+  private readonly Dictionary<(bool Filled, int Dpi), Bitmap> _heartIcons = new();
   private readonly TextBox _search = new();
   private readonly StudioChoice _filter = new();
   private readonly StudioMenu _wallpaperMenu = new();
@@ -42,17 +44,17 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly StudioChoice _playlists = new() { Width = 185, Height = 30 };
   private readonly StudioCheckBox _auto = new() { Text = "自动轮播", Height = 34 };
   private readonly ActionButton _next = new(ActionGlyph.Next);
-  private readonly ActionButton _manageLists = new(ActionGlyph.Settings) { AccessibleRole = AccessibleRole.ButtonDropDown };
+  private readonly ActionButton _manageLists = new(ActionGlyph.Playlist) { AccessibleRole = AccessibleRole.ButtonDropDown };
   private readonly StudioMenu _playlistMenu = new();
   private readonly ToolStripMenuItem _import = new("导入 Wallpaper Engine 列表");
   private readonly ToolStripMenuItem _edit = new("编辑当前列表");
   private readonly ToolStripMenuItem _remove = new("删除当前列表");
   private readonly FlowLayoutPanel _playlistTools = new() { AutoSize = true, Dock = DockStyle.Fill };
-  private readonly FlowLayoutPanel _favoriteTools = new() { AutoSize = true, Dock = DockStyle.Fill, Visible = false };
+  private readonly FlowLayoutPanel _playbackTools = new() { AutoSize = true, Dock = DockStyle.Fill };
   private readonly StudioCheckBox _favoriteAuto = new() { Text = "收藏轮播" };
   private readonly ActionButton _favoriteNext = new(ActionGlyph.Next);
-  private readonly NumericUpDown _favoriteMinutes = new() { Minimum = 1, Maximum = 1440, Width = 60 };
-  private readonly StudioChoice _favoriteOrder = new() { Width = 104, Height = 34 };
+  private readonly NumericUpDown _playbackMinutes = new() { Minimum = 1, Maximum = 1440, Width = 60 };
+  private readonly StudioChoice _playbackOrder = new() { Width = 104, Height = 34 };
   private readonly ToolTip _hints = new();
   private ListViewItem? _hoveredItem;
   private readonly System.Windows.Forms.Timer _preloadTimer = new() { Interval = 350 };
@@ -163,7 +165,7 @@ internal sealed class WallpaperEngineDialog : Form
     heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
     heading.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-    var galleryOptions = new ActionButton(ActionGlyph.Settings) { AccessibleName = "图库选项" };
+    var galleryOptions = new ActionButton(ActionGlyph.Filter) { AccessibleName = "图库选项" };
     StyleToolbarButton(galleryOptions, "图库选项", 105);
     galleryOptions.AccessibleRole = AccessibleRole.ButtonDropDown;
     galleryOptions.Click += (_, _) => _galleryMenu.Show(galleryOptions, new Point(0, galleryOptions.Height));
@@ -211,14 +213,14 @@ internal sealed class WallpaperEngineDialog : Form
     heading.Controls.Add(galleryOptions, 1, 0);
     layout.Controls.Add(heading, 0, 0);
     BuildPlaylistTools();
-    BuildFavoriteTools();
-    foreach (var group in new[] { _playlistTools, _favoriteTools, _editor })
+    BuildPlaybackTools();
+    foreach (var group in new[] { _playlistTools, _playbackTools, _editor })
     {
       group.Margin = Padding.Empty;
       group.AutoSizeMode = AutoSizeMode.GrowAndShrink;
     }
     layout.Controls.Add(_playlistTools, 0, 3);
-    layout.Controls.Add(_favoriteTools, 0, 4);
+    layout.Controls.Add(_playbackTools, 0, 4);
     layout.Controls.Add(_editor, 0, 5);
 
     var tools = new TableLayoutPanel
@@ -290,14 +292,14 @@ internal sealed class WallpaperEngineDialog : Form
         Fit(_favoriteNext, 91);
         int toolHeight = Px(shortGallery ? 27 : 34);
         foreach (var tool in new Control[] { search, _filter, _refresh, _viewMode, _next, _manageLists,
-          _favoriteNext, _playlists, _favoriteOrder })
+          _favoriteNext, _playlists, _playbackOrder })
           tool.Height = toolHeight;
         _favoriteAuto.Text = tiny ? "轮播" : "收藏轮播";
         _favoriteAuto.AccessibleName = "收藏轮播";
-        _favoriteMinutes.Width = Px(tiny ? 50 : 60);
-        _favoriteOrder.Width = Px(tiny ? 89 : 104);
-        _favoriteTools.SetFlowBreak(_favoriteNext, tiny);
-        foreach (var unit in _favoriteTools.Controls.OfType<Label>())
+        _playbackMinutes.Width = Px(tiny ? 50 : 60);
+        _playbackOrder.Width = Px(tiny ? 89 : 104);
+        _playbackTools.SetFlowBreak(_favoriteNext, tiny);
+        foreach (var unit in _playbackTools.Controls.OfType<Label>())
         {
           if (unit.Text == "间隔") unit.Visible = !tiny;
           unit.Margin = new Padding(0, Px(9), Px(tiny ? 2 : 6), 0);
@@ -359,6 +361,29 @@ internal sealed class WallpaperEngineDialog : Form
         TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     };
     _view.DrawItem += DrawGalleryCard;
+    _view.HeartAt = point =>
+    {
+      if (_view.View != View.LargeIcon || _editingId is not null) return null;
+      WallpaperEngineGalleryItem? Hit(ListViewItem? row)
+      {
+        if (row?.Tag is not WallpaperEngineGalleryItem item ||
+            !_heartTargets.TryGetValue(row, out var target)) return null;
+        var bounds = target.Bounds;
+        var position = row.Position;
+        bounds.Offset(position.X - target.Position.X, position.Y - target.Position.Y);
+        return bounds.Contains(point) ? item : null;
+      }
+
+      if (Hit(_view.GetItemAt(point.X, point.Y)) is { } hit) return hit;
+      foreach (ListViewItem row in _view.Items)
+        if (Hit(row) is { } nearby) return nearby;
+      return null;
+    };
+    _view.ToggleHeart = item =>
+    {
+      bool filled = _rotation.IsFavorite(item.Id);
+      if (filled || item.CanApply) EditSettings(() => _rotation.SetFavorite(item.Id, !filled));
+    };
     void Hover(ListViewItem? item)
     {
       if (ReferenceEquals(item, _hoveredItem)) return;
@@ -520,35 +545,42 @@ internal sealed class WallpaperEngineDialog : Form
       Padding = new Padding(0, 6, 0, 0) }, _shuffle, save, cancel]);
   }
 
-  private void BuildFavoriteTools()
+  private void BuildPlaybackTools()
   {
     StyleToolbarButton(_favoriteNext, "下一张", 90);
     _favoriteNext.AccessibleName = "播放收藏中的下一张壁纸";
     _favoriteNext.Click += async (_, _) => await PlayNextAsync(favorites: true);
+    _favoriteAuto.Visible = _favoriteNext.Visible = _favoritesOnly;
     _favoriteAuto.Margin = new Padding(0, 9, 10, 0);
     _favoriteAuto.CheckedChanged += (_, _) =>
     {
       if (!_updatingLists) EditSettings(() => _rotation.SetFavoriteEnabled(_favoriteAuto.Checked));
     };
-    _favoriteMinutes.Margin = new Padding(0, 6, 4, 0);
-    _favoriteMinutes.BackColor = StudioTheme.Current.Raised;
-    _favoriteMinutes.ForeColor = TextPrimary;
-    _favoriteMinutes.AccessibleName = "收藏轮播间隔（分钟）";
-    _favoriteOrder.Margin = new Padding(0, 1, 5, 2);
-    _favoriteOrder.BackColor = StudioTheme.Current.Raised;
-    _favoriteOrder.ForeColor = TextPrimary;
-    _favoriteOrder.Options = ["顺序播放", "随机播放"];
-    _favoriteOrder.AccessibleName = "收藏轮播顺序";
+    _playbackMinutes.Margin = new Padding(0, 6, 4, 0);
+    _playbackMinutes.BackColor = StudioTheme.Current.Raised;
+    _playbackMinutes.ForeColor = TextPrimary;
+    _playbackMinutes.AccessibleName = "轮播间隔（分钟）";
+    _playbackOrder.Margin = new Padding(0, 1, 5, 2);
+    _playbackOrder.BackColor = StudioTheme.Current.Raised;
+    _playbackOrder.ForeColor = TextPrimary;
+    _playbackOrder.Options = ["顺序播放", "随机播放"];
+    _playbackOrder.AccessibleName = "轮播顺序";
     void CommitPlayback()
     {
       if (!_updatingLists)
-        EditSettings(() => _rotation.SetFavoritePlayback((int)_favoriteMinutes.Value, _favoriteOrder.SelectedIndex == 1));
+        EditSettings(() =>
+        {
+          var minutes = (int)_playbackMinutes.Value;
+          var shuffle = _playbackOrder.SelectedIndex == 1;
+          if (_favoritesOnly) _rotation.SetFavoritePlayback(minutes, shuffle);
+          else _rotation.SetStandardPlayback(minutes, shuffle);
+        });
     }
-    _favoriteMinutes.ValueChanged += (_, _) => CommitPlayback();
-    _favoriteOrder.SelectionCommitted += (_, _) => CommitPlayback();
-    _favoriteTools.Controls.AddRange([_favoriteAuto, _favoriteNext,
+    _playbackMinutes.ValueChanged += (_, _) => CommitPlayback();
+    _playbackOrder.SelectionCommitted += (_, _) => CommitPlayback();
+    _playbackTools.Controls.AddRange([_favoriteAuto, _favoriteNext,
       new Label { Text = "间隔", AutoSize = true, Margin = new Padding(7, 9, 5, 0) },
-      _favoriteMinutes, new Label { Text = "分钟", AutoSize = true, Margin = new Padding(0, 9, 9, 0) }, _favoriteOrder]);
+      _playbackMinutes, new Label { Text = "分钟", AutoSize = true, Margin = new Padding(0, 9, 9, 0) }, _playbackOrder]);
     FillPlaylists();
   }
 
@@ -573,7 +605,7 @@ internal sealed class WallpaperEngineDialog : Form
       _playlistMenu.Show(_manageLists, new Point(0, _manageLists.Height));
   }
 
-  internal void FocusFavoritePlayback() => _favoriteMinutes.Focus();
+  internal void FocusFavoritePlayback() => _playbackMinutes.Focus();
 
   internal void SetFavoritesView(bool enabled)
   {
@@ -583,7 +615,7 @@ internal sealed class WallpaperEngineDialog : Form
     _search.PlaceholderText = enabled ? "搜索收藏壁纸" : "搜索壁纸";
     _search.AccessibleName = enabled ? "搜索收藏壁纸" : "搜索 Wallpaper Engine 壁纸";
     _playlistTools.Visible = !enabled;
-    _favoriteTools.Visible = enabled;
+    FillPlaylists();
     if (_editingId is not null) CloseEditor();
     _resettingFilters = true;
     try { _search.Clear(); _filter.SelectedIndex = 0; _rating = null; }
@@ -595,6 +627,11 @@ internal sealed class WallpaperEngineDialog : Form
   private void OnListsChanged()
   {
     FillPlaylists();
+    if (!_favoritesOnly && !ReferenceEquals(_displayedFavorites, _rotation.Favorites.WallpaperIds))
+    {
+      _displayedFavorites = _rotation.Favorites.WallpaperIds;
+      _view.Invalidate();
+    }
     if (_favoritesOnly ? !ReferenceEquals(_displayedFavorites, _rotation.Favorites.WallpaperIds)
         : !ReferenceEquals(_displayedPlaylist, _rotation.SelectedPlaylist?.WallpaperIds))
     {
@@ -620,12 +657,13 @@ internal sealed class WallpaperEngineDialog : Form
       _playlists.SelectedIndex = Array.FindIndex(lists, list => list.Id == current?.Id) + 1;
       _auto.Checked = _rotation.StandardEnabled;
       _edit.Enabled = _remove.Enabled = current is not null;
-      _auto.Enabled = _next.Enabled = current is { WallpaperIds.Length: > 0 };
+      _auto.Enabled = _next.Enabled = _rotation.CanRotateStandard;
       var favorites = _rotation.Favorites;
       _favoriteAuto.Checked = _rotation.FavoriteEnabled;
       _favoriteAuto.Enabled = _favoriteNext.Enabled = favorites.WallpaperIds.Length > 0;
-      _favoriteMinutes.Value = favorites.IntervalMinutes;
-      _favoriteOrder.SelectedIndex = favorites.Shuffle ? 1 : 0;
+      _favoriteAuto.Visible = _favoriteNext.Visible = _favoritesOnly;
+      _playbackMinutes.Value = _favoritesOnly ? favorites.IntervalMinutes : _rotation.StandardMinutes;
+      _playbackOrder.SelectedIndex = (_favoritesOnly ? favorites.Shuffle : _rotation.StandardShuffle) ? 1 : 0;
     }
     finally { _updatingLists = false; }
   }
@@ -638,7 +676,7 @@ internal sealed class WallpaperEngineDialog : Form
     _listName.Text = playlist?.Name ?? "";
     _minutes.Value = playlist?.IntervalMinutes ?? 5;
     _shuffle.Checked = playlist?.Shuffle == true;
-    _playlistTools.Visible = false;
+    _playbackTools.Visible = _playlistTools.Visible = false;
     _editor.Visible = true;
     _view.AccessibleDescription = "单击可用壁纸加入或移出播放列表。";
     RenderItems();
@@ -650,6 +688,7 @@ internal sealed class WallpaperEngineDialog : Form
   {
     _editingId = null;
     _editor.Visible = false;
+    _playbackTools.Visible = true;
     _playlistTools.Visible = !_favoritesOnly;
     _view.AccessibleDescription = "选择可用壁纸后按 Enter 或单击缩略图应用。";
     RenderItems();
@@ -802,6 +841,7 @@ internal sealed class WallpaperEngineDialog : Form
     try
     {
       if (_view is BufferedGallery buffered) buffered.CancelSmoothScroll();
+      _heartTargets.Clear();
       _view.Items.Clear();
       _view.Items.AddRange(rows.ToArray());
     }
@@ -832,7 +872,7 @@ internal sealed class WallpaperEngineDialog : Form
     ResetCoverRequests();
     if (view != View.LargeIcon) ClearCovers();
     _viewMode.Text = view == View.Details ? "卡片" : "列表";
-    _viewMode.Glyph = view == View.Details ? ActionGlyph.Workshop : ActionGlyph.List;
+    _viewMode.Glyph = view == View.Details ? ActionGlyph.Grid : ActionGlyph.List;
     _cardSpacing = Size.Empty;
     SetCardSpacing();
     LayoutDetailsColumns();
@@ -892,6 +932,24 @@ internal sealed class WallpaperEngineDialog : Form
     _view.Columns[1].Width = typeWidth;
   }
 
+  private Rectangle CardBounds(Rectangle bounds)
+  {
+    var gutter = 10 * DeviceDpi / 96;
+    var spacingWidth = _cardSpacing.Width > 0 ? _cardSpacing.Width : _images.ImageSize.Width + gutter;
+    var width = Math.Min(spacingWidth - gutter, bounds.Width - 4);
+    var height = Math.Min(_stacked ? 38 * DeviceDpi / 96 : _images.ImageSize.Height + 12, bounds.Height - 3);
+    if (width <= 10 || height <= 12) return Rectangle.Empty;
+    return new Rectangle(bounds.X + (bounds.Width - width) / 2, bounds.Y + 2, width, height);
+  }
+
+  private Rectangle HeartBounds(Rectangle card)
+  {
+    var size = 26 * DeviceDpi / 96;
+    var inset = 4 * DeviceDpi / 96;
+    return card.Width >= size + inset * 2 && card.Height >= size + inset * 2
+      ? new Rectangle(card.Right - size - inset, card.Top + inset, size, size) : Rectangle.Empty;
+  }
+
   private void DrawGalleryCard(object? sender, DrawListViewItemEventArgs args)
   {
     if (_view.View == View.Details)
@@ -907,12 +965,10 @@ internal sealed class WallpaperEngineDialog : Form
     _coverCache.TryGetValue(item.Id, out var image);
     if (image is null) QueueVisibleCover(item, args.Item);
     else { _coverOrder.Remove(item.Id); _coverOrder.AddLast(item.Id); }
-    var gutter = 10 * DeviceDpi / 96;
-    var spacingWidth = _cardSpacing.Width > 0 ? _cardSpacing.Width : _images.ImageSize.Width + gutter;
-    var width = Math.Min(spacingWidth - gutter, args.Bounds.Width - 4);
-    var height = Math.Min(_stacked ? 38 * DeviceDpi / 96 : _images.ImageSize.Height + 12, args.Bounds.Height - 3);
-    if (width <= 10 || height <= 12) return;
-    var rect = new Rectangle(args.Bounds.X + (args.Bounds.Width - width) / 2, args.Bounds.Y + 2, width, height);
+    var rect = CardBounds(args.Bounds);
+    if (rect.IsEmpty) return;
+    var width = rect.Width;
+    var height = rect.Height;
     using var rounded = ActionButton.Round(rect, Math.Min(Math.Min(width, height), 21 * DeviceDpi / 96));
     var graphics = args.Graphics;
     var previous = graphics.Save();
@@ -949,9 +1005,21 @@ internal sealed class WallpaperEngineDialog : Form
       TextRenderer.DrawText(graphics, tag, Font, badge, Color.White,
         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
     }
+    var heart = _editingId is null ? HeartBounds(rect) : Rectangle.Empty;
+    if (!heart.IsEmpty)
+    {
+      _heartTargets[args.Item] = (args.Item.Position, heart);
+      var filled = _rotation.IsFavorite(item.Id);
+      using var chip = new SolidBrush(Color.FromArgb(108, 24, 28, 36));
+      graphics.FillEllipse(chip, heart);
+      if (!_heartIcons.TryGetValue((filled, DeviceDpi), out var icon))
+        _heartIcons[(filled, DeviceDpi)] = icon = ActionButton.DrawGlyph(filled ? ActionGlyph.HeartFilled : ActionGlyph.Heart,
+          filled ? Color.FromArgb(255, 88, 116) : Color.White, DeviceDpi);
+      graphics.DrawImageUnscaled(icon, heart.X + (heart.Width - icon.Width) / 2, heart.Y + (heart.Height - icon.Height) / 2);
+    }
     var title = !item.CanApply && !_stacked ? item.Title : args.Item.Text;
     TextRenderer.DrawText(graphics, title, Font,
-      new Rectangle(rect.Left + 7, rect.Bottom - Font.Height - 5, width - 14, Font.Height + 1),
+      new Rectangle(rect.Left + 7, rect.Bottom - Font.Height - 5, width - 14 - (_stacked ? heart.Width : 0), Font.Height + 1),
       Color.White, TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
     var hot = args.Item == _hoveredItem;
     using var border = new Pen(args.Item.Selected || hot ? StudioTheme.Current.Accent : StudioTheme.Current.Edge,
@@ -1136,7 +1204,7 @@ internal sealed class WallpaperEngineDialog : Form
     _filter.Enabled = !value || allowBrowse;
     _refresh.Enabled = !value;
     _playlistTools.Enabled = !value;
-    _favoriteTools.Enabled = !value;
+    _playbackTools.Enabled = !value;
     UseWaitCursor = value && !allowBrowse;
   }
 
@@ -1154,6 +1222,7 @@ internal sealed class WallpaperEngineDialog : Form
       _rotation.ListsChanged -= OnListsChanged;
       _wallpaperMenu.Dispose();
       _galleryMenu.Dispose();
+      foreach (var icon in _heartIcons.Values) icon.Dispose();
       _stackSlots.Dispose();
       _playlistMenu.Dispose();
       _hints.Dispose();
@@ -1168,6 +1237,9 @@ internal sealed class WallpaperEngineDialog : Form
 
   private sealed class BufferedGallery : ListView
   {
+    internal Func<Point, WallpaperEngineGalleryItem?>? HeartAt;
+    internal Action<WallpaperEngineGalleryItem>? ToggleHeart;
+    private bool _pressedHeart;
     private const int ScrollContent = 0x1014;
     private readonly System.Windows.Forms.Timer _scrollTimer = new() { Interval = 15 };
     private int _scrollRemaining;
@@ -1202,6 +1274,22 @@ internal sealed class WallpaperEngineDialog : Form
 
     protected override void WndProc(ref Message message)
     {
+      if (message.Msg is 0x201 or 0x203 or 0x202) // left down, double click, up
+      {
+        var point = new Point((short)(long)message.LParam, (short)((long)message.LParam >> 16));
+        if (message.Msg != 0x202 && HeartAt?.Invoke(point) is { } target)
+        {
+          _pressedHeart = true;
+          if (message.Msg == 0x201) ToggleHeart?.Invoke(target);
+          return;
+        }
+        if (message.Msg == 0x202 && _pressedHeart)
+        {
+          _pressedHeart = false;
+          return;
+        }
+      }
+      if (message.Msg is 0x215 or 0x2A3) _pressedHeart = false; // capture changed or mouse left
       const int horizontalScroll = 0x114, verticalScroll = 0x115, mouseWheel = 0x20A;
       if (message.Msg == mouseWheel && View == View.LargeIcon &&
           SystemInformation.MouseWheelScrollLines is > 0 and var lines &&

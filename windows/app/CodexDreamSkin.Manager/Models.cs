@@ -150,6 +150,8 @@ internal sealed class AppSettings
   public List<WallpaperPlaylist> WallpaperPlaylists { get; set; } = new();
   public WallpaperPlaylist? FavoriteWallpapers { get; set; }
   public string? ActiveWallpaperPlaylist { get; set; }
+  public int AllRotationMinutes { get; set; } = 5;
+  public bool AllRotationShuffle { get; set; }
   public bool WallpaperRotationEnabled { get; set; }
   public bool FavoriteRotationEnabled { get; set; }
 }
@@ -188,6 +190,7 @@ internal sealed class SettingsStore
       {
         settings.LibraryPath = string.Empty;
       }
+      settings.AllRotationMinutes = Math.Clamp(settings.AllRotationMinutes, 1, 1440);
       settings.WallpaperEngineImports ??= new List<WallpaperEngineReference>();
       settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
         .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&

@@ -2349,6 +2349,21 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [role="menu"] {
   --color-text-danger: light-dark(#a02323, #ff9191);
 }
 
+/* Composer suggestions use a separate popup with sticky section headings. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area]) {
+  --suggestion-menu-header-background: var(--ds-wallpaper-paper);
+  --color-text-secondary: color-mix(in srgb, var(--ds-wallpaper-ink) 86%, var(--ds-wallpaper-paper));
+  --color-text-tertiary: var(--color-text-secondary);
+  --color-codex-description: var(--color-text-secondary);
+  background-color: var(--ds-wallpaper-paper) !important;
+  color: var(--ds-wallpaper-ink);
+
+  & > [data-mention-list-scroll-area][role="listbox"] {
+    background-color: transparent !important;
+  }
+}
+
 /* The composer context meter exposes a dashed usage arc over its track. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [class~="@container/composer-control-slot"] [role="img"].text-codex-description
@@ -2433,6 +2448,21 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="resource
   box-shadow: 0 0 0 1px var(--ds-wallpaper-separator) !important;
 }
 
+/* File cards use both actual buttons and button-shaped labels in their action slot. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is([class~="group/resource-card"], [class~="group/resource-row"],
+      [data-dot-file-card], [class*="--resource-card-row-padding-x:"])
+  :is(.h-token-button-composer.rounded-lg.border-default,
+      :is(button, a, [role="button"]):is(.bg-background-neutral-soft-alpha, .bg-primary-soft,
+        .bg-secondary-soft, [data-color="secondary"][data-variant="solid"])) {
+  background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
+  color: var(--ds-wallpaper-ink);
+
+  &:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 80%, var(--ds-wallpaper-ink));
+  }
+}
+
 /* The diff action's neutral button tokens may still come from the app's
    native appearance. Pair both button states with the local card foreground. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
@@ -2452,7 +2482,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [class*="bg-surface"]:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not(button):not(a):not(input):not(textarea):not(select):not(:where(
     [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
-    [data-codex-approval-surface]:not([data-codex-approval-surface] *)
+    [data-codex-approval-surface]:not([data-codex-approval-surface] *),
+    [data-codex-composer-request-navigation],
+    [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area])
   )) {
   background-color: transparent !important;
 }
@@ -2630,11 +2662,58 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] :is(
   [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
   [data-pip-obstacle="quick-chat"][data-state="open"][role="region"],
   [data-codex-approval-surface]:not(:where([data-codex-approval-surface] *)),
+  [data-codex-composer-request-navigation],
   [role="dialog"][data-state="open"][class~="@container/approval-card"]
 ) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / max(.94, var(--ds-wallpaper-glass-opacity))) !important;
   backdrop-filter: var(--ds-glass-filter, blur(18px) saturate(1.12));
   --color-codex-description: var(--color-text-secondary, var(--ds-wallpaper-ink));
+}
+
+/* A question panel can appear inside the composer or as a standalone card. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-codex-composer-request-navigation] {
+  --ds-question-muted: color-mix(in srgb, var(--ds-wallpaper-ink) 86%, var(--ds-wallpaper-paper));
+  --color-text-secondary: var(--ds-question-muted);
+  --color-text-tertiary: var(--ds-question-muted);
+  --color-codex-description: var(--ds-question-muted);
+  --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 83%, var(--ds-wallpaper-ink));
+  color: var(--ds-wallpaper-ink);
+
+  &:where(:not(.rounded-3xl)) {
+    border-radius: var(--composer-radius, 1.25rem);
+  }
+
+  & :is(input, textarea)::placeholder,
+  & .ProseMirror .placeholder[data-placeholder]::before {
+    color: var(--ds-question-muted);
+    opacity: 1;
+  }
+
+  & button.bg-background-neutral-soft-alpha {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 91%, var(--ds-wallpaper-ink));
+    color: var(--ds-wallpaper-ink);
+
+    &:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+      background-color: var(--color-background-secondary-ghost-hover);
+    }
+  }
+
+  & button:is(.bg-primary-solid, .bg-accent-solid) {
+    background-color: var(--ds-auto-accent, var(--ds-wallpaper-ink));
+    color: var(--ds-auto-ink, var(--ds-wallpaper-paper));
+
+    &:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+      background-color: var(--ds-auto-button-hover, color-mix(in srgb, var(--ds-wallpaper-ink) 93%, var(--ds-wallpaper-paper)));
+    }
+  }
+
+  /* Give disabled actions a muted fill without fading the label into it. */
+  & button:is(.bg-primary-solid, .bg-accent-solid, .bg-background-neutral-soft-alpha):is(:disabled, [aria-disabled="true"]) {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 96%, var(--ds-wallpaper-ink));
+    color: var(--ds-question-muted);
+    opacity: 1;
+  }
 }
 
 /* Approval forms and standalone cards share a local foreground palette.
@@ -2845,24 +2924,21 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   color: var(--ds-auto-text);
 }
 
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+/* The quiz button paints its fill on ::before using the native button tokens. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [data-markdown-text-style="assistant-message"] [data-dil-response]:has([data-d-component="radio-group"])
   button[data-d-component="button"][data-d-block][data-color="primary"][data-variant="solid"]:not(:where([data-d-component="card"] *)) {
-  color: var(--ds-auto-ink) !important;
-  background-color: var(--ds-auto-accent) !important;
-}
+  --button-text-color: var(--ds-auto-ink, var(--ds-wallpaper-paper));
+  --button-background-color: var(--ds-auto-accent, var(--ds-wallpaper-ink));
+  --button-background-color-hover: var(--ds-auto-button-hover, var(--button-background-color));
+  --button-background-color-active: var(--ds-auto-button-active, var(--button-background-color-hover));
 
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  [data-markdown-text-style="assistant-message"] [data-dil-response]:has([data-d-component="radio-group"])
-  button[data-d-component="button"][data-d-block][data-color="primary"][data-variant="solid"]:hover:not(:where(:disabled, [aria-disabled="true"], [data-d-component="card"] *)) {
-  background-color: var(--ds-auto-button-hover, var(--ds-auto-accent)) !important;
-}
-
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  [data-markdown-text-style="assistant-message"] [data-dil-response]:has([data-d-component="radio-group"])
-  button[data-d-component="button"][data-d-block][data-color="primary"][data-variant="solid"]:is(:disabled, [aria-disabled="true"]):not(:where([data-d-component="card"] *)) {
-  color: var(--ds-auto-muted) !important;
-  background-color: var(--ds-auto-surface) !important;
+  &:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+    --button-text-color: color-mix(in srgb, var(--ds-wallpaper-ink) 86%, var(--ds-wallpaper-paper));
+    --button-background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 94%, var(--ds-wallpaper-ink));
+    --button-background-color-hover: var(--button-background-color);
+    --button-background-color-active: var(--button-background-color);
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]
