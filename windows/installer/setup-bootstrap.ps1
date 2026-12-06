@@ -1,6 +1,8 @@
 ﻿[CmdletBinding()]
 param(
   [switch]$Install,
+  [string]$TargetDirectory,
+  [switch]$PruneLegacyRuntime,
   [switch]$LaunchTray,
   [switch]$LaunchCodex,
   [switch]$ShowWindow,
@@ -42,8 +44,99 @@ function Show-DreamSkinBootstrapMessage {
   )
 }
 
+function Stop-InstalledStudioForMaintenance {
+  param([Parameter(Mandatory)][string]$AppDirectory)
+  $installedManager = Join-Path $AppDirectory 'payload\CodexSkinStudioManager.exe'
+  Assert-DreamSkinNoReparseComponents -Path $installedManager
+  $uninstallSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $uninstallUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
+  try {
+    # Installations in the same user profile share their engine. Stop before touching
+    # that engine if a different installation is still using it.
+    foreach ($instance in $instances) {
+      if ($instance.HasExited) { continue }
+      if ($instance.SessionId -ne $uninstallSession) {
+        # A second session of this account shares LocalAppData, but it has its own UI.
+        $other = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.Id) -ErrorAction Stop
+        if (-not $other -or $instance.HasExited) { continue }
+        $owner = Invoke-CimMethod -InputObject $other -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+        if (-not $owner -or $owner.ReturnValue -ne 0 -or -not $owner.Sid -or $owner.Sid -eq $uninstallUser -or
+            ($instance.Path -and (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager))) { exit 4 }
+        continue
+      }
+      if (-not $instance.Path -or
+          -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { exit 4 }
+    }
+    foreach ($instance in $instances) {
+      if ($instance.HasExited -or $instance.SessionId -ne $uninstallSession) { continue }
+      # Older managers do not understand a graceful shutdown request.
+      if (-not (Test-Path -LiteralPath (Join-Path $AppDirectory 'payload\installed-runtime.txt') -PathType Leaf)) { exit 3 }
+      # The installed binary also verifies the receiving PID and executable path.
+      # Keep the process handle through shutdown so a reused PID cannot be targeted.
+      $null = $instance.Handle
+      $request = Start-Process -FilePath $installedManager -ArgumentList @('--exit-for-uninstall', [string]$instance.Id) -WindowStyle Hidden -PassThru
+      try {
+        if (-not $request.WaitForExit(10000) -or -not $instance.WaitForExit(7000)) { exit 3 }
+      } finally { $request.Dispose() }
+    }
+  } finally {
+    foreach ($instance in $instances) { $instance.Dispose() }
+  }
+}
+
+function Remove-StudioLegacyRuntimeCopies {
+  # Delete only retired files. A standalone Studio or a recorded injector may
+  # still use a previous self-extracted Node until it next exits.
+  $legacyAppFiles = @(
+    'payload\runtime\node\node.exe',
+    'payload\runtime\node\LICENSE',
+    'payload\assets\theme-manager\DreamSkin.ThemeManager.exe'
+  )
+  $paths = @($legacyAppFiles | ForEach-Object { Join-Path $PSScriptRoot $_ })
+  $legacyRoot = Join-Path $stateRoot 'manager-runtime'
+  if (Test-Path -LiteralPath $legacyRoot -PathType Container) {
+    try { Assert-DreamSkinNoReparseComponents -Path $legacyRoot }
+    catch {
+      Write-Warning 'Skipped legacy runtime cleanup because the directory could not be validated.'
+      return
+    }
+    if (-not @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue |
+          Where-Object { -not $_.Path -or -not (Test-DreamSkinPathEqual -Left $_.Path -Right (Join-Path $payloadRoot 'CodexSkinStudioManager.exe')) }).Count) {
+      foreach ($version in Get-ChildItem -LiteralPath $legacyRoot -Directory) {
+        if ($version.Name -cmatch '^\d+\.\d+\.\d+$') {
+          $paths += Join-Path $version.FullName 'node\node.exe'
+        }
+      }
+    }
+  }
+  $paths = @($paths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+  if (!$paths.Count) { return }
+  $running = @(Get-Process -Name 'node', 'DreamSkin.ThemeManager' -ErrorAction SilentlyContinue)
+  try {
+    foreach ($path in $paths) {
+      try { Assert-DreamSkinNoReparseComponents -Path $path }
+      catch {
+        Write-Warning 'Skipped an obsolete runtime file because its path could not be validated.'
+        continue
+      }
+      if (@($running | Where-Object { -not $_.HasExited -and
+            (-not $_.Path -or (Test-DreamSkinPathEqual -Left $_.Path -Right $path)) }).Count) { continue }
+      try {
+        Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+      } catch [IO.IOException] {
+        Write-Warning 'An obsolete Studio runtime file is still in use. Cleanup will retry at the next launch.'
+      } catch [UnauthorizedAccessException] {
+        Write-Warning 'An obsolete Studio runtime file could not be removed. Cleanup will retry at the next launch.'
+      }
+    }
+  } finally {
+    foreach ($process in $running) { $process.Dispose() }
+  }
+}
+
 try {
-  if (@($Install, $LaunchTray, $LaunchCodex, $Uninstall | Where-Object { $_ }).Count -gt 1) {
+  if (@($PruneLegacyRuntime, $Install, $LaunchTray, $LaunchCodex, $Uninstall | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose exactly one installer bootstrap action.'
   }
   if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf) -or
@@ -54,47 +147,24 @@ try {
   . $themePath
 
   $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $stateRoot
-  if ($Uninstall) {
-    $installedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
-    Assert-DreamSkinNoReparseComponents -Path $installedManager
-    $uninstallSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    $uninstallUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $instances = @(Get-Process -Name 'CodexSkinStudioManager' -ErrorAction SilentlyContinue)
-    try {
-      # Installations in the same user profile share their engine. Stop before touching
-      # that engine if a different installation is still using it.
-      foreach ($instance in $instances) {
-        if ($instance.HasExited) { continue }
-        if ($instance.SessionId -ne $uninstallSession) {
-          # A second session of this account shares LocalAppData, but it has its own UI.
-          $other = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $instance.Id) -ErrorAction Stop
-          if (-not $other -or $instance.HasExited) { continue }
-          $owner = Invoke-CimMethod -InputObject $other -MethodName GetOwnerSid -ErrorAction SilentlyContinue
-          if (-not $owner -or $owner.ReturnValue -ne 0 -or -not $owner.Sid -or $owner.Sid -eq $uninstallUser -or
-              ($instance.Path -and (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager))) { exit 4 }
-          continue
-        }
-        if (-not $instance.Path -or
-            -not (Test-DreamSkinPathEqual -Left $instance.Path -Right $installedManager)) { exit 4 }
-      }
-      foreach ($instance in $instances) {
-        if ($instance.HasExited -or $instance.SessionId -ne $uninstallSession) { continue }
-        # The installed binary also verifies the receiving PID and executable path.
-        # Keep the process handle through shutdown so a reused PID cannot be targeted.
-        $null = $instance.Handle
-        $request = Start-Process -FilePath $installedManager -ArgumentList @('--exit-for-uninstall', [string]$instance.Id) -WindowStyle Hidden -PassThru
-        try {
-          if (-not $request.WaitForExit(10000) -or -not $instance.WaitForExit(7000)) { exit 3 }
-        } finally { $request.Dispose() }
-      }
-    } finally {
-      foreach ($instance in $instances) { $instance.Dispose() }
+  if ($Install) {
+    if (-not $TargetDirectory -or -not [IO.Path]::IsPathRooted($TargetDirectory)) {
+      throw 'Setup must supply an absolute installation directory.'
     }
+    Assert-DreamSkinNoReparseComponents -Path $TargetDirectory
+    Stop-InstalledStudioForMaintenance -AppDirectory $TargetDirectory
+  }
+  if ($PruneLegacyRuntime) {
+    Remove-StudioLegacyRuntimeCopies
+    exit 0
+  }
+  if ($Uninstall) {
+    Stop-InstalledStudioForMaintenance -AppDirectory $PSScriptRoot
     Stop-DreamSkinTrayProcess -ScriptPaths @($engine.Tray) -RequireStopped
     Stop-DreamSkinThemeManagerProcess -StateRoot $stateRoot
     $managerMaintenance = Enter-DreamSkinThemeManagerMaintenance
     $restoreRequired = Test-Path -LiteralPath $engine.Root -PathType Container
-    $restoreScript = Join-Path $payloadScripts 'restore-dream-skin.ps1'
+    $restoreScript = $engine.Restore
     if ($restoreRequired -and -not (Test-Path -LiteralPath $restoreScript -PathType Leaf)) {
       throw 'The restore script is missing from the installer payload.'
     }
@@ -107,14 +177,15 @@ try {
     if (Test-Path -LiteralPath $engine.Root -PathType Container) {
       Remove-DreamSkinRuntimeTree -Path $engine.Root -StateRoot $stateRoot
     }
+    Remove-StudioLegacyRuntimeCopies
     Remove-Item -LiteralPath $startupShortcut -Force -ErrorAction SilentlyContinue
     exit 0
   }
 
   $payloadNode = Join-Path $payloadRoot 'runtime\node\node.exe'
   $payloadNodeLicense = Join-Path $payloadRoot 'runtime\node\LICENSE'
-  if (-not (Test-Path -LiteralPath $payloadNode -PathType Leaf) -or
-    -not (Test-Path -LiteralPath $payloadNodeLicense -PathType Leaf)) {
+  if ($Install -and (-not (Test-Path -LiteralPath $payloadNode -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $payloadNodeLicense -PathType Leaf))) {
     throw 'The installer payload is missing its bundled Node.js runtime. Re-download Setup.exe.'
   }
   $payloadVersion = ([System.IO.File]::ReadAllText((Join-Path $payloadRoot 'VERSION'))).Trim()
@@ -168,7 +239,12 @@ try {
     'studio-catalog\vendor\wallpaper-scan.mjs',
     'studio-catalog\vendor\LICENSE',
     'runtime\node\node.exe',
-    'runtime\node\LICENSE'
+    'runtime\node\LICENSE',
+    'installed-runtime.txt',
+    'studio-scene\live-host.mjs',
+    'studio-scene\live-client.js',
+    'studio-scene\scene-audio-templates.mjs',
+    'studio-scene\webwallgl.global.min.js'
   )
   $missingEngineFiles = @($requiredEngineFiles | Where-Object {
     -not (Test-Path -LiteralPath (Join-Path $engine.Root $_) -PathType Leaf)
@@ -181,7 +257,16 @@ try {
     # Close before install acquires Operation: FormClosing must be able to
     # acquire that lock itself to save a pending transparency adjustment.
     Stop-DreamSkinThemeManagerProcess -StateRoot $stateRoot
-    & (Join-Path $payloadScripts 'install-dream-skin.ps1') -NoShortcuts
+    $options = @{ NoShortcuts = $true }
+    if (-not $Install) {
+      foreach ($file in @('runtime\node\node.exe', 'runtime\node\LICENSE', 'assets\theme-manager\DreamSkin.ThemeManager.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $engine.Root $file) -PathType Leaf)) {
+          throw 'Studio 运行时缺少必需文件。请重新运行离线安装包修复。 / Studio runtime files are missing. Run offline Setup to repair.'
+        }
+      }
+      $options.ReuseInstalledBinaries = $true
+    }
+    & (Join-Path $payloadScripts 'install-dream-skin.ps1') @options
     $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $stateRoot
     $committedVersion = if (Test-Path -LiteralPath $engine.Version -PathType Leaf) {
       ([System.IO.File]::ReadAllText($engine.Version)).Trim()
@@ -195,18 +280,19 @@ try {
   }
 
   if ($LaunchTray -or $LaunchCodex) {
-  $managerPath = Join-Path (Join-Path (Split-Path -Parent $PSCommandPath) 'payload') 'CodexSkinStudioManager.exe'
-  if (-not (Test-Path -LiteralPath $managerPath -PathType Leaf)) {
-    throw 'The wallpaper manager is missing. Reinstall Codex Dynamic Skin.'
+    Remove-StudioLegacyRuntimeCopies
+    $managerPath = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
+    if (-not (Test-Path -LiteralPath $managerPath -PathType Leaf)) {
+      throw 'The wallpaper manager is missing. Run offline Setup to repair.'
+    }
+    if ($LaunchCodex) {
+      Start-Process -FilePath $managerPath -ArgumentList '--open-codex' | Out-Null
+    } elseif ($ShowWindow) {
+      Start-Process -FilePath $managerPath | Out-Null
+    } else {
+      Start-Process -FilePath $managerPath -ArgumentList '--minimized' | Out-Null
+    }
   }
-  if ($LaunchCodex) {
-    Start-Process -FilePath $managerPath -ArgumentList '--open-codex' | Out-Null
-  } elseif ($ShowWindow) {
-    Start-Process -FilePath $managerPath | Out-Null
-  } else {
-    Start-Process -FilePath $managerPath -ArgumentList '--minimized' | Out-Null
-  }
-}
 } catch {
   Show-DreamSkinBootstrapMessage -Message $_.Exception.Message -Kind Error
   Write-Error $_

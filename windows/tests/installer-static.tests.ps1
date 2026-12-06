@@ -48,8 +48,9 @@ if ($definition.Contains('-ExecutionPolicy Bypass') -or
   $common.Contains('-ExecutionPolicy Bypass')) {
   throw 'The installer layer must never bypass the PowerShell execution policy.'
 }
-if ($definition.Contains('ssPostInstall')) {
-  throw 'Installer initialization must not rely on non-fatal ssPostInstall exceptions.'
+$cleanup = [regex]::Match($definition, '(?s)if CurStep = ssPostInstall then(.*?)if CurStep <> ssInstall then')
+if (!$cleanup.Success -or !$cleanup.Value.Contains('-PruneLegacyRuntime') -or $cleanup.Value.Contains('-Install')) {
+  throw 'Only cleanup may run after the installer has committed the application files.'
 }
 foreach ($requiredDefinition in @(
   'PrivilegesRequired=lowest',
@@ -70,7 +71,7 @@ foreach ($requiredDefinition in @(
   "if CurStep <> ssInstall then",
   "ExtractTemporaryFiles('{tmp}\setup-bootstrap.ps1');",
   "ExtractTemporaryFiles('{tmp}\payload\*');",
-  "RunBootstrap(TemporaryBootstrap, '-Install', WizardSilent, ExitCode)",
+  "RunBootstrap(TemporaryBootstrap, '-Install -TargetDirectory '",
   "RaiseException(CustomMessage('InitCouldNotStart'));",
   "FmtMessage(CustomMessage('InitFailed'), [IntToStr(ExitCode)])",
   'chinesesimplified.InitFailed=',
@@ -178,6 +179,7 @@ if ($fileSources.Count -ne 7 -or
   -not $fileSources[4].Value.Contains('{#StageRoot}\NOTICE.md') -or
   -not $fileSources[5].Value.Contains('{#StageRoot}\SCENE-SOURCE-NOTICE.txt') -or
   -not $fileSources[6].Value.Contains('{#StageRoot}\payload\*') -or
+  -not $fileSources[6].Value.Contains('Excludes: "\runtime\node\node.exe,\runtime\node\LICENSE,\assets\theme-manager\DreamSkin.ThemeManager.exe"') -or
   $definition.Contains('[UninstallRun]')) {
   throw 'The installed app must contain the bootstrap, notices, and one managed-engine seed payload.'
 }
@@ -230,6 +232,9 @@ foreach ($requiredRepairContract in @(
   'runtime\node\node.exe',
   'runtime\node\LICENSE',
   '$missingEngineFiles.Count -eq 0',
+  'ReuseInstalledBinaries',
+  '$restoreScript = $engine.Restore',
+  'Remove-StudioLegacyRuntimeCopies',
   'A newer Codex Dynamic Skin',
   'The installer payload is missing its bundled Node.js runtime'
 )) {

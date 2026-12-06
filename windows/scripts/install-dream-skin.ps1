@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
   [int]$Port = 9335,
-  [switch]$NoShortcuts
+  [switch]$NoShortcuts,
+  [switch]$ReuseInstalledBinaries
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,13 +14,20 @@ $SkillRoot = Split-Path -Parent $PSScriptRoot
 $operationLock = Enter-DreamSkinOperationLock
 try {
   Assert-DreamSkinPort -Port $Port
-  $null = Get-DreamSkinNodeRuntime
+  $StateRoot = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'
+  if ($ReuseInstalledBinaries) {
+    $installedEngine = Get-DreamSkinRuntimeEnginePaths -StateRoot $StateRoot
+    $installedNode = Join-Path $installedEngine.Runtime 'node\node.exe'
+    Assert-DreamSkinNoReparseComponents -Path $installedNode
+    $null = Get-DreamSkinValidatedNodeRuntime -Path $installedNode
+  } else {
+    $null = Get-DreamSkinNodeRuntime
+  }
   $registeredInstalls = @(Get-DreamSkinRegisteredCodexInstalls)
   if ($registeredInstalls.Count -eq 0) {
     throw 'The official Microsoft Store version of Codex is missing or could not be verified. Install or update Codex through Microsoft Store, then run Setup again.'
   }
 
-  $StateRoot = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'
   $themePaths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $themePaths.Root -Root $themePaths.Root
   $StatePath = Join-Path $StateRoot 'state.json'
@@ -33,7 +41,8 @@ try {
   if (Test-DreamSkinTrayActive) {
     throw 'Exit the Codex Dynamic Skin tray before reinstalling so every shortcut can move to the new runtime safely.'
   }
-  $engine = Install-DreamSkinRuntimeEngine -SkillRoot $SkillRoot -StateRoot $StateRoot
+  $engine = Install-DreamSkinRuntimeEngine -SkillRoot $SkillRoot -StateRoot $StateRoot `
+    -ReuseInstalledBinaries:$ReuseInstalledBinaries
   $null = Initialize-DreamSkinThemeStore -SkillRoot $engine.Root -StateRoot $StateRoot
 
   if (-not $NoShortcuts) {

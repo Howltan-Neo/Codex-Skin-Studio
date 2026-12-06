@@ -454,7 +454,8 @@ function Remove-DreamSkinRuntimeTree {
 function Install-DreamSkinRuntimeEngine {
   param(
     [Parameter(Mandatory = $true)][string]$SkillRoot,
-    [Parameter(Mandatory = $true)][string]$StateRoot
+    [Parameter(Mandatory = $true)][string]$StateRoot,
+    [switch]$ReuseInstalledBinaries
   )
   if (-not (Get-Command Ensure-DreamSkinManagedDirectory -ErrorAction SilentlyContinue)) {
     throw 'Dream Skin managed-directory validation is unavailable.'
@@ -504,15 +505,61 @@ function Install-DreamSkinRuntimeEngine {
   )
   $sourceHasBundledRuntime = Test-Path -LiteralPath (Join-Path $sourceRoot 'runtime') `
     -PathType Container
-  if ($sourceHasBundledRuntime) {
-    $required += @('runtime\node\node.exe', 'runtime\node\LICENSE')
+  $bundledNodeFiles = @('runtime\node\node.exe', 'runtime\node\LICENSE')
+  if ($sourceHasBundledRuntime -or $ReuseInstalledBinaries) {
+    $required += $bundledNodeFiles
+  }
+
+  # The slim installed payload can repair scripts and assets with the same
+  # version's original executables. An update always comes from the full Setup.
+  $rootFiles = @('VERSION')
+  $layoutMarker = 'installed-runtime.txt'
+  $sourceMarker = Join-Path $sourceRoot $layoutMarker
+  $engineMarker = Join-Path $engine.Root $layoutMarker
+  Assert-DreamSkinNoReparseComponents -Path $sourceMarker
+  $sourceHasSharedLayout = Test-Path -LiteralPath $sourceMarker -PathType Leaf
+  if ($sourceHasSharedLayout) {
+    if ((Read-DreamSkinUtf8File -Path $sourceMarker).Trim() -cne 'shared-engine-v1') {
+      throw 'The Dream Skin runtime layout could not be verified. Run the offline installer again.'
+    }
+    $rootFiles += $layoutMarker
+  }
+
+  $reusedFiles = @()
+  if ($ReuseInstalledBinaries) {
+    Assert-DreamSkinNoReparseComponents -Path $engineMarker
+    Assert-DreamSkinNoReparseComponents -Path $engine.Version
+    Assert-DreamSkinNoReparseComponents -Path (Join-Path $sourceRoot 'VERSION')
+    if (-not $sourceHasSharedLayout -or
+        -not (Test-Path -LiteralPath $engineMarker -PathType Leaf) -or
+        (Read-DreamSkinUtf8File -Path $engineMarker).Trim() -cne 'shared-engine-v1' -or
+        -not (Test-Path -LiteralPath $engine.Version -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $sourceRoot 'VERSION') -PathType Leaf) -or
+        (Read-DreamSkinUtf8File -Path $engine.Version).Trim() -cne
+          (Read-DreamSkinUtf8File -Path (Join-Path $sourceRoot 'VERSION')).Trim()) {
+      throw 'The installed Dream Skin runtime cannot be repaired from this payload. Run the offline installer again.'
+    }
+    $reusedFiles = $bundledNodeFiles + @('assets\theme-manager\DreamSkin.ThemeManager.exe')
+    foreach ($relative in $reusedFiles) {
+      if (Test-Path -LiteralPath (Join-Path $sourceRoot $relative)) {
+        throw "The slim repair payload unexpectedly contains a bundled executable or license: $relative"
+      }
+    }
   }
   foreach ($relative in $required) {
-    if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot $relative) -PathType Leaf)) {
+    $requiredRoot = $sourceRoot
+    if ($relative -in $reusedFiles) {
+      $requiredRoot = $engine.Root
+      Assert-DreamSkinNoReparseComponents -Path (Join-Path $requiredRoot $relative)
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $requiredRoot $relative) -PathType Leaf)) {
       throw "Dream Skin runtime source is incomplete: $relative"
     }
   }
   $sourceDirectories = @('assets', 'scripts', 'presets', 'studio-catalog')
+  if (Test-Path -LiteralPath (Join-Path $sourceRoot 'studio-scene')) {
+    $sourceDirectories += 'studio-scene'
+  }
   if ($sourceHasBundledRuntime) {
     $sourceDirectories += 'runtime'
   }
@@ -534,11 +581,21 @@ function Install-DreamSkinRuntimeEngine {
   $managerMaintenance = $null
   try {
     $managerMaintenance = Enter-DreamSkinThemeManagerMaintenance
-    Copy-Item -LiteralPath (Join-Path $sourceRoot 'VERSION') -Destination $stagingRoot `
-      -Force -ErrorAction Stop
+    foreach ($name in $rootFiles) {
+      Copy-Item -LiteralPath (Join-Path $sourceRoot $name) -Destination $stagingRoot -Force -ErrorAction Stop
+    }
     foreach ($directoryName in $sourceDirectories) {
       Copy-Item -LiteralPath (Join-Path $sourceRoot $directoryName) -Destination $stagingRoot `
         -Recurse -Force -ErrorAction Stop
+    }
+    $reusedSourceHashes = @{}
+    foreach ($relative in $reusedFiles) {
+      $installedFile = Join-Path $engine.Root $relative
+      Assert-DreamSkinNoReparseComponents -Path $installedFile
+      $reusedSourceHashes[$relative] = (Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash
+      $stagedFile = Join-Path $stagingRoot $relative
+      Ensure-DreamSkinManagedDirectory -Path (Split-Path -Parent $stagedFile) -Root $stagingRoot
+      Copy-Item -LiteralPath $installedFile -Destination $stagedFile -ErrorAction Stop
     }
     Assert-DreamSkinRuntimeTree -Path $stagingRoot
     foreach ($relative in $required) {
@@ -549,14 +606,18 @@ function Install-DreamSkinRuntimeEngine {
 
     $sourcePrefix = $sourceRoot.TrimEnd('\') + '\'
     $sourceFileRoots = @($sourceDirectories | ForEach-Object { Join-Path $sourceRoot $_ })
-    $stagedFileRoots = @($sourceDirectories | ForEach-Object { Join-Path $stagingRoot $_ })
-    $sourceFiles = @((Get-Item -LiteralPath (Join-Path $sourceRoot 'VERSION'))) + @(
+    $stagedDirectories = $sourceDirectories
+    if ($ReuseInstalledBinaries -and -not $sourceHasBundledRuntime) {
+      $stagedDirectories += 'runtime'
+    }
+    $stagedFileRoots = @($stagedDirectories | ForEach-Object { Join-Path $stagingRoot $_ })
+    $sourceFiles = @($rootFiles | ForEach-Object { Get-Item -LiteralPath (Join-Path $sourceRoot $_) }) + @(
       Get-ChildItem -LiteralPath $sourceFileRoots -Recurse -File -Force -ErrorAction Stop
     )
-    $stagedFiles = @((Get-Item -LiteralPath (Join-Path $stagingRoot 'VERSION'))) + @(
+    $stagedFiles = @($rootFiles | ForEach-Object { Get-Item -LiteralPath (Join-Path $stagingRoot $_) }) + @(
       Get-ChildItem -LiteralPath $stagedFileRoots -Recurse -File -Force -ErrorAction Stop
     )
-    if ($sourceFiles.Count -ne $stagedFiles.Count) {
+    if (($sourceFiles.Count + $reusedFiles.Count) -ne $stagedFiles.Count) {
       throw 'Staged Dream Skin runtime file count does not match its source.'
     }
     foreach ($sourceFile in $sourceFiles) {
@@ -567,6 +628,16 @@ function Install-DreamSkinRuntimeEngine {
         (Get-FileHash -Algorithm SHA256 -LiteralPath $stagedFile).Hash) {
         throw "Staged Dream Skin runtime failed hash verification: $relative"
       }
+    }
+
+    foreach ($relative in $reusedFiles) {
+      $stagedFile = Join-Path $stagingRoot $relative
+      if ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash -cne $reusedSourceHashes[$relative]) {
+        throw "Staged Dream Skin runtime failed hash verification: $relative"
+      }
+    }
+    if ($ReuseInstalledBinaries) {
+      Assert-DreamSkinTrustedNodeImage -Path (Join-Path $stagingRoot 'runtime\node\node.exe')
     }
 
     # Unblock only verified managed copies so shortcuts can honor RemoteSigned instead of bypassing policy.
@@ -828,13 +899,17 @@ function Get-DreamSkinNodeRuntime {
   # no environment-variable override -- macOS pins the same way, see
   # require_signed_node_runtime in macos/scripts/common-macos.sh.
   #
-  # An installed engine always ships runtime\node\node.exe and must use it. The
-  # repository source tree has no bundled copy (the installer downloads it), so
-  # running the suite from source falls back to PATH -- but that candidate goes
-  # through the exact same Authenticode gate, so a hostile node.exe on PATH is
-  # rejected before it is ever executed.
+  # The installed engine must use its own Node.js. The repository and the
+  # portable manager retain the signature-checked PATH fallback.
   $runtimeRoot = Split-Path -Parent $PSScriptRoot
   $bundledNode = Join-Path $runtimeRoot 'runtime\node\node.exe'
+  $installedEngine = Get-DreamSkinRuntimeEnginePaths
+  if (Test-DreamSkinPathEqual -Left $runtimeRoot -Right $installedEngine.Root) {
+    Assert-DreamSkinNoReparseComponents -Path $bundledNode
+    if (-not (Test-Path -LiteralPath $bundledNode -PathType Leaf)) {
+      throw 'The installed Dream Skin Node.js runtime is missing. Run the offline installer again.'
+    }
+  }
   if (Test-Path -LiteralPath $bundledNode -PathType Leaf) {
     return Get-DreamSkinValidatedNodeRuntime -Path $bundledNode -MinimumMajor $MinimumMajor
   }

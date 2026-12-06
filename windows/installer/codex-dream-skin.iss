@@ -86,6 +86,11 @@ chinesesimplified.UninstallBusy=Studio 正在处理操作或调整画面。请�
 english.UninstallOtherInstance=Another Codex Skin Studio installation is using this runtime. Exit that Studio from the tray, then try uninstalling again.
 chinesesimplified.UninstallOtherInstance=另一位置的 Codex Skin Studio 正在使用此运行时。请从托盘退出该 Studio，再重试卸载。
 
+english.InstallBusy=Exit Codex Skin Studio from the system tray, then run Setup again. Codex can stay open.
+chinesesimplified.InstallBusy=请从系统托盘退出 Codex Skin Studio，再运行安装程序。Codex 可以继续打开。
+english.InstallOtherInstance=Another Codex Skin Studio installation is using this runtime. Exit that Studio from the tray, then run Setup again.
+chinesesimplified.InstallOtherInstance=另一位置的 Codex Skin Studio 正在使用此运行时。请从托盘退出该 Studio，再运行安装程序。
+
 [Tasks]
 Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "{cm:StartupTaskGroupDescription}"; Flags: unchecked
 
@@ -99,7 +104,7 @@ Source: "{#StageRoot}\setup-bootstrap.ps1"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#StageRoot}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageRoot}\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageRoot}\SCENE-SOURCE-NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageRoot}\payload\*"; DestDir: "{app}\payload"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageRoot}\payload\*"; DestDir: "{app}\payload"; Excludes: "\runtime\node\node.exe,\runtime\node\LICENSE,\assets\theme-manager\DreamSkin.ThemeManager.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
@@ -156,14 +161,27 @@ var
   ExitCode: Integer;
   TemporaryBootstrap: String;
 begin
+  if CurStep = ssPostInstall then
+  begin
+    { Only retire legacy copies when the new app was installed. }
+    if not RunBootstrap(ExpandConstant('{app}\setup-bootstrap.ps1'), '-PruneLegacyRuntime', True, ExitCode) then
+      Log('Could not start legacy runtime cleanup.')
+    else if ExitCode <> 0 then
+      Log('Legacy runtime cleanup has pending files.');
+    exit;
+  end;
   if CurStep <> ssInstall then
     exit;
 
   ExtractTemporaryFiles('{tmp}\setup-bootstrap.ps1');
   ExtractTemporaryFiles('{tmp}\payload\*');
   TemporaryBootstrap := ExpandConstant('{tmp}\setup-bootstrap.ps1');
-  if not RunBootstrap(TemporaryBootstrap, '-Install', WizardSilent, ExitCode) then
+  if not RunBootstrap(TemporaryBootstrap, '-Install -TargetDirectory ' + AddQuotes(ExpandConstant('{app}')), True, ExitCode) then
     RaiseException(CustomMessage('InitCouldNotStart'));
+  if ExitCode = 3 then
+    RaiseException(CustomMessage('InstallBusy'));
+  if ExitCode = 4 then
+    RaiseException(CustomMessage('InstallOtherInstance'));
   if ExitCode <> 0 then
     RaiseException(InstallInitializationFailureMessage(ExitCode));
 end;

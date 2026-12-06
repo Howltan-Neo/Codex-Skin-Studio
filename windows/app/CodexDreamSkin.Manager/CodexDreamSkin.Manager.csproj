@@ -31,11 +31,18 @@
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(StudioInstalled)' == 'true'">
+    <DefineConstants>$(DefineConstants);STUDIO_INSTALLED</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Include="..\..\shared\ActionButton.cs" Link="ActionButton.cs" />
     <Compile Include="..\..\scripts\StudioTrayGlyph.cs" Link="StudioTrayGlyph.cs" />
-    <EmbeddedResource Include="..\..\scripts\StudioTrayGlyph.cs" LogicalName="DreamSkin.Engine.scripts.StudioTrayGlyph.cs" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="CodexDreamSkin.Brand.ico" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(StudioInstalled)' != 'true'">
+    <EmbeddedResource Include="..\..\scripts\StudioTrayGlyph.cs" LogicalName="DreamSkin.Engine.scripts.StudioTrayGlyph.cs" />
     <EmbeddedResource Include="..\..\assets\blank.png" LogicalName="DreamSkin.Engine.assets.blank.png" />
     <EmbeddedResource Include="..\..\assets\compat-profile-client.mjs" LogicalName="DreamSkin.Engine.assets.compat-profile-client.mjs" />
     <EmbeddedResource Include="..\..\assets\dream-skin.css" LogicalName="DreamSkin.Engine.assets.dream-skin.css" />
@@ -78,11 +85,11 @@
     <EmbeddedResource Include="$(NodeExe)" LogicalName="DreamSkin.Runtime.node.exe" Condition="Exists('$(NodeExe)')" />
     <EmbeddedResource Include="$(NodeLicense)" LogicalName="DreamSkin.Runtime.NODE-LICENSE.txt" Condition="Exists('$(NodeLicense)')" />
   </ItemGroup>
-  <Target Name="RequireStudioSceneEngine" BeforeTargets="PrepareForPublish">
+  <Target Name="RequireStudioSceneEngine" BeforeTargets="PrepareForPublish" Condition="'$(StudioInstalled)' != 'true'">
     <Error Condition="!Exists('$(StudioSceneEngine)')" Text="Build with windows/app/build-manager.ps1 to embed the pinned scene renderer." />
   </Target>
 
-  <Target Name="ValidateBundledRuntime" BeforeTargets="BeforeBuild">
+  <Target Name="ValidateBundledRuntime" BeforeTargets="BeforeBuild" Condition="'$(StudioInstalled)' != 'true'">
     <Error Condition="!Exists('$(NodeExe)')" Text="Set /p:NodeExe to a trusted Node.js 22+ node.exe." />
     <Error Condition="!Exists('$(NodeLicense)')" Text="Set /p:NodeLicense to the matching Node.js LICENSE file." />
   </Target>

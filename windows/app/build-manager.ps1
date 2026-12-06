@@ -3,6 +3,7 @@ param(
   [string]$OutputDirectory,
   [string]$DesktopOutput,
   [string]$StudioSceneEngine,
+  [switch]$Installed,
   [switch]$SkipWindowsTests
 )
 
@@ -10,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 $windowsRoot = Split-Path -Parent $PSScriptRoot
 $OutputDirectory = if ($OutputDirectory) {
   [System.IO.Path]::GetFullPath($OutputDirectory)
+} elseif ($Installed) {
+  Join-Path $windowsRoot 'dist\installer'
 } else {
   Join-Path $windowsRoot 'dist'
 }
@@ -60,16 +63,23 @@ function Get-ManagerNode {
 }
 
 $dotnet = Get-ManagerDotNet
-$node = Get-ManagerNode
-$cache = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\build-cache'
-New-Item -ItemType Directory -Path $cache -Force | Out-Null
-$nodeLicense = Join-Path $cache "node-v$($node.Version)-LICENSE.txt"
-if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) {
-  $licenseUrl = "https://raw.githubusercontent.com/nodejs/node/v$($node.Version)/LICENSE"
-  Invoke-WebRequest -Uri $licenseUrl -OutFile $nodeLicense -UseBasicParsing -TimeoutSec 30
-}
-if ((Get-Item -LiteralPath $nodeLicense).Length -lt 1000) {
-  throw 'The downloaded Node.js license file is incomplete.'
+$node = $null
+$runtimeProperties = @()
+if ($Installed) {
+  $runtimeProperties += '-p:StudioInstalled=true'
+} else {
+  $node = Get-ManagerNode
+  $cache = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\build-cache'
+  New-Item -ItemType Directory -Path $cache -Force | Out-Null
+  $nodeLicense = Join-Path $cache "node-v$($node.Version)-LICENSE.txt"
+  if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) {
+    $licenseUrl = "https://raw.githubusercontent.com/nodejs/node/v$($node.Version)/LICENSE"
+    Invoke-WebRequest -Uri $licenseUrl -OutFile $nodeLicense -UseBasicParsing -TimeoutSec 30
+  }
+  if ((Get-Item -LiteralPath $nodeLicense).Length -lt 1000) {
+    throw 'The downloaded Node.js license file is incomplete.'
+  }
+  $runtimeProperties += @("-p:NodeExe=$($node.Path)", "-p:NodeLicense=$nodeLicense")
 }
 
 if (-not $SkipWindowsTests) {
@@ -105,14 +115,10 @@ try {
   }
   & $dotnet clean $project `
     --configuration Release `
-    --runtime win-x64 `
-    "-p:NodeExe=$($node.Path)" `
-    "-p:NodeLicense=$nodeLicense"
+    --runtime win-x64 @runtimeProperties
   if ($LASTEXITCODE -ne 0) { throw '.NET clean failed.' }
 
-  & $dotnet restore $project `
-    "-p:NodeExe=$($node.Path)" `
-    "-p:NodeLicense=$nodeLicense"
+  & $dotnet restore $project @runtimeProperties
   if ($LASTEXITCODE -ne 0) { throw '.NET restore failed.' }
 
   & $dotnet publish $project `
@@ -121,8 +127,7 @@ try {
     --self-contained true `
     --no-restore `
     --output $staging `
-    "-p:NodeExe=$($node.Path)" `
-    "-p:NodeLicense=$nodeLicense" `
+    @runtimeProperties `
     "-p:StudioSceneEngine=$StudioSceneEngine" `
     '-p:PublishSingleFile=true' `
     '-p:IncludeNativeLibrariesForSelfExtract=true' `
@@ -133,12 +138,20 @@ try {
   if (-not (Test-Path -LiteralPath $publishedExe -PathType Leaf)) {
     throw 'Single-file publish did not produce CodexSkinStudioManager.exe.'
   }
-  $selfTest = Start-Process -FilePath $publishedExe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-  if ($selfTest.ExitCode -ne 0) {
-    throw "Published manager self-test failed with exit code $($selfTest.ExitCode)."
+  if (!$Installed) {
+    $selfTest = Start-Process -FilePath $publishedExe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+    if ($selfTest.ExitCode -ne 0) {
+      throw "Published manager self-test failed with exit code $($selfTest.ExitCode)."
+    }
   }
 
   New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+  if ($Installed) {
+    # Setup runs the installed executable's self-test once the complete engine exists.
+    $sceneOutput = Join-Path $OutputDirectory 'studio-scene'
+    New-Item -ItemType Directory -Path $sceneOutput -Force | Out-Null
+    Copy-Item -LiteralPath $StudioSceneEngine -Destination (Join-Path $sceneOutput 'webwallgl.global.min.js') -Force
+  }
   $outputExe = Join-Path ([System.IO.Path]::GetFullPath($OutputDirectory)) 'CodexSkinStudioManager.exe'
   Copy-Item -LiteralPath $publishedExe -Destination $outputExe -Force
   $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $outputExe
@@ -163,7 +176,7 @@ try {
     desktopOutput = if ($DesktopOutput) { [System.IO.Path]::GetFullPath($DesktopOutput) } else { $null }
     bytes = (Get-Item -LiteralPath $outputExe).Length
     sha256 = $hash.Hash.ToLowerInvariant()
-    nodeVersion = $node.Version
+    nodeVersion = if ($node) { $node.Version } else { $null }
     dotnet = $dotnet
   } | ConvertTo-Json -Depth 4
 } finally {

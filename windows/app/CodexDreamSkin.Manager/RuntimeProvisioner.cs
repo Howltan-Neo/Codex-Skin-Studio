@@ -6,7 +6,15 @@ namespace CodexDreamSkin.Manager;
 
 internal sealed class RuntimeProvisioner
 {
+#if STUDIO_INSTALLED
+  internal const bool IsInstalledBuild = true;
+  // Official v22.23.1 win-x64 node.exe, extracted from the archive pinned in node-runtime.json.
+  private static readonly byte[] InstalledNodeHash =
+    Convert.FromHexString("F8D162C0641DCEE512132F3BCF8A68169C7ECB852EFD8E1A46C9FEC5A0F469ED");
+#else
+  internal const bool IsInstalledBuild = false;
   private const string ResourcePrefix = "DreamSkin.";
+#endif
   private static readonly IReadOnlyDictionary<string, string> ResourceMap =
     new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -54,18 +62,27 @@ internal sealed class RuntimeProvisioner
       ["Runtime.NODE-LICENSE.txt"] = @"node\NODE-LICENSE.txt",
     };
 
+#if !STUDIO_INSTALLED
   private readonly Assembly _assembly = Assembly.GetExecutingAssembly();
+#endif
 
-  public RuntimeProvisioner(string? stateRoot = null)
+  private static string DefaultStateRoot => Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexSkinStudio");
+
+  public RuntimeProvisioner(string? stateRoot = null, string? installedStateRoot = null)
   {
-    StateRoot = stateRoot ?? Path.Combine(
-      Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-      "CodexSkinStudio");
+    StateRoot = stateRoot ?? DefaultStateRoot;
+#if STUDIO_INSTALLED
+    RuntimeRoot = Path.Combine(installedStateRoot ?? DefaultStateRoot, "engine");
+    PayloadRoot = RuntimeRoot;
+    NodePath = Path.Combine(RuntimeRoot, "runtime", "node", "node.exe");
+#else
     var version = _assembly.GetName().Version?.ToString(3) ?? "1.0.0";
     RuntimeRoot = Path.Combine(StateRoot, "manager-runtime", version);
     PayloadRoot = Path.Combine(RuntimeRoot, "payload");
-    ScriptsRoot = Path.Combine(PayloadRoot, "scripts");
     NodePath = Path.Combine(RuntimeRoot, "node", "node.exe");
+#endif
+    ScriptsRoot = Path.Combine(PayloadRoot, "scripts");
   }
 
   public string StateRoot { get; }
@@ -80,6 +97,7 @@ internal sealed class RuntimeProvisioner
 
   public void EnsureExtracted()
   {
+#if !STUDIO_INSTALLED
     EnsureSafeDirectory(StateRoot, StateRoot);
     EnsureSafeDirectory(Path.Combine(StateRoot, "manager-runtime"), StateRoot);
     EnsureSafeDirectory(RuntimeRoot, StateRoot);
@@ -90,11 +108,44 @@ internal sealed class RuntimeProvisioner
       ExtractAtomically(ResourcePrefix + entry.Key, destination);
     }
     ExtractAtomically("CodexDreamSkin.Brand.ico", Path.Combine(PayloadRoot, "assets", "codex-dream-skin.ico"));
+#endif
     ValidateExtractedPayload();
   }
 
   public void ValidateExtractedPayload()
   {
+#if STUDIO_INSTALLED
+    var markerPath = Path.Combine(RuntimeRoot, "installed-runtime.txt");
+    var files = ResourceMap.Values.Where(path => path.StartsWith(@"payload\", StringComparison.Ordinal))
+      .Select(path => Path.Combine(RuntimeRoot, path[@"payload\".Length..]))
+      .Concat([NodePath, Path.Combine(RuntimeRoot, @"runtime\node\LICENSE"),
+        Path.Combine(RuntimeRoot, @"assets\theme-manager\DreamSkin.ThemeManager.exe"),
+        markerPath]);
+    var checkedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var path in files)
+    {
+      var file = new FileInfo(path);
+      if (!file.Exists || file.Length == 0 || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+        throw new IOException("Studio 的共享运行时缺失或已损坏。请重新运行离线安装包来修复。");
+
+      for (var directory = file.Directory; directory is not null && checkedDirectories.Add(directory.FullName);
+        directory = directory.Parent)
+      {
+        if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+          throw new IOException("Studio 的共享运行时路径指向链接。请重新运行离线安装包来修复。");
+      }
+    }
+    using var marker = File.OpenRead(markerPath);
+    Span<byte> format = stackalloc byte[64];
+    var formatLength = marker.ReadAtLeast(format, format.Length, false);
+    if (formatLength == format.Length || System.Text.Encoding.UTF8.GetString(format[..formatLength]).Trim() != "shared-engine-v1")
+      throw new IOException("Studio 的共享运行时版本不匹配。请重新运行离线安装包来修复。");
+
+    using var node = new FileStream(NodePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+      bufferSize: 64 * 1024, FileOptions.SequentialScan);
+    if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(node), InstalledNodeHash))
+      throw new IOException("Studio 的 Node.js 运行时校验失败。请重新运行离线安装包来修复。");
+#else
     foreach (var relativePath in ResourceMap.Values)
     {
       var path = Path.Combine(RuntimeRoot, relativePath);
@@ -103,8 +154,10 @@ internal sealed class RuntimeProvisioner
         throw new InvalidOperationException($"嵌入运行时文件缺失：{relativePath}");
       }
     }
+#endif
   }
 
+#if !STUDIO_INSTALLED
   private void ExtractAtomically(string resourceName, string destination)
   {
     using var resource = _assembly.GetManifestResourceStream(resourceName)
@@ -199,4 +252,5 @@ internal sealed class RuntimeProvisioner
 
     Directory.CreateDirectory(fullPath);
   }
+#endif
 }

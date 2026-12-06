@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Buffers.Binary;
+using System.IO;
 using System.IO.Pipes;
 using System.Text.Json;
 
@@ -25,12 +26,15 @@ internal static class Program
         SendToRunningManagerAsync("exit-for-uninstall", targetPid).GetAwaiter().GetResult() ? 0 : 1;
     }
 
-    if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
+    if (args.Length > 0 && args[0].Equals("--self-test", StringComparison.OrdinalIgnoreCase))
     {
+      if (args.Length > 2 ||
+          (args.Length == 2 && (!RuntimeProvisioner.IsInstalledBuild || !Path.IsPathFullyQualified(args[1]))))
+        return 1;
       var testRoot = Directory.CreateTempSubdirectory("codex-skin-studio-self-test-");
       try
       {
-        var testRuntime = new RuntimeProvisioner(testRoot.FullName);
+        var testRuntime = new RuntimeProvisioner(testRoot.FullName, args.Length == 2 ? args[1] : null);
         testRuntime.EnsureExtracted();
         return SelfTest.Run(testRuntime);
       }
@@ -137,7 +141,6 @@ internal static class SelfTest
   {
     try
     {
-      runtime.ValidateExtractedPayload();
       if (!WallpaperCatalog.IsSupported("sample.mp4") ||
           !WallpaperCatalog.IsSupported("sample.webp") ||
           WallpaperCatalog.IsSupported("sample.exe"))

@@ -4,6 +4,7 @@ param(
   [string]$IsccPath,
   [string]$NodeArchivePath,
   [string]$ManagerPath,
+  [string]$StudioSceneEngine,
   [int]$DownloadTimeoutSeconds = 120,
   [string]$WorkingDirectory,
   [switch]$KeepWorkingDirectory
@@ -229,6 +230,7 @@ try {
   $payloadRoot = Join-Path $stageRoot 'payload'
   $nodeRoot = Join-Path (Join-Path $payloadRoot 'runtime') 'node'
   $languageRoot = Join-Path $stageRoot 'languages'
+  $sceneRoot = Join-Path $payloadRoot 'studio-scene'
   New-Item -ItemType Directory -Path $payloadRoot | Out-Null
   New-Item -ItemType Directory -Path $languageRoot | Out-Null
   Copy-ReleaseDirectory -Source (Join-Path $windowsRoot 'assets') -Destination (Join-Path $payloadRoot 'assets')
@@ -249,22 +251,30 @@ try {
     "$version`r`n",
     [System.Text.UTF8Encoding]::new($false)
   )
-  $managerExePath = if ($ManagerPath) {
-    Resolve-ReleasePath -Path $ManagerPath -BasePath $repositoryRoot
+  if ($ManagerPath) {
+    $managerExePath = Resolve-ReleasePath -Path $ManagerPath -BasePath $repositoryRoot
   } else {
-    Join-Path (Join-Path $windowsRoot 'dist') 'CodexSkinStudioManager.exe'
+    $managerOutput = Join-Path $WorkingDirectory 'manager'
+    $managerOptions = @{ Installed = $true; OutputDirectory = $managerOutput; SkipWindowsTests = $true }
+    if ($StudioSceneEngine) {
+      $managerOptions.StudioSceneEngine = Resolve-ReleasePath -Path $StudioSceneEngine -BasePath $repositoryRoot
+    }
+    & (Join-Path $windowsRoot 'app\build-manager.ps1') @managerOptions
+    $managerExePath = Join-Path $managerOutput 'CodexSkinStudioManager.exe'
   }
-  if (-not (Test-Path -LiteralPath $managerExePath -PathType Leaf)) {
-    throw 'The wallpaper manager executable is missing. Build it with: powershell -File windows/app/build-manager.ps1'
+  $pinnedScenePath = Join-Path (Split-Path -Parent $managerExePath) 'studio-scene\webwallgl.global.min.js'
+  if ((Get-FileHash -LiteralPath $pinnedScenePath -Algorithm SHA256).Hash -ine
+      '469e79fb50ba2991ce1e26af967ccffb797c8937fa927fce148e9340dae85d43') {
+    throw 'Expected the pinned scene engine alongside the installed manager.'
   }
   $stagedManager = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
-  Copy-Item -LiteralPath $managerExePath -Destination $stagedManager -Force
-  $managerCheck = Start-Process -FilePath $stagedManager -ArgumentList '--self-test' -WindowStyle Hidden -PassThru
-  if (-not $managerCheck.WaitForExit(120000)) {
-    Stop-Process -InputObject $managerCheck -Force
-    throw 'The staged wallpaper manager self-test timed out.'
+  Copy-Item -LiteralPath $managerExePath -Destination $stagedManager
+  New-Item -ItemType Directory -Path $sceneRoot | Out-Null
+  $sceneSource = Join-Path $windowsRoot 'studio-scene'
+  foreach ($name in @('live-host.mjs', 'live-client.js', 'scene-audio-templates.mjs', 'licenses')) {
+    Copy-Item -LiteralPath (Join-Path $sceneSource $name) -Destination $sceneRoot -Recurse
   }
-  if ($managerCheck.ExitCode -ne 0) { throw "The staged wallpaper manager failed self-test ($($managerCheck.ExitCode))." }
+  Copy-Item -LiteralPath $pinnedScenePath -Destination $sceneRoot
   Copy-Item -LiteralPath $bootstrapPath -Destination (Join-Path $stageRoot 'setup-bootstrap.ps1') -Force
   Copy-Item -LiteralPath $licensePath -Destination (Join-Path $stageRoot 'LICENSE.txt') -Force
   Copy-Item -LiteralPath $noticePath -Destination (Join-Path $stageRoot 'NOTICE.md') -Force
@@ -282,6 +292,27 @@ try {
       -Destination (Join-Path $nodeRoot 'LICENSE')
   } finally {
     $zip.Dispose()
+  }
+
+  Set-Content -LiteralPath (Join-Path $payloadRoot 'installed-runtime.txt') -Value 'shared-engine-v1' -Encoding ascii
+  $testStateRoot = Join-Path $WorkingDirectory 'self-test-state'
+  [void][IO.Directory]::CreateDirectory($testStateRoot)
+  $testEngine = Join-Path $testStateRoot 'engine'
+  [IO.Directory]::Move($payloadRoot, $testEngine)
+  try {
+    $managerCheck = Start-Process -FilePath (Join-Path $testEngine 'CodexSkinStudioManager.exe') `
+      -ArgumentList @('--self-test', ('"' + $testStateRoot + '"')) -WindowStyle Hidden -PassThru
+    try {
+      if (-not $managerCheck.WaitForExit(120000)) {
+        Stop-Process -InputObject $managerCheck -Force
+        throw 'The staged wallpaper manager self-test timed out.'
+      }
+      if ($managerCheck.ExitCode -ne 0) {
+        throw "The staged installed manager failed self-test ($($managerCheck.ExitCode))."
+      }
+    } finally { $managerCheck.Dispose() }
+  } finally {
+    [IO.Directory]::Move($testEngine, $payloadRoot)
   }
 
   $expectedPayloadFiles = @(
