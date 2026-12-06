@@ -1521,9 +1521,7 @@ internal sealed partial class MainForm : Form
           break;
         default:
           _preview.ShowStatus("正在加载图片…");
-          var image = await Task.Run(() => WallpaperMediaView.DecodeImage(item.Path), token);
-          token.ThrowIfCancellationRequested();
-          _preview.ShowImage(image);
+          await RestoreLocalImageAsync(item, token);
           break;
       }
     }
@@ -1535,6 +1533,36 @@ internal sealed partial class MainForm : Form
     {
       _preview.ShowStatus("无法打开此壁纸的原始画面");
     }
+  }
+
+  private async Task RestoreLocalImageAsync(WallpaperItem item, CancellationToken token)
+  {
+    try
+    {
+      var image = await Task.Run(() => WallpaperMediaView.DecodeImage(item.Path), token);
+      if (!IsDisposed && !token.IsCancellationRequested)
+        _preview.ShowImage(image, () => _ = RestoreLocalImageAsync(item, token));
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    catch (Exception)
+    {
+      if (!IsDisposed && !token.IsCancellationRequested) _preview.ShowStatus("无法打开此壁纸的原始画面");
+    }
+  }
+
+  private void ReleaseScenePreview(WallpaperItem item)
+  {
+    if (!ReferenceEquals(_selectedWallpaper, item)) return;
+    _scenePreviewLoad?.Cancel();
+    _scenePreviewLoad = null;
+    _sceneCover = null;
+  }
+
+  private void RestoreScenePreview(WallpaperItem item, CancellationToken token)
+  {
+    if (IsDisposed || token.IsCancellationRequested || !ReferenceEquals(_selectedWallpaper, item)) return;
+    _ = LoadSceneCoverAsync(item, token);
+    _ = LoadScenePreviewAsync(item);
   }
 
   private async Task BeginCropAsync()
@@ -1561,7 +1589,8 @@ internal sealed partial class MainForm : Form
     {
       return;
     }
-    var load = CancellationTokenSource.CreateLinkedTokenSource(_selectionLoad.Token);
+    var selectionToken = _selectionLoad.Token;
+    var load = CancellationTokenSource.CreateLinkedTokenSource(selectionToken);
     _scenePreviewLoad = load;
     var token = load.Token;
     _scenePreviewStatus = "正在渲染场景画面…";
@@ -1571,7 +1600,8 @@ internal sealed partial class MainForm : Form
       using var frame = await _service.CaptureScenePreviewAsync(item.Path, token);
       var image = await Task.Run(() => WallpaperMediaView.DecodeSceneFrame(frame), token);
       token.ThrowIfCancellationRequested();
-      _preview.ShowImage(image);
+      _preview.ShowImage(image, () => RestoreScenePreview(item, selectionToken),
+        () => ReleaseScenePreview(item));
     }
     catch (Exception) when (token.IsCancellationRequested)
     {
@@ -1607,6 +1637,7 @@ internal sealed partial class MainForm : Form
       }
       var cover = await Task.Run(() => WallpaperMediaView.DecodeImage(path), token);
       token.ThrowIfCancellationRequested();
+      if (_previewSuspended) return;
       _sceneCover = cover;
       UpdateScenePlaceholder();
     }
@@ -1623,7 +1654,11 @@ internal sealed partial class MainForm : Form
       return;
     }
     var cover = _editingCrop ? null : _sceneCover;
-    _preview.ShowStatus(cover is null ? _scenePreviewStatus : $"工坊封面\n{_scenePreviewStatus}", cover);
+    var item = _selectedWallpaper;
+    if (item is null || _selectionLoad is null) return;
+    var token = _selectionLoad.Token;
+    _preview.ShowStatus(cover is null ? _scenePreviewStatus : $"工坊封面\n{_scenePreviewStatus}", cover,
+      () => RestoreScenePreview(item, token), () => ReleaseScenePreview(item), preserveSize: _preview.HasMedia);
   }
 
   private void EndCrop()
@@ -1887,12 +1922,25 @@ internal sealed partial class MainForm : Form
         _preview.ShowVideo(video);
         return;
       }
+      await RestoreGalleryImageAsync(item, token);
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    catch (Exception)
+    {
+      if (!IsDisposed && !token.IsCancellationRequested) _preview.ShowStatus("当前无法加载预览");
+    }
+  }
+
+  private async Task RestoreGalleryImageAsync(WallpaperEngineGalleryItem item, CancellationToken token)
+  {
+    try
+    {
       var status = _service.GetStatus();
       var applied = _rotation.ResolveCurrent(status)?.Id == item.Id ? _service.GetActivePreviewImage(status) : null;
       var bitmap = await Task.Run(() => DecodeGalleryPreview(item, applied), token);
       if (IsDisposed || token.IsCancellationRequested) return;
       if (bitmap is null) _preview.ShowStatus("此壁纸没有可读取的封面");
-      else _preview.ShowImage(bitmap);
+      else _preview.ShowImage(bitmap, () => _ = RestoreGalleryImageAsync(item, token));
     }
     catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     catch (Exception)

@@ -20,13 +20,15 @@ internal sealed class WallpaperPreview : Panel
   private string? _videoPath;
   private TimeSpan _videoPosition;
   private Size _suspendedSize;
+  private Action? _restoreImage;
+  private Action? _releaseImage;
 
   public WallpaperPreview()
   {
     AccessibleName = "壁纸预览与裁切画布";
     DoubleBuffered = true;
     ResizeRedraw = true;
-    _releaseTimer.Tick += (_, _) => ReleasePausedVideo();
+    _releaseTimer.Tick += (_, _) => ReleasePausedMedia();
   }
 
   public bool HasMedia => _media?.HasMedia == true || !_suspendedSize.IsEmpty;
@@ -54,31 +56,52 @@ internal sealed class WallpaperPreview : Panel
     _media?.SetFraming(value, editing);
   }
 
-  public void ShowStatus(string message, BitmapSource? placeholder = null)
+  public void ShowStatus(string message, BitmapSource? placeholder = null, Action? restore = null, Action? release = null, bool preserveSize = false)
   {
     _releaseTimer.Stop();
     _videoPath = null;
     _videoPosition = TimeSpan.Zero;
-    _suspendedSize = Size.Empty;
+    _restoreImage = restore;
+    _releaseImage = release;
+    if (!preserveSize) _suspendedSize = Size.Empty;
     _message = message;
+    if (_paused && _media is null && restore is not null)
+    {
+      release?.Invoke();
+      Invalidate();
+      return;
+    }
     if (_media is not null || placeholder is not null)
       Media().ShowStatus(message, placeholder);
     else Invalidate();
+    if (_paused && _media is not null && restore is not null) _releaseTimer.Start();
   }
 
-  public void ShowImage(BitmapSource source)
+  public void ShowImage(BitmapSource source, Action? restore = null, Action? release = null)
   {
     _releaseTimer.Stop();
     _videoPath = null;
     _videoPosition = TimeSpan.Zero;
+    _restoreImage = restore;
+    _releaseImage = release;
     _suspendedSize = Size.Empty;
+    if (_paused && _media is null && restore is not null)
+    {
+      _suspendedSize = new Size(source.PixelWidth, source.PixelHeight);
+      release?.Invoke();
+      Invalidate();
+      return;
+    }
     Media().ShowImage(source);
+    if (_paused && restore is not null) _releaseTimer.Start();
   }
 
   public void ShowVideo(string path)
   {
     _releaseTimer.Stop();
     _videoPath = path;
+    _restoreImage = null;
+    _releaseImage = null;
     _videoPosition = TimeSpan.Zero;
     _suspendedSize = Size.Empty;
     if (_paused)
@@ -95,7 +118,7 @@ internal sealed class WallpaperPreview : Panel
   {
     _paused = true;
     _media?.PauseVideo();
-    if (_videoPath is not null && _media is not null) _releaseTimer.Start();
+    if ((_videoPath is not null || _restoreImage is not null) && _media is not null) _releaseTimer.Start();
   }
 
   public void ResumeVideo()
@@ -107,22 +130,28 @@ internal sealed class WallpaperPreview : Panel
       var position = _videoPosition;
       Media().ShowVideo(path, position);
     }
+    else if (_media is null && _restoreImage is { } restore)
+    {
+      _restoreImage = null;
+      restore();
+    }
     else _media?.ResumeVideo();
   }
 
-  private void ReleasePausedVideo()
+  private void ReleasePausedMedia()
   {
     _releaseTimer.Stop();
-    if (!_paused || _videoPath is null || _media is not { } view) return;
+    if (!_paused || (_videoPath is null && _restoreImage is null) || _media is not { } view) return;
     if (view.HasMedia)
     {
-      _videoPosition = view.VideoPosition;
+      if (_videoPath is not null) _videoPosition = view.VideoPosition;
       _suspendedSize = view.SourceSize;
     }
     Controls.Remove(view);
     _media = null;
     view.Dispose();
-    _message = "正在加载视频…";
+    _releaseImage?.Invoke();
+    _message = _videoPath is null ? "正在加载预览…" : "正在加载视频…";
     Invalidate();
   }
 
