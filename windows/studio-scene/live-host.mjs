@@ -247,13 +247,15 @@ server.requestTimeout = 5000;
 await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const child = spawn(browser, [
-  "--headless=new",
+  // One local document per disposable profile. Avoid the extra browser
+  // window and spare renderers. Chromium still isolates sites and workers.
+  "--headless=new", "--disable-default-apps", "--no-default-browser-check", "--renderer-process-limit=2",
   "--no-first-run", "--disable-background-networking", "--disable-sync", "--disable-component-update",
   "--disable-extensions", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   `--proxy-server=${origin}`, "--proxy-bypass-list=<-loopback>",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
   `--user-data-dir=${path.join(output, "profile")}`, `--window-size=${width},${height}`,
-  "--enable-gpu", "--enable-unsafe-swiftshader", origin + token + "/",
+  "--enable-gpu", "--enable-unsafe-swiftshader", "--app=" + origin + token + "/",
 ], { windowsHide: true, stdio: "ignore" });
 let closed = false;
 function close() {

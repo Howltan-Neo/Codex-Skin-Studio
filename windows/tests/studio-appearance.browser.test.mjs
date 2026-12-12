@@ -1749,7 +1749,7 @@ try {
   assert.deepEqual(await evaluate(workspaceHeaderOrder), ["dock-heading", "studio-bar", "studio-tabs"]);
   await checkPanelName("壁纸工作区");
   assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('[role=tab]')].map(tab => tab.textContent)`),
-    ["播放", "外观", "收藏", "壁纸库"]);
+    ["播放", "外观", "我的收藏", "壁纸库"]);
   assert.equal(await evaluate(selectedTab), "播放");
   assert.equal(await evaluate(`(() => {
     const fps = ${root}.querySelector('[data-setting="scene-fps"]');
@@ -1828,7 +1828,7 @@ try {
   });
   await finishStudioWorkspace(session, { current: { ...fixtureScene, favorite: true },
     favoritePlaylist: { ...favorites, wallpaperIds: ["fixture-scene"] } });
-  await evaluate(`[...${root}.querySelectorAll('[role=tab]')].find(tab => tab.textContent === '收藏').click()`);
+  await evaluate(`[...${root}.querySelectorAll('[role=tab]')].find(tab => tab.textContent === '我的收藏').click()`);
   assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.studio-tile')].map(tile => tile.dataset.id)`), ["fixture-scene"]);
   assert.deepEqual(await evaluate(`(() => {
     const root = ${root};
@@ -2105,7 +2105,7 @@ try {
   const pendingCover = await readControlAction(session);
   if (pendingCover.workspace?.operation === "covers") await finishStudioWorkspace(session, {});
   await evaluate(`${root}.querySelector('[role="tab"][aria-selected="true"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
-  assert.equal(await evaluate(selectedTab), "收藏");
+  assert.equal(await evaluate(selectedTab), "我的收藏");
   await evaluate(`${root}.querySelector('[role="tab"][aria-selected="true"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
   assert.equal(await evaluate(selectedTab), "外观");
   assert.equal(await evaluate(`${root}.querySelector('[data-setting="glass-titlebar"]').closest('[role=tabpanel]').hidden`), false);

@@ -687,10 +687,13 @@
         .studio-filters select { min-width: 0; }
         .studio-filters .item[data-glyph] { width: 2.25em; }
       }
+      @container workspace (max-width: 26em) {
+        .studio-tabs .item svg { display: none; }
+      }
       @container workspace (max-width: 22em) {
         .dock-content { padding: .5em; gap: .45em; }
         .dock-heading .heading { font-size: 1.13em; }
-        .dock-heading .heading svg, .studio-tabs svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
+        .dock-heading .heading svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
         .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
         .dock-heading-actions .item:not(.dock-close) { font-size: .88em; }
         .studio-bar { grid-template-columns: repeat(4,minmax(0,1fr)); justify-items: center; gap: .35em; padding: .5em; }
@@ -709,8 +712,9 @@
       }
       @container workspace (max-width: 16em) {
         .studio-tabs { gap: 0; }
-        .studio-tabs .item { font-size: .86em; padding-inline: 0; }
-        .studio-tabs .item:last-child { flex: 1.45; }
+        .studio-tabs .item { font-size: min(.86em, 6.7cqi); padding-inline: 0; }
+        .studio-tabs .item:nth-child(3) { flex: 2; }
+        .studio-tabs .item:last-child { flex: 1.5; }
         .studio-tabs .item[aria-selected=true] { background: var(--wash); box-shadow: inset 0 -2px var(--accent); }
         .studio-tabs::after { display: none; }
         .dock-heading-actions { flex-wrap: wrap; }
@@ -1891,7 +1895,7 @@
       play.id = "studio-page-play";
       const tabEntries = [
         ["play", "播放", play], ["look", "外观", look],
-        ["favorites", "收藏", gallery], ["library", "壁纸库", gallery],
+        ["favorites", "我的收藏", gallery], ["library", "壁纸库", gallery],
       ];
       const tabButtons = tabEntries.map(([key, label], i) =>
         button(tabs, label, () => setTab(key), ["video", "palette", "heart", "grid"][i]));

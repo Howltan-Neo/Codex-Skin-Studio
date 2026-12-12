@@ -267,6 +267,9 @@ internal sealed class WallpaperRotation : IDisposable
 
   public void HintWallpaper(string? id)
   {
+    // An applied card has no pending switch. Hovering it should not
+    // allocate another browser and a PowerShell process for the same scene.
+    if (id == _current) id = null;
     if (_disposed || _scenePreviewActive || _hintId == id) return;
     _hintExpiry.Stop();
     _nextHover.Stop();
@@ -682,7 +685,7 @@ internal sealed class WallpaperRotation : IDisposable
       _service.PreloadGalleryWallpaper(null);
       return;
     }
-    if (_hintId is not null)
+    if (_hintId is not null && _hintId != _current)
     {
       _service.PreloadGalleryWallpaper(_items.FirstOrDefault(item => item.Id == _hintId && item.CanApply));
       return;
