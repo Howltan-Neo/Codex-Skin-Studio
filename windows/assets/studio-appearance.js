@@ -4,6 +4,115 @@
 
   const mounted = new WeakMap();
 
+  function createStudioCodexUpdateNotice(document, fallbackAnchor = null) {
+    let host = null;
+    let currentStatus = null;
+    let nativeUpdatePresent = false;
+    const updatePattern = /(?:check\s+for\s+)?updates?|更新/i;
+    const isNativeUpdate = (element) => {
+      const label = [element.getAttribute("aria-label"), element.getAttribute("title"), element.textContent]
+        .filter(Boolean).join(" ");
+      if (!updatePattern.test(label)) return false;
+      const bounds = element.getBoundingClientRect();
+      return bounds.width > 0 && bounds.height > 0;
+    };
+    const findNativeUpdate = () => {
+      const rail = document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]');
+      return Boolean(rail && [...rail.querySelectorAll("button, a, [role=button]")].some(isNativeUpdate));
+    };
+    const placeInRail = (rail) => {
+      const usage = rail.querySelector('button[aria-label*="usage" i],button[aria-label*="用量"],button[aria-label*="额度"]');
+      let row = usage ?? rail.lastElementChild;
+      while (row && row.parentElement !== rail) row = row.parentElement;
+      rail.insertBefore(host, row);
+    };
+    const render = () => {
+      if (!currentStatus?.available || nativeUpdatePresent) {
+        host?.remove(); host = null; return;
+      }
+      if (host?.isConnected) {
+        const rail = document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]');
+        if (rail && host.parentElement !== rail) {
+          placeInRail(rail);
+        }
+        const versions = host.shadowRoot.querySelector(".versions");
+        versions.textContent = `当前版本 ${currentStatus.runningVersion || "未知"} · 已安装版本 ${currentStatus.installedVersion || "未知"}`;
+        return;
+      }
+      host = document.createElement("div");
+      host.setAttribute("data-codex-skin-studio-update", "");
+      const root = host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `
+        :host { display:flex; position:relative; z-index:30; align-self:center; pointer-events:auto;
+          color:var(--color-text-secondary,CanvasText); font:inherit; }
+        * { box-sizing:border-box; } button { font:inherit; color:inherit; cursor:pointer; }
+        .badge { display:grid; place-items:center; width:2.25rem; height:2.25rem; padding:0;
+          border:0; border-radius:.5rem; background:transparent; }
+        .badge svg { width:1.25rem; height:1.25rem; }
+        .badge:hover,.badge[aria-expanded=true],.close:hover { background:color-mix(in srgb,currentColor 9%,transparent); }
+        button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+        .panel { position:fixed; inset:auto; z-index:2147482500; width:min(380px,calc(100vw - 72px));
+          margin:0; font:400 .8125rem/1.5 system-ui,sans-serif; color:var(--color-text,CanvasText);
+          max-height:calc(100vh - 16px); overflow:auto;
+          padding:14px; border:1px solid color-mix(in srgb,currentColor 16%,transparent);
+          border-radius:12px; background:var(--ds-auto-surface,Canvas); box-shadow:0 4px 16px #0002; }
+        .panel[hidden] { display:none; } h2 { margin:0 30px 8px 0; font-size:15px; }
+        p { margin:6px 0; } .close { position:absolute; top:8px; right:8px; border:0; border-radius:8px;
+          background:transparent; padding:4px 8px; }
+      `;
+      const badge = document.createElement("button");
+      badge.type = "button"; badge.className = "badge"; badge.title = "Codex 新版已安装";
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
+      const glyph = document.createElementNS(icon.namespaceURI, "path");
+      glyph.setAttribute("d", "M12 3.75v10.5m-4-4 4 4 4-4M4.5 15v3A2.25 2.25 0 0 0 6.75 20.25h10.5A2.25 2.25 0 0 0 19.5 18v-3");
+      glyph.setAttribute("fill", "none"); glyph.setAttribute("stroke", "currentColor");
+      glyph.setAttribute("stroke-width", "1.65"); glyph.setAttribute("stroke-linecap", "round");
+      glyph.setAttribute("stroke-linejoin", "round"); icon.append(glyph); badge.append(icon);
+      badge.setAttribute("aria-label", "Codex 新版已安装"); badge.setAttribute("aria-expanded", "false");
+      const panel = document.createElement("section");
+      panel.className = "panel"; panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", "Codex 更新");
+      panel.setAttribute("popover", "manual");
+      const heading = document.createElement("h2"); heading.textContent = "Codex 新版已安装";
+      const close = document.createElement("button"); close.type = "button";
+      close.className = "close"; close.textContent = "关闭"; close.setAttribute("aria-label", "关闭更新提示");
+      const versions = document.createElement("p"); versions.className = "versions";
+      const steps = document.createElement("p");
+      steps.textContent = "保存当前工作后，彻底退出所有 Codex 和 ChatGPT 窗口及托盘程序，再从「Codex - 带壁纸启动」重新打开。";
+      panel.append(heading, close, versions, steps); root.append(style, badge, panel);
+      badge.addEventListener("click", () => {
+        if (panel.matches(":popover-open")) { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); return; }
+        const rect = badge.getBoundingClientRect();
+        panel.showPopover();
+        const size = panel.getBoundingClientRect();
+        panel.style.left = `${Math.max(8, Math.min(rect.right + 8, document.defaultView.innerWidth - size.width - 8))}px`;
+        panel.style.top = `${Math.max(8, Math.min(rect.top, document.defaultView.innerHeight - size.height - 8))}px`;
+        badge.setAttribute("aria-expanded", "true"); close.focus();
+      });
+      close.addEventListener("click", () => { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); badge.focus(); });
+      panel.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); badge.focus(); }
+      });
+      const rail = document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]');
+      if (rail) {
+        placeInRail(rail);
+      } else if (fallbackAnchor?.parentNode) {
+        fallbackAnchor.parentNode.insertBefore(host, fallbackAnchor.nextSibling);
+      }
+      versions.textContent = `当前版本 ${currentStatus.runningVersion || "未知"} · 已安装版本 ${currentStatus.installedVersion || "未知"}`;
+    };
+    return {
+      update(status) {
+        currentStatus = status?.available === true ? status : null;
+        nativeUpdatePresent = currentStatus ? findNativeUpdate() : false;
+        render();
+      },
+      destroy() { host?.shadowRoot?.querySelector(".panel")?.hidePopover(); host?.remove(); host = null; currentStatus = null; },
+    };
+  }
+
   function createStudioAppearance({ anchor, before = null, inMenubar = false, getState, onAction, onPreview, onWorkspace, onHint, subscribe }) {
     if (!anchor || typeof anchor.appendChild !== "function" || !anchor.ownerDocument) {
       throw new TypeError("A host-provided anchor element is required");
@@ -18,6 +127,7 @@
     host.setAttribute("data-codex-skin-studio", "appearance");
     if (inMenubar) host.setAttribute("data-studio-menubar", "");
     const root = host.attachShadow({ mode: "open" });
+    const updateNotice = createStudioCodexUpdateNotice(document, anchor);
     const viewport = document.defaultView?.visualViewport;
     const style = document.createElement("style");
     style.textContent = `
@@ -1290,6 +1400,7 @@
       refreshDock();
       const next = getState();
       state = next && typeof next === "object" ? next : {};
+      updateNotice.update(state.codexUpdate ?? state.preferences?.codexUpdate);
       const glassEnabled = requested?.kind === "glass-enabled" ? requested.value === 1 : state.glass?.enabled !== false;
       host.setAttribute("data-studio-workspace-glass", glassEnabled && !state.focused ? "on" : "off");
       const shell = document.documentElement?.getAttribute("data-dream-shell");
@@ -1401,6 +1512,7 @@
         if (positionFrame !== null) ownerWindow?.cancelAnimationFrame(positionFrame);
         observer?.disconnect();
         zoomObserver?.disconnect();
+        updateNotice.destroy();
         root.removeEventListener("keydown", onKeyDown);
         dismissToolbarHint?.();
         dockHost?.remove();
@@ -1424,4 +1536,5 @@
   }
 
   global.createStudioAppearance = createStudioAppearance;
+  global.createStudioCodexUpdateNotice = createStudioCodexUpdateNotice;
 })(globalThis);

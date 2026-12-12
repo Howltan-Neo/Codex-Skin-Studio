@@ -8,7 +8,7 @@ import { readImageMetadata } from "./image-metadata.mjs";
 import { relayStudioScene } from "./studio-scene-relay.mjs";
 import {
   applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, prepareImage,
-  finishStudioWorkspace, readControlAction, readStudioPreferences, requestStudioWorkspace, requestStudioHint, studioDefaults, updateControls,
+  finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences, requestStudioWorkspace, requestStudioHint, studioDefaults, updateControls,
 } from "./studio-session.mjs";
 import {
   normalizeThemeColor,
@@ -52,7 +52,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "1.9.2";
+const SKIN_VERSION = "1.9.3";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -2097,6 +2097,8 @@ async function runWatch(options) {
   let loadedPayload = null;
   let paused = false;
   let preferences = studioDefaults;
+  let codexUpdate = null;
+  let nextUpdateRead = 0;
   // Wake the normal, identity-checked loop on input or an atomic theme swap.
   // Remember events received during an audit and coalesce bursts into one pass.
   let signalled = false;
@@ -2197,6 +2199,10 @@ async function runWatch(options) {
 
       const activeIds = new Set(targets.map((target) => target.id));
       if (controlsSource && !paused) {
+        if (Date.now() >= nextUpdateRead) {
+          codexUpdate = await readInstalledCodexUpdate(options.pauseFile, options.browserId);
+          nextUpdateRead = Date.now() + 5000;
+        }
         try { preferences = await readStudioPreferences(options.pauseFile); }
         catch (error) {
           if (Date.now() - lastPreferencesError >= 30000) {
@@ -2207,7 +2213,7 @@ async function runWatch(options) {
         for (const [id, session] of sessions) {
           if (!activeIds.has(id)) continue;
           const theme = (session.studioPayload ?? loadedPayload)?.theme;
-          const values = () => studioControlValues(preferences, theme);
+          const values = () => ({ ...studioControlValues(preferences, theme), codexUpdate });
           try {
             await mountControls(session, controlsSource, values());
             const pending = await readControlAction(session);
@@ -2293,7 +2299,7 @@ async function runWatch(options) {
               }
               session.studioPayload = loadedPayload;
               if (controlsSource) {
-                await updateControls(session, studioControlValues(preferences, loadedPayload.theme)).catch(() => {});
+                await updateControls(session, { ...studioControlValues(preferences, loadedPayload.theme), codexUpdate }).catch(() => {});
               }
               let nextEarlyScript = null;
               try {

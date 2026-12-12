@@ -9,6 +9,8 @@ param(
   [switch]$RequireUnpaused,
   [switch]$ExistingManagedSessionOnly,
   [int]$TaskbarWatcherFor,
+  [guid]$UpdateAttempt,
+  [guid]$UpdateFromBrowser,
   [string]$SavedThemeDirectory,
   [ValidatePattern('^[a-f0-9]{32}$')][string]$ResultToken
 )
@@ -28,21 +30,57 @@ if ($TaskbarWatcherFor) {
   try {
     if ($owner.StartTime.ToUniversalTime().ToString('o') -cne $state.injectorStartedAt) { return }
     $codex = Get-DreamSkinCodexInstallFromState -State $state
-    if (!$codex -or !(Test-DreamSkinCodexPortOwner -Port $state.port -Codex $codex)) { return }
+    $candidate = Get-DreamSkinCodexStatePathCandidate -State $state
+    if (!$candidate -or !(Test-DreamSkinCodexPortOwner -Port $state.port -Codex $candidate)) { return }
+    $identity = Get-DreamSkinVerifiedCdpIdentity -Port $state.port -Codex $candidate
+    if (!$identity -or $identity.BrowserId -cne "$($state.browserId)") { return }
     $browser = Get-Process -Id $state.managedCodexPid -ErrorAction Stop
     try {
       if ($browser.StartTime.ToUniversalTime().ToString('o') -cne $state.managedCodexStartedAt -or
-          !(Test-DreamSkinPathEqual -Left $browser.Path -Right $codex.Executable)) { return }
-      Assert-DreamSkinCodexDirectLaunchTarget -Codex $codex
+          !(Test-DreamSkinPathEqual -Left $browser.Path -Right $candidate.Executable)) { return }
+      if ($codex) { Assert-DreamSkinCodexDirectLaunchTarget -Codex $codex }
+      $nextUpdateCheck = [DateTime]::MinValue
+      $updatePath = Join-Path $root 'studio-codex-update.json'
+      $updateLogCursor = New-DreamSkinUpdaterLogCursor -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs') `
+        -ProcessId $browser.Id -Family "$($state.codexPackageFamilyName)" -Version "$($state.codexVersion)"
+      $attemptId = $null
+      $nextLogRead = [DateTime]::UtcNow
       do {
-        if (!(Test-DreamSkinPaused -StateRoot $root)) {
+        if ([DateTime]::UtcNow -ge $nextLogRead) {
+          $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+          $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
+        }
+        if ([DateTime]::UtcNow -ge $nextUpdateCheck) {
+          $nextUpdateCheck = [DateTime]::UtcNow.AddMinutes(1)
+          try {
+            $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs @(Get-DreamSkinRegisteredCodexInstalls)
+          } catch { $update = @{ available = $false } }
+          $update.browserId = $state.browserId
+          try {
+            Assert-DreamSkinNoReparseComponents -Path $updatePath
+            Write-DreamSkinUtf8FileAtomically -Path $updatePath -Content ($update | ConvertTo-Json -Compress)
+          } catch { Write-Verbose 'Unable to write Codex update status.' }
+        }
+        if ($codex -and !(Test-DreamSkinPaused -StateRoot $root)) {
           if ('CodexDreamSkin.TaskbarWindow' -as [type]) {
             [void][CodexDreamSkin.TaskbarWindow]::UpdateWindows([uint32]$browser.Id, $codex.AppUserModelId, $codex.Executable, $false)
           } else {
             [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $browser.Id -StartedAt $state.managedCodexStartedAt)
           }
         }
-      } while (!$owner.WaitForExit(750) -and !$browser.HasExited)
+        if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
+        else { [void]$owner.WaitForExit(750) }
+      } while (!$browser.HasExited -and (!$owner.HasExited -or $attemptId))
+      # Drain a bounded backlog once more after process exit.
+      for ($drain = 0; $drain -lt 16; $drain++) {
+        $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+        if (!$updateLogCursor.HasMore) { break }
+      }
+      # Once the original verified browser has exited, require both its own
+      # explicit accepted update and a newer registered package.
+      if ($attemptId -and !$updateLogCursor.HasMore -and ($browser.HasExited -or $browser.WaitForExit(30000))) {
+        Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $attemptId -AcceptedAt $updateLogCursor.AttemptAt -Launcher $PSCommandPath
+      }
     } finally { $browser.Dispose() }
   } finally { $owner.Dispose() }
   return
@@ -134,6 +172,15 @@ try {
   }
 
   $previousState = Read-DreamSkinState -Path $StatePath
+  if ($UpdateAttempt -or $UpdateFromBrowser) {
+    $installedUpdate = Get-DreamSkinInstalledCodexUpdate -State $previousState -Installs @($currentCodex)
+    if (!$UpdateAttempt -or !$UpdateFromBrowser -or !$installedUpdate.available -or $pauseWasSet -or
+        !$previousState -or "$UpdateFromBrowser" -cne "$($previousState.browserId)" -or
+        !(Test-DreamSkinPathEqual -Left $ProfilePath -Right $previousState.profilePath) -or
+        (Get-DreamSkinProcessStartedAt -ProcessId $previousState.managedCodexPid) -ceq $previousState.managedCodexStartedAt) {
+      throw 'The update no longer belongs to the saved session.'
+    }
+  }
   if (-not $PortExplicit -and $null -ne $previousState -and $previousState.port) {
     $savedPort = [int]$previousState.port
     Assert-DreamSkinPort -Port $savedPort
@@ -175,7 +222,23 @@ try {
   }
   if (-not $debugReady) {
     foreach ($registeredCodex in @(Get-DreamSkinRegisteredCodexInstalls)) {
-      if ((Get-DreamSkinCodexProcesses -Codex $registeredCodex).Count -gt 0) {
+      $running = @(Get-DreamSkinCodexProcesses -Codex $registeredCodex)
+      if ($running.Count -gt 0) {
+        if ($UpdateAttempt -and $registeredCodex.PackageFullName -ceq $currentCodex.PackageFullName) {
+          $replacement = Get-DreamSkinUpdateRestartProcess -Processes $running -AttemptId $UpdateAttempt -Executable $registeredCodex.Executable
+          if ($replacement) {
+            $trayProcess = Get-Process -Id $replacement.ProcessId -ErrorAction SilentlyContinue
+            if ($trayProcess) {
+              try {
+                # Launch the user's original private profile alongside the confirmed
+                # Store tray process. Never attach to that process or terminate it.
+                if ($trayProcess.MainWindowHandle -eq [IntPtr]::Zero -and
+                    $trayProcess.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and
+                    (Test-DreamSkinPathEqual -Left $trayProcess.Path -Right $registeredCodex.Executable)) { continue }
+              } finally { $trayProcess.Dispose() }
+            }
+          }
+        }
         throw 'Codex must be closed by the user before first-time managed startup. Existing processes were preserved.'
       }
     }

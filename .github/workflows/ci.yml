@@ -1,5 +1,5 @@
 name: Windows
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -17,3 +17,11 @@ jobs:
       - run: ./windows/app/build-manager.ps1
       - run: ./windows/tests/installer-static.tests.ps1
       - run: node windows/tests/studio-appearance.browser.test.mjs
+
+      - run: node --test windows/tests/studio-installed-update.test.mjs macos/tests/release-workflow.test.mjs
+      - name: Check Windows host identity and update handoff
+        shell: powershell
+        run: |
+          ./windows/tests/codex-installed-update.tests.ps1
+          ./windows/tests/updater-log.tests.ps1 -Root (Resolve-Path windows).Path
+          ./windows/tests/codex-update-reopen.tests.ps1 -Root (Resolve-Path windows).Path

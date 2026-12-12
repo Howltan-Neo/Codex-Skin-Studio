@@ -2032,6 +2032,55 @@ try {
   const [freshWallpaperButton, freshNativeButton] = await evaluate(measureToolbar);
   assert.deepEqual(freshWallpaperButton, freshNativeButton, "A fresh renderer mounts the same native-looking toolbar button");
   assert.equal(await evaluate("document.querySelectorAll('[data-studio-toolbar]').length"), 1);
+  await evaluate(`(() => {
+    const sidebar = document.createElement('aside'); sidebar.className = 'app-shell-left-panel';
+    const rail = document.createElement('nav'); rail.className = 'group/sidebar-rail';
+    const usage = document.createElement('button'); usage.setAttribute('aria-label', 'Usage');
+    rail.append(usage); sidebar.append(rail); document.body.append(sidebar);
+  })()`);
+  await updateControls(session, { ...previewPreferences, codexUpdate: {
+    available: true, runningVersion: '26.1123.1', installedVersion: '26.1209.2',
+  } });
+  const updateNotice = await evaluate(`(() => {
+    const host = document.querySelector('[data-codex-skin-studio-update]');
+    const root = host?.shadowRoot;
+    const badge = root?.querySelector('.badge');
+    const result = { present: Boolean(badge), accessible: badge?.getAttribute('aria-label'),
+      versions: root?.querySelector('.versions')?.textContent,
+      instructions: root?.querySelector('.panel p:last-child')?.textContent,
+      position: root ? getComputedStyle(host).left : null };
+    badge?.click();
+    result.dialogOpened = root?.querySelector('[role=dialog]')?.hidden === false;
+    result.focusable = badge?.tagName === 'BUTTON' && badge?.tabIndex >= 0;
+    return result;
+  })()`);
+  assert.deepEqual(updateNotice, {
+    present: true, accessible: "Codex 新版已安装",
+    versions: "当前版本 26.1123.1 · 已安装版本 26.1209.2",
+    instructions: "保存当前工作后，彻底退出所有 Codex 和 ChatGPT 窗口及托盘程序，再从「Codex - 带壁纸启动」重新打开。",
+    position: "0px", dialogOpened: true, focusable: true,
+  }, "A keyboard-accessible update notice shows versions and safe restart steps");
+  assert.equal(await evaluate("document.querySelector('[data-codex-skin-studio-update]')?.parentElement?.className"), "group/sidebar-rail",
+    "The update badge is inserted into the narrow left rail");
+  await evaluate(`(() => {
+    const nativeUpdate = document.createElement('button');
+    nativeUpdate.setAttribute('aria-label', 'Check for updates');
+    document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]').append(nativeUpdate);
+  })()`);
+  await updateControls(session, { ...previewPreferences, codexUpdate: {
+    available: true, runningVersion: '26.1123.1', installedVersion: '26.1209.2',
+  } });
+  assert.equal(await evaluate("document.querySelector('[data-codex-skin-studio-update]')"), null,
+    "A recognizable native update control suppresses the duplicate Studio notice");
+  await evaluate("document.querySelector('[aria-label=\\\"Check for updates\\\"]')?.remove()");
+  await updateControls(session, { ...previewPreferences, codexUpdate: {
+    available: true, runningVersion: '26.1123.1', installedVersion: '26.1209.2',
+  } });
+  assert.ok(await evaluate("document.querySelector('[data-codex-skin-studio-update]')"),
+    "The Studio notice returns after the native control disappears");
+  await updateControls(session, { ...previewPreferences, codexUpdate: null });
+  assert.equal(await evaluate("document.querySelector('[data-codex-skin-studio-update]')"), null,
+    "The update notice is removed when no update is available");
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
   socket?.close();

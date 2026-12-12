@@ -143,6 +143,29 @@ async function verifyManagedFile(file) {
   return stats;
 }
 
+export async function readInstalledCodexUpdate(pauseFile, browserId) {
+  const file = path.join(path.dirname(pauseFile), "studio-codex-update.json");
+  let handle;
+  try {
+    if (!await verifyManagedFile(file)) return null;
+    handle = await fs.open(file, "r");
+    const bytes = Buffer.alloc(513);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (!bytesRead || bytesRead === bytes.length) return null;
+    const value = JSON.parse(bytes.toString("utf8", 0, bytesRead).replace(/^\uFEFF/, ""));
+    const version = /^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){3}$/;
+    if (typeof browserId !== "string" || !browserId || value?.browserId !== browserId ||
+        value.available !== true || ![value.runningVersion, value.installedVersion].every(
+      v => typeof v === "string" && version.test(v) && v.split(".").every(n => Number(n) <= 65535))) return null;
+    const running = value.runningVersion.split(".").map(Number);
+    const installed = value.installedVersion.split(".").map(Number);
+    const difference = installed.findIndex((n, i) => n !== running[i]);
+    if (difference < 0 || installed[difference] < running[difference]) return null;
+    return { available: true, runningVersion: value.runningVersion, installedVersion: value.installedVersion };
+  } catch { return null; }
+  finally { await handle?.close(); }
+}
+
 export async function readStudioPreferences(pauseFile) {
   if (!pauseFile) return studioDefaults;
   const file = path.join(path.dirname(pauseFile), "studio-appearance.json");

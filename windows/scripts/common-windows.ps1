@@ -980,6 +980,188 @@ function Get-DreamSkinCodexInstall {
   return $installs[0]
 }
 
+function Get-DreamSkinInstalledCodexUpdate {
+  param([AllowNull()][object]$State, [AllowEmptyCollection()][object[]]$Installs)
+  $running = $null
+  if (-not [version]::TryParse("$($State.codexVersion)", [ref]$running) -or
+      -not $State.codexPackageFamilyName) { return @{ available = $false } }
+  $newest = $null
+  foreach ($install in $Installs) {
+    $version = $null
+    if ("$($install.PackageFamilyName)" -ine "$($State.codexPackageFamilyName)" -or
+        -not [version]::TryParse("$($install.Version)", [ref]$version)) { continue }
+    if ($null -eq $newest -or $version -gt $newest) { $newest = $version }
+  }
+  if ($null -eq $newest -or $newest -le $running) { return @{ available = $false } }
+  return @{ available = $true; runningVersion = $running.ToString(); installedVersion = $newest.ToString() }
+}
+
+function New-DreamSkinUpdaterLogCursor {
+  param([Parameter(Mandatory = $true)][string]$LogRoot, [int]$ProcessId,
+    [string]$Family, [string]$Version)
+  if ($ProcessId -le 0 -or $Family -cnotmatch '^OpenAI\.Codex_[A-Za-z0-9]{13}$' -or
+      $Version -cnotmatch '^\d+(?:\.\d+){3}$') { throw 'Invalid updater log identity.' }
+  $cursor = @{ Root = $LogRoot; Pid = $ProcessId; Family = $Family; Version = $Version
+    Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HasMore = $false }
+  Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
+  return $cursor
+}
+
+function Read-DreamSkinUpdaterLog {
+  param([Parameter(Mandatory = $true)][hashtable]$Cursor, [switch]$Baseline)
+  $now = [DateTimeOffset]::UtcNow
+  if ($Cursor.AttemptAt -and ($now - $Cursor.AttemptAt).TotalHours -gt 24) {
+    $Cursor.Attempt = $null; $Cursor.AttemptAt = $null
+  }
+  $Cursor.HasMore = $false
+  foreach ($day in @((Get-Date).Date.AddDays(-1), (Get-Date).Date)) {
+    $directory = Join-Path $Cursor.Root ($day.ToString('yyyy/MM/dd'))
+    try { Assert-DreamSkinNoReparseComponents -Path $directory } catch { continue }
+    $files = @(Get-ChildItem -LiteralPath $directory -Filter "codex-desktop-*-$($Cursor.Pid)-t0-*.log" -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTimeUtc | Select-Object -Last 32)
+    foreach ($file in $files) {
+      try {
+        Assert-DreamSkinNoReparseComponents -Path $file.FullName
+        $entry = $Cursor.Files[$file.FullName]
+        if (!$entry) {
+          $entry = @{ Offset = 0L; Pending = ''; Creation = $file.CreationTimeUtc }
+          $Cursor.Files[$file.FullName] = $entry
+          if ($Baseline) { $entry.Offset = $file.Length; continue }
+        }
+        if ($entry.Creation -ne $file.CreationTimeUtc -or $file.Length -lt $entry.Offset) {
+          $entry.Offset = 0L; $entry.Pending = ''; $entry.Creation = $file.CreationTimeUtc
+        }
+        if ($Baseline) { $entry.Offset = $file.Length; continue }
+        if ($file.Length -eq $entry.Offset) { continue }
+        $fileStream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+          [void]$fileStream.Seek($entry.Offset, 'Begin')
+          $buffer = New-Object byte[] 262144
+          $count = $fileStream.Read($buffer, 0, $buffer.Length)
+          $entry.Offset += $count
+          if ($fileStream.Length -gt $entry.Offset) { $Cursor.HasMore = $true }
+        } finally { $fileStream.Dispose() }
+        $content = $entry.Pending + [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
+        $lines = $content -split "`n", 0, 'SimpleMatch'
+        $entry.Pending = $lines[-1]
+        if ($entry.Pending.Length -gt 8192) { $entry.Pending = '' }
+        for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+          $line = $lines[$i]
+          if ($line.Length -gt 8192 -or $line -cnotmatch '^([^ ]+) .*\[windows-updater\] Windows update attempt acceptedAtMs=(\d{1,16}) attemptId=([0-9a-f-]{36}) .*family=([^ ]+) from=([^ ]+) .*outcome=([^ ]+) .*trigger=user(?:\s|$)') { continue }
+          $timestampText = $Matches[1]; $acceptedText = $Matches[2]; $id = $Matches[3]
+          $family = $Matches[4]; $version = $Matches[5]; $outcome = $Matches[6]
+          $timestamp = [DateTimeOffset]::MinValue
+          $guid = [guid]::Empty
+          $accepted = 0L
+          if ($family -cne $Cursor.Family -or $version -cne $Cursor.Version -or
+              ![DateTimeOffset]::TryParse($timestampText, [ref]$timestamp) -or
+              $timestamp -lt $Cursor.Started -or ($now - $timestamp).TotalHours -gt 24 -or
+              $timestamp -gt $now.AddSeconds(5) -or ![guid]::TryParseExact($id, 'D', [ref]$guid) -or
+              ![long]::TryParse($acceptedText, [ref]$accepted) -or
+              $accepted -lt $Cursor.Started.ToUnixTimeMilliseconds() -or
+              $accepted -gt $now.AddSeconds(5).ToUnixTimeMilliseconds() -or
+              $accepted -lt $now.AddHours(-24).ToUnixTimeMilliseconds()) { continue }
+          if ($outcome -in @('failed', 'cancelled', 'canceled', 'aborted')) {
+            if ($Cursor.Attempt -ceq $guid.ToString()) { $Cursor.Attempt = $null; $Cursor.AttemptAt = $null }
+            continue
+          }
+          if ($outcome -cne 'accepted') { continue }
+          $Cursor.Attempt = $guid.ToString()
+          $Cursor.AttemptAt = [DateTimeOffset]::FromUnixTimeMilliseconds($accepted)
+        }
+      } catch {
+        # Do not hand off while a log file could not be completely inspected.
+        $Cursor.HasMore = $true
+        continue
+      }
+    }
+  }
+  return $Cursor.Attempt
+}
+
+function Get-DreamSkinUpdateRestartProcess {
+  param([AllowEmptyCollection()][object[]]$Processes, [guid]$AttemptId, [string]$Executable)
+  if ($AttemptId -eq [guid]::Empty -or !$Executable) { return }
+  # A Store relaunch passes precisely the update attempt to the browser process.
+  # Do not take ownership of independently opened windows or forwarded file/URL opens.
+  $expected = '"' + $Executable + '" --codex-update-attempt=' + $AttemptId.ToString('D')
+  $main = @($Processes | Where-Object { !$_.CommandLine -or $_.CommandLine -notmatch '(?:^|\s)--type=\S+' })
+  if ($main.Count -ne 1 -or $main[0].CommandLine -ine $expected -or
+      !(Test-DreamSkinPathEqual -Left $main[0].ExecutablePath -Right $Executable)) { return }
+  return $main[0]
+}
+
+function Test-DreamSkinUpdateSessionCurrent {
+  param([string]$Root, [object]$Original)
+  if (Test-DreamSkinPaused -StateRoot $Root) { return $false }
+  $current = Read-DreamSkinState -Path (Join-Path $Root 'state.json')
+  return [bool]($current -and $current.browserId -ceq $Original.browserId -and
+    $current.injectorStartedAt -ceq $Original.injectorStartedAt -and
+    $current.managedCodexStartedAt -ceq $Original.managedCodexStartedAt -and
+    $current.managedCodexPid -eq $Original.managedCodexPid)
+}
+
+function Invoke-DreamSkinUpdateReopen {
+  param([object]$State, [string]$Root, [guid]$AttemptId, [DateTimeOffset]$AcceptedAt, [string]$Launcher)
+  $until = [DateTime]::UtcNow.AddMinutes(3)
+  $quietSince = $null
+  $hiddenSince = $null
+  $closeRequested = $false
+  do {
+    if (!(Test-DreamSkinUpdateSessionCurrent -Root $root -Original $state)) { break }
+    $installs = @(Get-DreamSkinRegisteredCodexInstalls)
+    $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs $installs
+    if ($update.available) {
+      $newCodex = $installs | Where-Object { $_.PackageFamilyName -ceq $state.codexPackageFamilyName -and
+        "$($_.Version)" -ceq "$($update.installedVersion)" } | Select-Object -First 1
+      if ($newCodex) {
+        $processes = @(Get-DreamSkinCodexProcesses -Codex $newCodex)
+        $ready = $false
+        if ($processes.Count -eq 0) {
+          # Give Windows time to launch the replacement before starting a second window.
+          if (!$quietSince) { $quietSince = [DateTime]::UtcNow }
+          $ready = $closeRequested -or ([DateTime]::UtcNow - $quietSince).TotalSeconds -ge 15
+        } else {
+          $quietSince = $null
+          $replacement = Get-DreamSkinUpdateRestartProcess -Processes $processes -AttemptId $attemptId -Executable $newCodex.Executable
+          if ($replacement) {
+            $target = Get-Process -Id $replacement.ProcessId -ErrorAction SilentlyContinue
+            if ($target) {
+              try {
+                $created = $target.StartTime.ToUniversalTime()
+                if (!$replacement.CreationDate -or
+                    [Math]::Abs(($created - $replacement.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1 -or
+                    $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+                    $created -lt $AcceptedAt.UtcDateTime.AddSeconds(-1) -or
+                    !(Test-DreamSkinPathEqual -Left $target.Path -Right $newCodex.Executable)) { break }
+                if ($target.MainWindowHandle -eq [IntPtr]::Zero) {
+                  if (!$hiddenSince) { $hiddenSince = [DateTime]::UtcNow }
+                  $ready = $closeRequested -or ([DateTime]::UtcNow - $hiddenSince).TotalSeconds -ge 8
+                } elseif (!$closeRequested) {
+                  # The user already chose Install and restart in the old window.
+                  # Respect application vetoes and tray preferences.
+                  $hiddenSince = $null
+                  $closeRequested = $target.CloseMainWindow()
+                  if (!$closeRequested) { break }
+                  [void]$target.WaitForExit(1500)
+                }
+              } finally { $target.Dispose() }
+            }
+          }
+        }
+        if ($ready) {
+          $arguments = @('-NoProfile','-NonInteractive','-File',$Launcher,'-RequireUnpaused',
+            '-OperationLockTimeoutMilliseconds','10000','-UpdateFromBrowser',"$($state.browserId)",
+            '-UpdateAttempt',"$attemptId",'-ProfilePath',"$($state.profilePath)")
+          Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList (ConvertTo-DreamSkinArgumentLine -Arguments $arguments)
+          break
+        }
+      }
+    }
+    Start-Sleep -Seconds 2
+  } while ([DateTime]::UtcNow -lt $until)
+}
+
 function Initialize-DreamSkinPackageLauncher {
   if ('CodexDreamSkin.PackageLauncher' -as [type]) { return }
   Add-Type -TypeDefinition @'
@@ -1277,6 +1459,53 @@ namespace CodexDreamSkin {
   } finally { $process.Dispose() }
 }
 
+function Get-DreamSkinVerifiedExecutionAlias {
+  param([Parameter(Mandatory = $true)][object]$Codex)
+  Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
+  if ("$($Codex.PackageFamilyName)" -cnotmatch '^OpenAI\.Codex_[A-Za-z0-9]{13}$') { return $null }
+  $directory = Join-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps') "$($Codex.PackageFamilyName)"
+  $alias = Join-Path $directory 'chatgpt-desktop.exe'
+  try {
+    Assert-DreamSkinNoReparseComponents -Path $directory
+    if (-not ('CodexDreamSkin.ExecutionAlias' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+namespace CodexDreamSkin {
+  public static class ExecutionAlias {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security,
+      uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr input, uint inputLength,
+      byte[] output, uint outputLength, out uint bytes, IntPtr overlapped);
+    public static bool Matches(string path, string family, string appId, string executable) {
+      using (var handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+        if (handle.IsInvalid) return false;
+        var data = new byte[16384];
+        uint bytes;
+        if (!DeviceIoControl(handle, 0x000900A8, IntPtr.Zero, 0, data, (uint)data.Length, out bytes, IntPtr.Zero)
+            || bytes < 14 || BitConverter.ToUInt32(data, 0) != 0x8000001B) return false;
+        int length = BitConverter.ToUInt16(data, 4);
+        if (length < 6 || length + 8 > bytes || BitConverter.ToUInt32(data, 8) != 3 || (length - 4) % 2 != 0) return false;
+        var parts = Encoding.Unicode.GetString(data, 12, length - 4).Split('\0');
+        return parts.Length >= 4 && parts[0] == family && parts[1] == appId &&
+          String.Equals(Path.GetFullPath(parts[2]), Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase);
+      }
+    }
+  }
+}
+'@
+    }
+    if ([CodexDreamSkin.ExecutionAlias]::Matches($alias, "$($Codex.PackageFamilyName)",
+        "$($Codex.AppUserModelId)", "$($Codex.Executable)")) { return $alias }
+  } catch { return $null }
+  return $null
+}
+
 function Start-DreamSkinCodexDirect {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,
@@ -1284,8 +1513,19 @@ function Start-DreamSkinCodexDirect {
   )
   Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
   $argumentLine = ConvertTo-DreamSkinArgumentLine -Arguments $Arguments
-  $process = Start-Process -FilePath "$($Codex.Executable)" -ArgumentList $argumentLine `
-    -PassThru -ErrorAction Stop
+  $launchPath = Get-DreamSkinVerifiedExecutionAlias -Codex $Codex
+  if ($launchPath) {
+    # Launch through the package's executable alias with CreateProcess. Shell
+    # activation can reinterpret Electron arguments as URLs instead.
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $launchPath
+    $startInfo.Arguments = $argumentLine
+    $startInfo.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($startInfo)
+  } else {
+    $process = Start-Process -FilePath "$($Codex.Executable)" -ArgumentList $argumentLine `
+      -PassThru -ErrorAction Stop
+  }
   try {
     if ($process.Id -le 0) { throw 'Windows did not return a Codex process ID after direct launch.' }
     return $process.Id

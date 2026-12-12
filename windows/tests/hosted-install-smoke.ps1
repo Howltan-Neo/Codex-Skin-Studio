@@ -1,5 +1,5 @@
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$SetupPath)
+﻿[CmdletBinding()]
+param([Parameter(Mandatory)][string]$SetupPath, [switch]$Fresh)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
@@ -11,8 +11,32 @@ $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Cod
 $engine = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\engine'
 if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'An installation already exists on the runner.' }
 
+function Measure-Tray([string]$binary, [string]$label) {
+  $probe = Start-Process -FilePath $binary -ArgumentList '--minimized' -PassThru -WindowStyle Hidden
+  try {
+    Start-Sleep -Seconds 5
+    $probe.Refresh()
+    if ($probe.HasExited) { throw "Tray start failed ($label, exit $($probe.ExitCode))." }
+    $values = @(1..4 | ForEach-Object {
+      $counter = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter ("IDProcess=" + $probe.Id)
+      if ($counter) { [long]$counter.WorkingSetPrivate }
+      Start-Sleep -Milliseconds 500
+    })
+    if ($values.Count -eq 4) {
+      $peak = ($values | Measure-Object -Maximum).Maximum
+      Write-Host ("STUDIO_TRAY " + (@{ label=$label; samples=$values; privateWorkingSetBytes=$values[-1]; peakBytes=$peak } | ConvertTo-Json -Compress))
+    }
+  } finally {
+    if (!$probe.HasExited) {
+      Stop-Process -InputObject $probe
+      if (!$probe.WaitForExit(10000)) { throw 'Tray sample did not end.' }
+    }
+    $probe.Dispose()
+  }
+}
+
 function Invoke-SmokeProcess([string]$File, [string[]]$Arguments) {
-  $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
+  $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -WindowStyle Hidden
   if (-not $process.WaitForExit(180000)) { throw "Timed out waiting for $([IO.Path]::GetFileName($File))" }
   return $process.ExitCode
 }
@@ -27,17 +51,76 @@ if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue
   $hostPackage = Get-OfficialHost
 }
 
-$installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+$state = Split-Path $engine -Parent
+if ($hostPackage -and !$Fresh) {
+  $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
+  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.2/CodexSkinStudio-Setup-v1.9.2.exe' -OutFile $previous
+  if ((Get-FileHash $previous).Hash -ne '892139c328686bd87eaf288e263e50610a1ff7a1c4847365eaef46dc1271440a') { throw 'Prior release checksum mismatch.' }
+  if ((Invoke-SmokeProcess $previous @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"")) -ne 0) { throw 'Prior public release did not install.' }
+  $state = Split-Path $engine -Parent
+  Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') 'public-installed'
+  $settings = Join-Path $state 'manager-settings.json'
+  $fixtureDir = Join-Path $env:RUNNER_TEMP 'upgrade-wallpapers'
+  [void][IO.Directory]::CreateDirectory($fixtureDir)
+  @{ LibraryPath = $fixtureDir } | ConvertTo-Json | Set-Content $settings -Encoding utf8
+  $active = Join-Path $state 'active-theme/theme.json'
+  $theme = Get-Content $active -Raw | ConvertFrom-Json
+  $theme.id = 'upgrade-fixture'
+  $theme.name = 'Upgrade fixture'
+  $theme | ConvertTo-Json -Depth 75 | Set-Content $active -Encoding utf8
+  $saved = Join-Path $state 'themes/upgrade-fixture'
+  Copy-Item (Split-Path $active -Parent) $saved -Recurse
+  $savedTheme = Join-Path $saved 'theme.json'
+  $archived = Get-ChildItem (Join-Path $state 'images') -File | Select-Object -First 1
+  $oldNode = Join-Path $state 'manager-runtime/1.9.2/node/node.exe'
+  [void][IO.Directory]::CreateDirectory((Split-Path $oldNode -Parent))
+  Copy-Item (Join-Path $engine 'runtime/node/node.exe') $oldNode -Force
+  if (!$archived) { throw 'Expected installed image.' }
+  $imageHash = (Get-FileHash $archived.FullName).Hash
+  $initialTheme = (Get-FileHash $active).Hash
+  $initialSettings = (Get-FileHash $settings).Hash
+}
+$rule = 'Studio offline setup ' + [Guid]::NewGuid().ToString('N')
+# Only the test guest and the two setup entrypoints are affected. The runner
+# keeps its connection and the Store host has already been installed.
+$programs = @($setup.FullName, "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe")
+try {
+  foreach ($program in $programs) {
+    New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Program $program | Out-Null
+  }
+  $installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+} finally {
+  Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+}
 if (-not $hostPackage) {
   if ($installResult -eq 0 -or (Test-Path $app)) { throw 'Setup unexpectedly installed without the official desktop client.' }
   throw "Setup returned $installResult on a clean runner without the required Microsoft Store client. Positive install, launch and uninstall remain unverified."
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
+if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
+if (!$Fresh) { Write-Host 'PASS: prior public v1.9.2 to candidate retained manager settings and active theme.' }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
 }
+function Measure-StudioFiles {
+  $owned = @(Get-ChildItem -LiteralPath $app,$state -File -Recurse)
+  $nodes = @($owned | Where-Object Name -eq 'node.exe')
+  $themeworkers = @($owned | Where-Object Name -eq 'DreamSkin.ThemeManager.exe')
+  if ($nodes.Count -ne 1 -or $themeworkers.Count -ne 1 -or
+      $nodes[0].FullName -ine (Join-Path $engine 'runtime/node/node.exe') -or
+      $themeworkers[0].FullName -ine (Join-Path $engine 'assets/theme-manager/DreamSkin.ThemeManager.exe')) {
+    throw "Expected a single Node and ThemeManager ($($nodes.Count) and $($themeworkers.Count) found)."
+  }
+  $bytes = ($owned | Measure-Object Length -Sum).Sum
+  Write-Host ("STUDIO_FILES " + (@{ setupBytes=$setup.Length; installedBytes=$bytes; nodeBytes=$nodes[0].Length; themeManagerBytes=$themeworkers[0].Length; managerBytes=(Get-Item $manager).Length } | ConvertTo-Json -Compress))
+}
+Measure-StudioFiles
 if ((Invoke-SmokeProcess $manager @('--self-test')) -ne 0) { throw 'Installed manager self-test failed.' }
+Measure-Tray $manager 'shared-runtime'
+$repairFile = Join-Path $engine 'assets/theme-preferences.mjs'
+$expectedRepairHash = (Get-FileHash $repairFile).Hash
+Remove-Item -LiteralPath $repairFile
 if (-not (Test-Path -LiteralPath $desktopLink -PathType Leaf)) { throw 'No desktop shortcut was installed.' }
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopLink)
 if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconLocation.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -51,10 +134,19 @@ do {
     Where-Object { $_.Path -eq $manager -and $_.MainWindowTitle -eq 'Codex Skin Studio' } | Select-Object -First 1
 } until ($studio -or [DateTime]::UtcNow -ge $deadline)
 if (-not $studio) { throw 'The desktop shortcut did not open the installed manager window.' }
-Stop-Process -Id $studio.Id
-$studio.WaitForExit(10000) | Out-Null
+if ((Get-FileHash $repairFile).Hash -ne $expectedRepairHash) { throw 'Shortcut failed to restore a missing engine asset.' }
+Write-Host 'PASS: desktop shortcut repaired a missing lightweight file.'
+Start-Sleep -Seconds 3
+$studio.Refresh()
+$counter=Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object IDProcess -eq $studio.Id | Select-Object -First 1
+if ($counter) { Write-Host "STUDIO_VISIBLE_PRIVATE_WORKING_SET_BYTES $($counter.WorkingSetPrivate)" }
+Measure-StudioFiles
 $uninstaller = @(Get-ChildItem -LiteralPath $app -Filter 'unins*.exe')
 if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
 if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
+$studio.Refresh()
+if (!$studio.HasExited) { throw 'Uninstall did not close its installed manager normally.' }
 if ((Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
+if (!$Fresh -and ((Get-FileHash $savedTheme).Hash -ne $initialTheme -or (Get-FileHash $archived.FullName).Hash -ne $imageHash)) { throw 'Uninstall changed saved theme or archived image.' }
+if (!$Fresh) { Write-Host 'PASS: uninstall preserved saved theme and image.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."
