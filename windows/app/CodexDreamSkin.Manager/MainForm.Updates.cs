@@ -4,7 +4,8 @@ namespace CodexDreamSkin.Manager;
 
 internal sealed partial class MainForm
 {
-  private readonly StudioReleaseClient _releaseClient = new();
+  private readonly Lazy<StudioReleaseClient> _releaseClient = new(() => new StudioReleaseClient());
+  private long? _releaseCheckedAt;
   private readonly ActionButton _releaseButton = new(ActionGlyph.Refresh);
   private readonly System.Windows.Forms.Timer _releaseTimer = new();
   private Task<StudioRelease?>? _releaseCheck;
@@ -14,11 +15,12 @@ internal sealed partial class MainForm
 
   private void ConfigureReleaseButton(TableLayoutPanel toolbar)
   {
-    _releaseButton.Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
+    toolbar.ColumnCount = 5;
+    toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 188));
+    _releaseButton.Dock = DockStyle.Fill;
     _releaseButton.Margin = new Padding(2);
-    _releaseButton.Width = 196;
     _releaseButton.Click += (_, _) => ShowReleaseWindow();
-    toolbar.Controls.Add(_releaseButton, 3, 0);
+    toolbar.Controls.Add(_releaseButton, 4, 0);
     PaintReleaseButton();
   }
 
@@ -38,15 +40,24 @@ internal sealed partial class MainForm
 
   private void StartReleaseChecks()
   {
-    // Give Setup time to release the downloaded executable after it reopens Studio.
-    _ = Task.Delay(TimeSpan.FromSeconds(10), _lifetime.Token)
-      .ContinueWith(_ => StudioUpdateInstaller.CleanCompleted(), CancellationToken.None,
-        TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
-    _releaseTimer.Interval = 5000;
+    // Let first paint, gallery and managed Codex startup take priority.
+    var cleanupPending = true;
+    _releaseTimer.Interval = 20_000;
     _releaseTimer.Tick += async (_, _) =>
     {
       _releaseTimer.Stop();
       if (_disposed || _installingRelease) return;
+      if (_busy || _draggingWindow || _editingCrop || _releaseWindow is not null)
+      {
+        _releaseTimer.Interval = 30_000;
+        _releaseTimer.Start();
+        return;
+      }
+      if (cleanupPending)
+      {
+        cleanupPending = false;
+        _ = Task.Run(StudioUpdateInstaller.CleanCompleted, _lifetime.Token);
+      }
       var retry = false;
       try { await CheckStudioAsync(); }
       catch (Exception) { retry = true; } // A background failure should not interrupt a working session.
@@ -57,9 +68,11 @@ internal sealed partial class MainForm
     _releaseTimer.Start();
   }
 
-  private Task<StudioRelease?> CheckStudioAsync()
+  private Task<StudioRelease?> CheckStudioAsync(bool force = false)
   {
     if (_releaseCheck is { IsCompleted: false }) return _releaseCheck;
+    if (!force && _releaseCheckedAt is long last && Environment.TickCount64 - last < 300_000)
+      return Task.FromResult(_availableRelease);
     return _releaseCheck = RefreshReleaseAsync();
   }
 
@@ -67,9 +80,11 @@ internal sealed partial class MainForm
   {
     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     timeout.CancelAfter(TimeSpan.FromSeconds(45));
-    var latest = await _releaseClient.CheckAsync(StudioUpdateInstaller.Current, timeout.Token);
+    var token = timeout.Token;
+    var latest = await Task.Run(() => _releaseClient.Value.CheckAsync(StudioUpdateInstaller.Current, token), token);
     if (!_disposed)
     {
+      _releaseCheckedAt = Environment.TickCount64;
       _availableRelease = latest;
       PaintReleaseButton();
     }
@@ -80,7 +95,14 @@ internal sealed partial class MainForm
   {
     if (_installingRelease || _disposed) return;
     if (_releaseWindow != null) { _releaseWindow.Activate(); return; }
-    using var dialog = new StudioUpdateDialog(_releaseClient, CheckStudioAsync, _availableRelease,
+    var initial = true;
+    Task<StudioRelease?> CheckForDialog()
+    {
+      var force = !initial;
+      initial = false;
+      return CheckStudioAsync(force);
+    }
+    using var dialog = new StudioUpdateDialog(_releaseClient.Value, CheckForDialog, _availableRelease,
       () => !_editingCrop && !_busy && !_disposed, _lifetime.Token);
     _releaseWindow = dialog;
     try { dialog.ShowDialog(this); }

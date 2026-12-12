@@ -174,13 +174,6 @@ internal sealed partial class MainForm : Form
       _workspace ??= new WallpaperWorkspace(_service, _rotation,
         SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex, CanExitForUninstall, TryExitForUninstall);
       _rotation.ListsChanged += RefreshStatus;
-      _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var autoStartEnabled);
-      _autoStartItem.Checked = autoStartEnabled;
-      if (!_autoStartItem.Enabled)
-      {
-        _autoStartItem.Text = "开机启动管理器不可用";
-        _autoStartItem.ToolTipText = "Windows 限制了对启动项的读取。可以照常打开并使用 Studio。";
-      }
       RefreshStatus();
       _statusTimer.Start();
       StartReleaseChecks();
@@ -228,6 +221,7 @@ internal sealed partial class MainForm : Form
       _disposed = true;
       _lifetime.Cancel();
       _releaseTimer.Dispose();
+      if (_releaseClient.IsValueCreated) _releaseClient.Value.Dispose();
       Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
       _libraryLoad?.Cancel();
       CancelSelectionPreview();
@@ -403,6 +397,13 @@ internal sealed partial class MainForm : Form
     ConfigureButton(libraryOptions, "更多设置", false);
     _managementMenu.Items.Add("更换壁纸库", null, async (_, _) => await ChooseLibraryAsync());
     _managementMenu.Items.Add("打开壁纸库文件夹", null, async (_, _) => await OpenLibraryFolderAsync());
+    _managementMenu.Opening += (_, _) =>
+    {
+      _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var enabled);
+      _autoStartItem.Checked = enabled;
+      _autoStartItem.Text = _autoStartItem.Enabled ? "开机启动管理器" : "开机启动管理器不可用";
+      _autoStartItem.ToolTipText = _autoStartItem.Enabled ? string.Empty : "Windows 限制了对启动项的读取。可以照常打开并使用 Studio。";
+    };
     _managementMenu.Items.Add(_autoStartItem);
     _managementMenu.Items.Add("检查 Studio 更新", null, (_, _) => ShowReleaseWindow());
     _managementMenu.Items.Add(new ToolStripSeparator());
@@ -570,6 +571,7 @@ internal sealed partial class MainForm : Form
         toolbar.ColumnStyles[0].Width = Px(compact ? 48 : 157);
         toolbar.ColumnStyles[1].Width = Px(compact ? 48 : 112);
         toolbar.ColumnStyles[2].Width = Px(compact ? 48 : 115);
+        toolbar.ColumnStyles[4].Width = Px(188);
       }
       finally { toolbar.ResumeLayout(true); rail.ResumeLayout(true); rootPane.ResumeLayout(true); }
     }

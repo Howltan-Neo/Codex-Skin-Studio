@@ -219,7 +219,7 @@ internal sealed class StudioUpdateDialog : Form
     if (_release is not { } release)
     {
       _title.Text = "已是最新版本";
-      _detail.Text = $"v{current}    ·    刚刚检查";
+      _detail.Text = $"当前版本  v{current}";
       _notes.SetContent(ReadCurrentNotes());
       _status.Text = "每 6 小时自动检查更新。";
       _apply.Text = "重新检查";

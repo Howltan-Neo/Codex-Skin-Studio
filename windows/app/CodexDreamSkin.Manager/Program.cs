@@ -73,9 +73,13 @@ internal static class Program
     try
     {
       var runtime = new RuntimeProvisioner();
-      runtime.EnsureExtracted();
-
+      // Prepare local UI resources while validating files. Do not start a service
+      // or expose any controls until the runtime has passed validation.
+      var validation = Task.Run(runtime.EnsureExtracted);
       var settings = new SettingsStore();
+      _ = StudioTypography.Body;
+      _ = StudioTheme.Current;
+      validation.GetAwaiter().GetResult();
       var service = new DreamSkinService(runtime);
       var minimized = args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
       var window = new MainForm(service, settings, minimized);

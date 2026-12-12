@@ -898,18 +898,18 @@ function Get-DreamSkinValidatedNodeRuntime {
     throw "Node.js runtime does not exist: $candidate"
   }
   Assert-DreamSkinTrustedNodeImage -Path $candidate
-  $versionProbe = Invoke-DreamSkinNative -FilePath $candidate -ArgumentList @('-p', 'process.versions.node') -DiscardStderr
-  $version = ($versionProbe.Output -join '').Trim()
-  if ($versionProbe.ExitCode -ne 0 -or -not $version) { throw 'The Node.js runtime could not be validated.' }
   # Windows PowerShell 5.1 decodes redirected native stdout through the active
   # console code page. Node writes UTF-8, so a non-ASCII temporary path can be
   # corrupted before Test-Path sees it. Keep the transport ASCII-only and
   # decode the original UTF-8 bytes explicitly; never fall back to the
   # candidate when the identity probe is invalid.
   $pathProbe = Invoke-DreamSkinNative -FilePath $candidate -ArgumentList @(
-    '-e', "process.stdout.write(Buffer.from(process.execPath, 'utf8').toString('base64'))"
+    '-e', "process.stdout.write(process.versions.node + '|' + Buffer.from(process.execPath, 'utf8').toString('base64'))"
   ) -DiscardStderr
-  $encodedRuntimePath = ($pathProbe.Output -join '').Trim()
+  $probeOutput = ($pathProbe.Output -join '').Trim() -split '\|', 2
+  $version = if ($probeOutput.Count -eq 2) { $probeOutput[0] } else { '' }
+  $encodedRuntimePath = if ($probeOutput.Count -eq 2) { $probeOutput[1] } else { '' }
+  if ($pathProbe.ExitCode -ne 0 -or -not $version) { throw 'The Node.js runtime could not be validated.' }
   $runtimePath = ''
   if ($pathProbe.ExitCode -eq 0 -and $encodedRuntimePath) {
     try {
@@ -1795,10 +1795,63 @@ function Get-DreamSkinCdpBrowserIdentity {
 
 function Get-DreamSkinPortListeners {
   param([int]$Port)
-  if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) {
-    throw 'Get-NetTCPConnection is required to verify CDP listener ownership.'
+  # Keep every ownership check live. The NetTCPIP provider can take close to a
+  # second per call, even when verifying the same local endpoint twice.
+  if (-not $script:DreamSkinListenerFallback) {
+    try {
+      if (-not ('DreamSkin.LocalOwner' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Runtime.InteropServices;
+namespace DreamSkin {
+  public sealed class LocalOwner {
+    public string LocalAddress { get; private set; }
+    public uint OwningProcess { get; private set; }
+    [DllImport("iphlpapi.dll", ExactSpelling=true)]
+    private static extern uint GetExtendedTcpTable([Out] byte[] buffer, ref int bytes,
+      bool sorted, int family, int table, uint reserved);
+    public static LocalOwner[] ForPort(int port) {
+      var matches = new List<LocalOwner>();
+      Read(matches, port, false);
+      Read(matches, port, true);
+      return matches.ToArray();
+    }
+    private static void Read(List<LocalOwner> matches, int port, bool v6) {
+      // MIB_TCPROW_OWNER_PID / MIB_TCP6ROW_OWNER_PID. TCP ports are network order.
+      int stride = v6 ? 56 : 24, family = v6 ? 23 : 2, size = 4096;
+      for (int attempt=0; attempt<4 && size>=4 && size<=4194304; attempt++) {
+        byte[] rows = new byte[size];
+        uint result = GetExtendedTcpTable(rows, ref size, false, family, 3, 0);
+        if (result == 122) continue; // Table grew between calls.
+        if (result != 0 || size<4 || size>rows.Length) break;
+        int count = BitConverter.ToInt32(rows, 0);
+        if (count<0 || count>(size-4)/stride) break;
+        for (int i=0; i<count; i++) {
+          int start = 4 + i*stride, p = start + (v6 ? 20 : 8);
+          if (rows[p]*256 + rows[p+1] != port) continue;
+          byte[] address = new byte[v6 ? 16 : 4];
+          Buffer.BlockCopy(rows, start + (v6 ? 0 : 4), address, 0, address.Length);
+          IPAddress ip = v6 ? new IPAddress(address, BitConverter.ToUInt32(rows,start+16)) : new IPAddress(address);
+          matches.Add(new LocalOwner { LocalAddress = ip.ToString(),
+            OwningProcess = BitConverter.ToUInt32(rows,start+stride-4) });
+        }
+        return;
+      }
+      throw new InvalidOperationException("Local listener ownership unavailable.");
+    }
   }
-  return @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+}
+'@
+      }
+      return [DreamSkin.LocalOwner]::ForPort($Port)
+    } catch {
+      $script:DreamSkinListenerFallback = $true
+    }
+  }
+  # A failed query must never be interpreted as an unused port.
+  return @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq $Port })
 }
 
 function Test-DreamSkinPortAvailable {

@@ -11,7 +11,7 @@ namespace CodexDreamSkin.Manager;
 
 internal sealed record StudioRelease(Version Version, string Notes, long Size, string Sha256);
 
-internal sealed class StudioReleaseClient
+internal sealed class StudioReleaseClient : IDisposable
 {
   private const string Repository = "Howltan-Neo/Codex-Skin-Studio";
   private const long MaximumInstaller = 512L * 1024 * 1024;
@@ -19,7 +19,13 @@ internal sealed class StudioReleaseClient
   private static readonly Regex Digest = new(@"^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant);
   private readonly HttpClient client;
 
-  public StudioReleaseClient() : this(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }) { }
+  public StudioReleaseClient() : this(new SocketsHttpHandler
+  {
+    AllowAutoRedirect = false, UseCookies = false, Credentials = null,
+    PooledConnectionIdleTimeout = TimeSpan.FromSeconds(20), MaxConnectionsPerServer = 2
+  }) { }
+
+  public void Dispose() => client.Dispose();
 
   internal StudioReleaseClient(HttpMessageHandler handler)
   {

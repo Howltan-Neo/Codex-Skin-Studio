@@ -1172,6 +1172,19 @@ function Get-DreamSkinActiveThemeAppearance {
   return 'auto'
 }
 
+function Copy-DreamSkinPresetIfChanged {
+  param([string]$Source, [string]$Destination)
+  Assert-DreamSkinNoReparseComponents -Path $Source
+  Assert-DreamSkinNoReparseComponents -Path $Destination
+  $sourceFile = Get-Item -LiteralPath $Source -ErrorAction Stop
+  $destinationFile = Get-Item -LiteralPath $Destination -ErrorAction SilentlyContinue
+  if ($destinationFile -and !$destinationFile.PSIsContainer -and $sourceFile.Length -eq $destinationFile.Length -and
+      (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -ceq
+      (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash) { return }
+  Copy-Item -LiteralPath $Source -Destination $Destination -Force
+  Assert-DreamSkinNoReparseComponents -Path $Destination
+}
+
 function Initialize-DreamSkinThemeStore {
   param(
     [Parameter(Mandatory = $true)][string]$SkillRoot,
@@ -1183,8 +1196,11 @@ function Initialize-DreamSkinThemeStore {
   }
   Invoke-DreamSkinThemeReplacementRecovery -Paths $paths
   $assetRoot = Join-Path $SkillRoot 'assets'
-  $bundledTheme = Read-DreamSkinTheme -ThemeDirectory $assetRoot
+  $bundledTheme = Read-DreamSkinTheme -ThemeDirectory $assetRoot -SkipImageMetadata
   $assetImage = $bundledTheme.ImagePath
+  # Validate the source while holding its file open. A byte-identical staged
+  # image with the same extension can reuse this decode within this operation.
+  $assetDigest = Get-DreamSkinImageDigest -Path $assetImage -ValidateImage
   $assetImageName = [System.IO.Path]::GetFileName($assetImage)
   $bundledPresetId = "$($bundledTheme.Theme.id)"
   if ($bundledPresetId -cnotmatch '^preset-[A-Za-z0-9_-]{1,72}$') {
@@ -1216,16 +1232,17 @@ function Initialize-DreamSkinThemeStore {
   $presetTheme = Join-Path $presetDirectory 'theme.json'
   Assert-DreamSkinNoReparseComponents -Path $presetDirectory
   Assert-DreamSkinNoReparseComponents -Path $presetTheme
-  # Refresh the saved copy on every run (matching macOS seeding) so preset
-  # metadata upgrades — e.g. the #183 appearance pin — reach existing installs.
+  # Refresh changed preset content so bundled upgrades reach existing installs.
   Ensure-DreamSkinManagedDirectory -Path $presetDirectory -Root $paths.Root
   $presetImage = Join-Path $presetDirectory $assetImageName
   Assert-DreamSkinNoReparseComponents -Path $presetImage
-  Copy-Item -LiteralPath $assetImage -Destination $presetImage -Force
+  Copy-DreamSkinPresetIfChanged -Source $assetImage -Destination $presetImage
   Assert-DreamSkinNoReparseComponents -Path $presetImage
-  Assert-DreamSkinImageFile -Path $presetImage
+  if ((Get-DreamSkinImageDigest -Path $presetImage -ValidateImage) -cne $assetDigest) {
+    throw 'The bundled theme image changed during staging.'
+  }
   Assert-DreamSkinNoReparseComponents -Path $presetTheme
-  Copy-Item -LiteralPath (Join-Path $assetRoot 'theme.json') -Destination $presetTheme -Force
+  Copy-DreamSkinPresetIfChanged -Source (Join-Path $assetRoot 'theme.json') -Destination $presetTheme
   # Bundled Gothic Void Crusade (same pack as macOS presets/).
   $gothicSource = Join-Path $SkillRoot 'presets\preset-gothic-void-crusade'
   $gothicDirectory = Join-Path $paths.Saved 'preset-gothic-void-crusade'
@@ -1239,12 +1256,14 @@ function Initialize-DreamSkinThemeStore {
     Ensure-DreamSkinManagedDirectory -Path $gothicDirectory -Root $paths.Root
     $gothicImage = Join-Path $gothicDirectory 'background.jpg'
     Assert-DreamSkinNoReparseComponents -Path $gothicImage
-    Assert-DreamSkinImageFile -Path $gothicSourceImage
-    Copy-Item -LiteralPath $gothicSourceImage -Destination $gothicImage -Force
+    $gothicDigest = Get-DreamSkinImageDigest -Path $gothicSourceImage -ValidateImage
+    Copy-DreamSkinPresetIfChanged -Source $gothicSourceImage -Destination $gothicImage
     Assert-DreamSkinNoReparseComponents -Path $gothicImage
-    Assert-DreamSkinImageFile -Path $gothicImage
+    if ((Get-DreamSkinImageDigest -Path $gothicImage -ValidateImage) -cne $gothicDigest) {
+      throw 'The second bundled theme image changed during staging.'
+    }
     Assert-DreamSkinNoReparseComponents -Path $gothicTheme
-    Copy-Item -LiteralPath $gothicSourceTheme -Destination $gothicTheme -Force
+    Copy-DreamSkinPresetIfChanged -Source $gothicSourceTheme -Destination $gothicTheme
   }
   # Refresh the staged active copy of official presets too; otherwise metadata
   # staged by an older engine (e.g. pre-#183 appearance "auto") keeps steering

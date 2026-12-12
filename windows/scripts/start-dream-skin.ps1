@@ -434,8 +434,7 @@ try {
       '--pause-file', $themePaths.PauseFile)
     $daemon = Start-DreamSkinDetachedNodeDaemon -NodePath $node.Path -ArgumentList $injectorArgs `
       -StdoutPath $StdoutPath -StderrPath $StderrPath
-    Start-Sleep -Milliseconds 500
-    if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
+    if ($daemon.WaitForExit(100)) { throw "The injector exited during startup. See $StderrPath" }
 
     $injectorStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $daemon.Id
     if (-not $injectorStartedAt) { throw 'The injector process identity could not be recorded safely.' }
@@ -469,6 +468,7 @@ try {
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
     $verifyDeadline = (Get-Date).AddSeconds(90)
+    $retryDelay = 250
     $forceInjectedAfterVerifyFailure = $false
     while ($true) {
       $verify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
@@ -476,6 +476,7 @@ try {
         '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
         '--timeout-ms', '30000')
       Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (($verify.Output -join "`r`n") + "`r`n")
+      if ($daemon.HasExited) { throw "The injector exited during verification. See $StderrPath" }
       if ($verify.ExitCode -eq 0) { break }
       # A verify can fail while the theme is demonstrably on screen: the
       # renderer reports the document visible, the viewport sized and the shell
@@ -503,11 +504,13 @@ try {
         if (Test-DreamSkinRenderedVerificationOutput -Output $once.Output) {
           $skinLooksRendered = $true
         }
+        if ($daemon.HasExited) { throw "The injector exited during reapplication. See $StderrPath" }
         if ($once.ExitCode -eq 0) { break }
       }
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
       if ((Get-Date) -ge $verifyDeadline) { throw "Dream Skin verification failed. See $VerifyPath" }
-      Start-Sleep -Seconds 3
+      Start-Sleep -Milliseconds $retryDelay
+      $retryDelay = [Math]::Min(3000, $retryDelay * 2)
     }
     try {
       [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)

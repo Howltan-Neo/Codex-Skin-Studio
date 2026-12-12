@@ -9,6 +9,24 @@ $Root = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'theme-manager-maintenance.tests.ps1')
 & (Join-Path $PSScriptRoot 'codex-home.tests.ps1')
 
+# A fresh listener snapshot is required on both sides of every session check.
+$loopbacks = @([Net.IPAddress]::Loopback)
+if ([Net.Sockets.Socket]::OSSupportsIPv6) { $loopbacks += [Net.IPAddress]::IPv6Loopback }
+foreach ($loopback in $loopbacks) {
+  $localListener = [Net.Sockets.TcpListener]::new($loopback, 0)
+  try {
+    $localListener.Start()
+    $localPort = $localListener.LocalEndpoint.Port
+    $owners = @(Get-DreamSkinPortListeners -Port $localPort)
+    if (!($owners | Where-Object { $_.OwningProcess -eq $PID -and $_.LocalAddress -eq $loopback.ToString() })) {
+      throw 'The current process loopback listener owner was not recognized.'
+    }
+  } finally { $localListener.Stop() }
+  if (Get-DreamSkinPortListeners -Port $localPort | Where-Object { $_.OwningProcess -eq $PID }) {
+    throw 'Listener ownership was reused after the listener closed.'
+  }
+}
+
 if ((Resolve-DreamSkinLanguage -Language 'zh-CN') -cne 'zh-CN' -or
   (Resolve-DreamSkinLanguage -Language 'en-US') -cne 'en-US') {
   throw 'Explicit Windows language overrides did not resolve deterministically.'
@@ -163,6 +181,7 @@ try {
     if ($_.Exception.Message -notmatch 'invalid data') { throw }
   }
   $realNativeInvoker = (Get-Command Invoke-DreamSkinNative -CommandType Function).ScriptBlock
+  $script:nodeProbeCount = 0
   try {
     function Invoke-DreamSkinNative {
       param(
@@ -170,10 +189,8 @@ try {
         [string[]]$ArgumentList = @(),
         [switch]$DiscardStderr
       )
-      if ($ArgumentList -contains 'process.versions.node') {
-        return [pscustomobject]@{ Output = @('22.23.1'); ExitCode = 0 }
-      }
-      return [pscustomobject]@{ Output = @('////'); ExitCode = 0 }
+      $script:nodeProbeCount++
+      return [pscustomobject]@{ Output = @('22.23.1|////'); ExitCode = 0 }
     }
     $invalidPathProbeRejected = $false
     try {
@@ -185,6 +202,7 @@ try {
     if (-not $invalidPathProbeRejected) {
       throw 'Invalid Node path probe output fell back to the candidate executable.'
     }
+    if ($script:nodeProbeCount -ne 1) { throw 'Node identity was not checked in one process.' }
   } finally {
     Set-Item -Path Function:\Invoke-DreamSkinNative -Value $realNativeInvoker
   }
@@ -1199,6 +1217,18 @@ try {
   if ($null -eq $gothicSeed -or $gothicSeed.Name -cne 'Gothic Void Crusade') {
     throw 'Gothic Void Crusade was not preseeded with the expected display name.'
   }
+  $gothicImage = Join-Path $gothicSeed.Path 'background.jpg'
+  $sentinel = [DateTime]::UtcNow.AddHours(-2)
+  [IO.File]::SetLastWriteTimeUtc($gothicImage, $sentinel)
+  $null = Initialize-DreamSkinThemeStore -SkillRoot $Root -StateRoot $themeStateRoot
+  if ([IO.File]::GetLastWriteTimeUtc($gothicImage) -ne $sentinel) { throw 'An unchanged preset was rewritten.' }
+  $corrupt = [IO.File]::ReadAllBytes($gothicImage)
+  $corrupt[0] = $corrupt[0] -bxor 1
+  [IO.File]::WriteAllBytes($gothicImage, $corrupt)
+  $null = Initialize-DreamSkinThemeStore -SkillRoot $Root -StateRoot $themeStateRoot
+  if ((Get-FileHash -LiteralPath $gothicImage).Hash -cne (Get-FileHash -LiteralPath (Join-Path $Root 'presets/preset-gothic-void-crusade/background.jpg')).Hash) {
+    throw 'A damaged preset was not restored.'
+  }
   $updatedTheme = Set-DreamSkinActiveTheme -ImagePath (Join-Path $Root 'assets\blank.png') `
     -Theme $null -Name '测试主题' -StateRoot $themeStateRoot
   if ($updatedTheme.Theme.name -cne '测试主题' -or
@@ -1838,7 +1868,11 @@ try {
     throw 'Start does not preserve an existing pause marker when startup rolls back.'
   }
   if (-not $startSource.Contains('$verifyDeadline') -or
-    -not $startSource.Contains('Start-Sleep -Seconds 3')) {
+    -not $startSource.Contains('$verifyDeadline = (Get-Date).AddSeconds(90)') -or
+    -not $startSource.Contains('Start-Sleep -Milliseconds $retryDelay') -or
+    -not $startSource.Contains('$retryDelay = [Math]::Min(3000, $retryDelay * 2)') -or
+    -not $startSource.Contains('The injector exited during verification.') -or
+    -not $startSource.Contains('The injector exited during reapplication.')) {
     throw 'Start lost the verification retry window; a single early-boot miss must not tear the startup down.'
   }
   if (-not $startSource.Contains('Invoke-DreamSkinCodexWindowActivation -Codex $codex') -or
