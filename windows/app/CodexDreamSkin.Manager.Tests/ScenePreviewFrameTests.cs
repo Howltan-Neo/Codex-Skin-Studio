@@ -24,6 +24,27 @@ internal static class ScenePreviewFrameTests
       throw new InvalidOperationException($"Expected {typeof(T).Name} for invalid scene preview.");
     }
 
+    foreach (var format in new[] { PixelFormat.Format24bppRgb, PixelFormat.Format32bppArgb,
+      PixelFormat.Format32bppPArgb, PixelFormat.Format32bppRgb })
+    {
+      System.Windows.Media.Imaging.BitmapSource copy;
+      using (var bitmap = new Bitmap(53, 37, format))
+      {
+        bitmap.SetResolution(300, 150);
+        bitmap.SetPixel(52, 36, Color.FromArgb(255, 128, 227, 45));
+        copy = ScenePreviewFrame.CopyStill(bitmap) ?? throw new InvalidOperationException("Still frame was not copied.");
+      }
+      var pixels = new byte[4];
+      copy.CopyPixels(new System.Windows.Int32Rect(52, 36, 1, 1), pixels, 4, 0);
+      if (!copy.IsFrozen || copy.DpiX != 300 || copy.DpiY != 150 || copy.PixelWidth != 53 || copy.PixelHeight != 37 ||
+          pixels[0] != 45 || pixels[1] != 227 || pixels[2] != 128)
+        throw new InvalidOperationException("Scene still must preserve DPI, stride and color after releasing its source.");
+    }
+    using (var large = new Bitmap(1921, 3))
+    using (var indexed = new Bitmap(32, 16, PixelFormat.Format8bppIndexed))
+      if (ScenePreviewFrame.CopyStill(large) is not null || ScenePreviewFrame.CopyStill(indexed) is not null)
+        throw new InvalidOperationException("Oversized or indexed frames must use the scaled decoder.");
+
     var reader = new ScenePreviewFrame(80, 40);
     using var canceled = new CancellationTokenSource();
     canceled.Cancel();
@@ -45,6 +66,16 @@ internal static class ScenePreviewFrameTests
     await RejectAsync<InvalidDataException>(() => new ScenePreviewFrame(80, 42).ReadAsync(valid, default));
     valid.Position = 0;
     await reader.ReadAsync(valid, default);
+    if (!reader.CopyJpeg().AsSpan().SequenceEqual(frame.ToArray()))
+      throw new InvalidOperationException("Only the received bytes belong to the JPEG.");
+    using (var larger = Packet(310_000, new byte[310_000]))
+      await RejectAsync<InvalidDataException>(() => reader.ReadAsync(larger, default));
+    try { reader.CopyJpeg(); throw new InvalidDataException("Corrupt frame reused the old JPEG."); }
+    catch (InvalidOperationException) { }
+    valid.Position = 0;
+    await reader.ReadAsync(valid, default);
+    if (!reader.CopyJpeg().AsSpan().SequenceEqual(frame.ToArray()))
+      throw new InvalidOperationException("Buffer growth must not pad shorter frames.");
     var target = reader.Present(null);
     if (target.PixelWidth != 80 || target.PixelHeight != 40 || !ReferenceEquals(target, reader.Present(target)))
       throw new InvalidOperationException("Scene preview must reuse the same display bitmap.");

@@ -13,6 +13,8 @@
     <Compile Include="../CodexDreamSkin.Manager/AutoStartManager.cs" Link="AutoStartManager.cs" />
     <Compile Include="../CodexDreamSkin.Manager/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="../../shared/ActionButton.cs" Link="ActionButton.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/RetiredSceneCache.cs" Link="RetiredSceneCache.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/StudioUsage.cs" Link="StudioUsage.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioTheme.cs" Link="StudioTheme.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioThemeSwitch.cs" Link="StudioThemeSwitch.cs" />
     <Compile Include="../CodexDreamSkin.Manager/WallpaperFraming.cs" Link="WallpaperFraming.cs" />

@@ -297,18 +297,22 @@ internal static partial class SceneArtwork
     catch { result.Dispose(); throw; }
   }
 
-  private static bool IsOpaque(Bitmap bitmap)
+  internal static bool IsOpaque(Bitmap bitmap)
   {
     var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
     try
     {
       int length = checked(data.Stride * data.Height);
       if (length <= 0) return false;
-      var pixels = new byte[length];
-      System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, length);
+      // Only one row is needed; copying the entire surface creates a large
+      // temporary allocation for every layer in a composed scene.
+      var pixels = new byte[checked(bitmap.Width * 4)];
       for (int y = 0; y < bitmap.Height; y++)
+      {
+        System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, pixels, 0, pixels.Length);
         for (int x = 0; x < bitmap.Width; x++)
-          if (pixels[y * data.Stride + x * 4 + 3] < 224) return false;
+          if (pixels[x * 4 + 3] < 224) return false;
+      }
       return true;
     }
     finally { bitmap.UnlockBits(data); }

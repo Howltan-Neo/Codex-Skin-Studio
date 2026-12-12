@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { applyToSession, isWallpaperPresentationChange, loadPayload, removeFromSession,
   setWallpaperPresentationOnSession } from "../scripts/injector.mjs";
 import {
-  applyStudioAction, finishStudioCovers, finishStudioWorkspace, mountControls, readControlAction, readStudioPreferences, updateControls,
+  applyStudioAction, beginVideoStage, disposeVideoStage, finishStudioCovers, finishStudioWorkspace, mountControls,
+  readControlAction, readStudioPreferences, updateControls,
 } from "../scripts/studio-session.mjs";
 
 const browserPaths = [
@@ -232,6 +233,7 @@ try {
       #settings-description{color:var(--color-text-secondary)}
       button.bg-background-neutral-soft-alpha{background:var(--color-background-neutral-soft-alpha,#f7f8fa);color:var(--color-text)}
       #settings-input{color:var(--color-text);background:var(--color-background-primary-soft,#f7f8fa)}
+      #usage-tabs::after{content:"";position:absolute;inset:100% 0 auto;height:32px;background:linear-gradient(#111,transparent)}
       #structured-progress{color:#004f99;background:rgb(2 133 255/.13)}
       [data-d-component="radio-group"]{--radio-group-indicator-border-color:rgb(26 28 31/.117)}
       #structured-radio{color:var(--radio-group-indicator-border-color);
@@ -312,6 +314,26 @@ try {
                 <p id="settings-description">Application language</p>
                 <button id="settings-dropdown" class="bg-background-neutral-soft-alpha" aria-haspopup="dialog">Automatic</button>
                 <input id="settings-input" aria-label="Filter languages" placeholder="Search">
+              </div>
+              <div id="usage-scroll" style="height:100px;overflow:auto">
+                <div class="group/settings">
+                  <div id="usage-tabs" class="sticky bg-surface after:from-surface -top-(--settings-scroll-padding,0px)" style="position:sticky;top:0">
+                    <div><div role="group">
+                      <button id="usage-overview" class="bg-segmented-selected">Overview</button>
+                      <button id="usage-analysis" style="background-color:transparent">Analysis</button>
+                    </div></div>
+                  </div>
+                  <div style="height:220px">Plan limits</div>
+                </div>
+              </div>
+              <div id="quota-card" class="rounded-2xl" style="background-color: var(--color-background-panel, #fff)">
+                <div class="@container/settings-row">
+                  <div id="quota-title" class="text-default">Weekly limit</div>
+                  <span id="quota-reset" class="text-secondary">Resets in six days</span>
+                  <span id="quota-remaining" class="text-secondary">63% left</span>
+                  <progress id="quota-progress" value="63" max="100" aria-label="Weekly limit"></progress>
+                  <progress id="quota-warning" class="[&amp;::-webkit-progress-value]:bg-warning-solid" value="8" max="100" aria-label="5-hour limit"></progress>
+                </div>
               </div>
             </section>
           </div>
@@ -549,6 +571,46 @@ try {
       && getComputedStyle(document.getElementById('composer')).backdropFilter.includes('blur(15px)')
       && pane.backdropFilter.includes('blur(12px)') && getComputedStyle(titlebar).backdropFilter === 'none';
   })()`));
+  const materials = await evaluate(`(() => {
+    const state = ${active};
+    const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
+    const global = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
+    const areas = ['sidebar','menu','titlebar','composer','assistant','user'];
+    const regions = Object.fromEntries(areas.map((area,i) => [area, {
+      enabled: true, blur: 3 + i, gloss: 20 + i * 10, transparency: 15 + i * 10,
+    }]));
+    if (!state.setStudioGlass({ ...global, regions })) return { failed: 'rejected' };
+    const read = () => [getComputedStyle(document.querySelector('aside.app-shell-left-panel')),
+      style('root','::after'), style('root','::before'), style('composer'), style('assistant'), style('user')]
+      .map(x => [x.backdropFilter, x.backgroundColor, x.boxShadow]);
+    const initial = read();
+    const invalid = state.setStudioGlass({ ...global, regions: { user: { gloss: 101 } } });
+    const remained = read();
+    state.setStudioGlass({ ...global, regions: { ...regions, composer: { ...regions.composer, blur: 22 } } });
+    const changed = read();
+    state.setStudioGlass({ ...global, regions: { ...regions, composer: { enabled: false } } });
+    const off = read()[3];
+    state.setStudioGlass({ ...global, regions, enabled: false });
+    const disabled = [style('root','::after').content, style('composer').backdropFilter, style('user').backdropFilter];
+    state.setStudioGlass(global);
+    return { initial, invalid, remained, changed, off, disabled, restored: [style('composer').backdropFilter,
+      style('root','::before').backdropFilter, style('root','::after').content] };
+  })()`);
+  assert.equal(materials.invalid, false);
+  assert.deepEqual(materials.remained, materials.initial);
+  for (let i = 0; i < 6; i++) {
+    const [filter, ink, shadow] = materials.initial[i];
+    assert.ok(filter.includes(`blur(${3 + i}px)`), JSON.stringify({ i, ...materials }));
+    const alpha = Number(ink.match(/(?:\/|,)\s*([0-9.]+)\)$/)?.[1]);
+    assert.ok(Math.abs(alpha - (.85 - i * .10)) < .008, JSON.stringify({i,ink}));
+    assert.ok(shadow.includes("inset"), shadow);
+    if (i !== 3) assert.deepEqual(materials.changed[i], materials.initial[i], "Unrelated panels keep their material");
+  }
+  assert.ok(materials.changed[3][0].includes("blur(22px)"));
+  assert.equal(materials.off[0], "none");
+  assert.deepEqual(materials.disabled, ["none", "none", "none"]);
+  assert.ok(materials.restored[0].includes("blur(15px)") && materials.restored[1].includes("blur(12px)"));
+  assert.equal(materials.restored[2], "none");
   const composerRadii = await evaluate(`(() => {
     const composer = document.getElementById("composer");
     const wrapper = composer.parentElement;
@@ -644,6 +706,31 @@ try {
     return [row.getBoundingClientRect().height, getComputedStyle(row, '::before').content,
       layer.height, layer.pointerEvents, getComputedStyle(backing, '::after').boxShadow];
   })()`), [36, "none", "70px", "none", "none"]);
+  // Check rendered pixels, not just computed styles. A separate menu layer must
+  // sit underneath the native buttons even at full opacity.
+  await evaluate(`(() => {
+    const ink = document.createElement('span');
+    ink.id = 'menu-ink';
+    ink.style.cssText = 'width:16px;height:16px;flex:none;background:rgb(231,55,11)!important';
+    document.getElementById('menu-row').prepend(ink);
+    ${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 0, gloss: 0,
+      regions: { menu: { transparency: 0 }, titlebar: { transparency: 60 }, composer: { blur: 8 } } });
+  })()`);
+  assert.deepEqual(await screenPixel(108, 18), [231, 55, 11, 255],
+    "Menu artwork stays in front of the independent glass backing");
+  const menuPixel = await screenPixel(745, 32);
+  const titlePixel = await screenPixel(745, 52);
+  assert.notDeepEqual(menuPixel, titlePixel, "The two rows have independent opacity");
+  assert.deepEqual(menuPixel, await screenPixel(745, 43), "Menu fills the inset above the title");
+  assert.deepEqual(titlePixel, await screenPixel(745, 44), "Title joins without a line of unpainted wallpaper");
+  assert.equal(await evaluate(`(() => {
+    for (let i = 0; i < 3; ++i) window.dispatchEvent(new Event("resize"));
+    return getComputedStyle(document.getElementById("composer")).backdropFilter;
+  })()`), "none", "Resize also suspends a local blur when global blur is zero");
+  await evaluate("new Promise(resolve => setTimeout(resolve, 220))");
+  assert.match(await evaluate("getComputedStyle(document.getElementById('composer')).backdropFilter"), /blur\(8px\)/);
+  await evaluate(`document.getElementById("menu-ink").remove();
+    ${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
   const coveredSeam = await screenPixel(745, 40);
   assert.deepEqual(coveredSeam, await screenPixel(745, 32));
   assert.deepEqual(coveredSeam, await screenPixel(291, 56));
@@ -822,6 +909,34 @@ try {
       standaloneReply: style("assistant").boxShadow !== "none",
     };
   })()`), { painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  const conversation = await evaluate(`(() => {
+    const state = ${active};
+    const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
+    const ids = ['process-window','process-tail','process-live','process-standalone','process-reply'];
+    const layers = () => ids.map(id => {
+      const node = document.getElementById(id);
+      const css = getComputedStyle(node);
+      return [css.backdropFilter, css.backgroundColor, node.offsetHeight];
+    });
+    const initial = layers();
+    state.setStudioGlass({ ...base, regions: {
+      assistant: { blur: 6, transparency: 41 }, user: { enabled: true },
+    }});
+    const changed = layers();
+    const user = getComputedStyle(document.getElementById("user")).backgroundColor;
+    const child = getComputedStyle(document.getElementById("process-history-note")).backdropFilter;
+    state.setStudioGlass({ ...base, regions: { assistant: { enabled: false, blur: 6 } }});
+    const flat = layers();
+    state.setStudioGlass(base);
+    return { initial, changed, child, user, flat, restored: layers() };
+  })()`);
+  assert.equal(conversation.child, "none", "Nested comments never stack another filter");
+  assert.ok(conversation.changed.every(([fx, ink, height], index) =>
+    fx.includes("blur(6px)") && ink === conversation.changed[0][1] && height === conversation.initial[index][2]),
+    "Live, history and final responses share the reply material without moving text");
+  assert.match(conversation.user, /(?:\/|,)\s*0?\.\d+\)$/, "Enabling sent-message glass reveals the wallpaper");
+  assert.ok(conversation.flat.every(([fx]) => fx === "none"), "Turning off reply glass removes nested blur");
+  assert.deepEqual(conversation.restored, conversation.initial);
   const questionCardFixture = `
     <section id="question-card" data-codex-composer-request-navigation tabindex="0"
       class="rounded-3xl border border-default bg-surface-elevated-secondary text-default @container/request-card">
@@ -1184,9 +1299,32 @@ try {
     assert.equal(await evaluate("document.documentElement.dataset.theme"), native);
     const themedChecks = [...checks, ...structuredChecks, ["#send", "#send"], ["#send-active", "#send-active"],
       ["#settings", "#settings"], ["#settings-description", "#settings"], ["#settings-dropdown", "#settings-dropdown"],
+      ["#quota-title", "#quota-card"], ["#quota-reset", "#quota-card"], ["#quota-remaining", "#quota-card"],
+      ["#usage-overview", "#usage-overview"], ["#usage-analysis", "#usage-tabs"],
       ["#settings-input", "#settings-input", "::placeholder"]];
     const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(themedChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `${palette} palette contrast: ${ratios}`);
+    assert.deepEqual(await evaluate(`(() => {
+      const bar = document.getElementById('usage-tabs');
+      const scroller = document.getElementById('usage-scroll');
+      const initialTop = bar.getBoundingClientRect().top;
+      scroller.scrollTop = 50;
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.fillStyle = getComputedStyle(bar).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const result = [getComputedStyle(bar, '::after').content, ctx.getImageData(0, 0, 1, 1).data[3],
+        bar.getBoundingClientRect().top === initialTop, scroller.scrollTop === 50];
+      scroller.scrollTop = 0;
+      return result;
+    })()`), ["none", 255, true, true], "Pinned settings tabs keep an opaque backing within their original bounds");
+    const meters = await evaluate(`(() => ['quota-progress', 'quota-warning'].map(id => {
+      const meter = document.getElementById(id);
+      const style = getComputedStyle(meter);
+      return [meter.value, style.accentColor, style.backgroundColor];
+    }))()`);
+    assert.deepEqual(meters.map(([value]) => value), [63, 8]);
+    assert.ok(meters.every(([, fill, track]) => fill !== "auto" && fill !== track));
+    assert.notEqual(meters[0][1], meters[1][1], "The low-quota warning keeps its distinct color");
     const graphicChecks = [["#diagram-dark-ink", "#diagram-dark-ink"], ["#diagram-light-ink", "#diagram-light-ink"]];
     const diagramRatios = await evaluate(`(${contrastOf})(${JSON.stringify(graphicChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(diagramRatios.every(ratio => ratio >= 7), `${palette} native diagram contrast: ${diagramRatios}`);
@@ -1247,6 +1385,7 @@ try {
   await evaluate(`document.getElementById("structured-fixture").remove();
     document.getElementById("messaging-fixture").remove();
     document.getElementById("process-fixture").remove();
+    document.getElementById("usage-scroll").remove();
     document.getElementById("assistant").style.removeProperty("width")`);
   const appliedColors = [];
   for (const wallpaper of [blue, blueAlt]) {
@@ -1393,6 +1532,24 @@ try {
   assert.equal(await evaluate(`${active}.themeId`), "blue-alt");
   // Synthetic 64x36 VP8 test pattern, generated with FFmpeg testsrc2 (no user media).
   const video = await readFile(resolve("windows/tests/fixtures/studio-color-bars.webm"));
+  // A superseded transfer must release its stream even if it is partway
+  // through commit. An incomplete or malformed transfer cannot replace art.
+  const mediaStage = await beginVideoStage(session, "cancelled", video.length);
+  assert.equal(await evaluate(`${mediaStage}.beginMedia({ mime:"video/webm", size:${video.length} })`), true);
+  assert.equal(await evaluate(`${mediaStage}.appendMedia("%%%")`), false);
+  assert.equal(await evaluate(`${mediaStage}.appendMedia("YQ==")`), true);
+  assert.equal(await evaluate(`${mediaStage}.commitMedia()`), false);
+  await disposeVideoStage(session);
+  assert.equal(await evaluate(`Boolean(${mediaStage})`), false);
+  await beginVideoStage(session, "late", video.length);
+  assert.equal(await evaluate(`(async () => {
+    const stage = ${mediaStage};
+    stage.beginMedia({ mime: "video/webm", size: ${video.length} });
+    stage.appendMedia(${JSON.stringify(video.toString("base64"))});
+    const pending = stage.commitMedia();
+    stage.dispose();
+    return await pending || Boolean(stage.take("late"));
+  })()`), false, "Disposing a pending blob cannot leave a live video");
   const moving = await makePayload("moving", "bg.webm", video, { type: "video" });
   const badVideo = await makePayload("bad-video", "bg.webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), { type: "video" });
   await applyToSession(session, moving);
@@ -2112,7 +2269,9 @@ try {
   })()`);
   await evaluate(`${settingsRoot}.querySelector('.trigger').click();
     ${settingsRoot}.querySelector('[aria-label="外观菜单"] button').click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
+    "The compact inspector restores the same four region controls after docking");
   await controlChange("set-reveal", 41);
   assert.deepEqual(await readControlAction(session, 604), { action: { kind: "set-reveal", value: 41 } });
   await updateControls(session, { ...previewPreferences, reveal: 7 }, true, null, 603);
@@ -2157,6 +2316,45 @@ try {
     id: "big-" + index, title: "山与海 [ " + index + " ]", type: "scene", canApply: true, cover: false,
   }));
   await finishStudioWorkspace(session, { current: fixtureScene, items: bigLibrary, lists: [], imported: [], favoritePlaylist: favorites });
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
+  const constancy = await evaluate(`(() => {
+    const root = ${settingsRoot};
+    const bindings = [...root.querySelectorAll('.glass-controls [data-setting]')];
+    const geometry = () => bindings.map(field => {
+      const { x, y, width, height } = field.getBoundingClientRect();
+      return [x,y,width,height];
+    });
+    const start = JSON.stringify(geometry());
+    return [...root.querySelectorAll('[data-region]')].map(area => {
+      area.click();
+      return [area.dataset.region, area.getAttribute('aria-checked'),
+        bindings.every(field => field.isConnected && field.dataset.setting.startsWith('region-' + area.dataset.region + '-')),
+        JSON.stringify(geometry()) === start];
+    });
+  })()`);
+  assert.deepEqual(constancy, ["menu", "sidebar", "titlebar", "user", "assistant", "composer"].map(k => [k, "true", true, true]),
+    "Rebinding the six surfaces must not move or replace a switch or slider");
+  await controlChange("region-composer-blur", 17);
+  assert.deepEqual((await readControlAction(session, 710)).action, { kind: "region-composer-blur", value: 17 });
+  await controlChange("region-composer-gloss", 52);
+  await evaluate(`${settingsRoot}.querySelector('[data-reset-group="region"]').click()`);
+  await controlChange("region-composer-transparency", 37);
+  const ack = async (receipt, row) => updateControls(session, { ...preferencesNow, glass: {
+    ...preferencesNow.glass, regions: { composer: row } } }, true, null, receipt);
+  await ack(710, { blur: 17 });
+  assert.deepEqual((await readControlAction(session, 711)).action, { kind: "region-composer-reset", value: 0 });
+  await ack(711, {});
+  assert.deepEqual((await readControlAction(session, 712)).action, { kind: "region-composer-transparency", value: 37 });
+  assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.glass-controls [data-setting]')].map(c => c.value)`),
+    ["1","8","80","37"], "A late preview write cannot replace a reset or subsequent edit");
+  await ack(712, { transparency: 37 });
+  await evaluate(`${settingsRoot}.querySelector('[data-reset="region-composer-transparency"]').click()`);
+  assert.deepEqual((await readControlAction(session, 713)).action, { kind: "region-composer-transparency", value: -1 });
+  await ack(713, {});
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-play').click();
+    ${settingsRoot}.querySelector('[data-reset-group="reset-framing"]').click()`);
+  assert.deepEqual((await readControlAction(session, 714)).action, { kind: "reset-framing", value: 0 });
+  await updateControls(session, { ...preferencesNow, zoom: 100, fit: 0, framing: { mode: "cover", zoom: 1, x: .5, y: .5 } }, true, null, 714);
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.studio-tile').length`), 0, "No large offscreen collection at startup");
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-library').click()`);
   const gridState = await evaluate(`(async () => {
@@ -2228,7 +2426,9 @@ try {
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 12,
     "Reopening restores all framing and playback fields");
   await evaluate(`${dock}.click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
+    "The compact inspector restores the same four region controls after docking");
   // Saving an older draft must not overwrite an edit made in the desktop.
   await evaluate(`${dock}.click()`);
   assert.equal((await readControlAction(session)).workspace.operation, "list");

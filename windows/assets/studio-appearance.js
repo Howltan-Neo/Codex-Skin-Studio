@@ -282,7 +282,73 @@
         gap: .12em .7em; padding: .36em .62em; min-width: 0; border-radius: .6em; cursor: default;
       }
       .setting:focus-within { background: var(--field); }
-      .setting > label { overflow-wrap: anywhere; }
+      .setting-caption { display: inline-flex; gap: .3em; min-width: 0; align-items: center; }
+      .setting-caption label { min-width: 0; overflow-wrap: anywhere; }
+      .surface .setting .item[data-reset] {
+        flex: none; width: 1.8em; height: 1.8em; border-radius: .45em; color: var(--muted);
+        opacity: .62; transition: opacity .12s, background-color .12s, color .12s;
+      }
+      .setting .item[data-reset] svg { width: 1.12em; height: 1.12em; }
+      .surface .setting .item[data-modified], .surface .setting:is(:hover,:focus-within) .item[data-reset] {
+        color: var(--accent); opacity: 1;
+      }
+      .surface .item[data-reset-group] {
+        padding: .16em .55em; min-height: 2em; color: var(--muted); font-weight: 460;
+        font-size: .87em; margin-inline-start: auto; gap: .34em; background: transparent; white-space: nowrap;
+      }
+      .surface .item[data-reset-group] svg { width: 1.15em; height: 1.15em; color: inherit; }
+      .surface .item[data-reset-group]:not(:disabled):hover { background: var(--wash); }
+      .glass-editor { min-width: 0; }
+      .glass-head { display: flex; align-items: center; min-height: 2.25em; gap: .55em; margin: 0 .35em .55em; }
+      .glass-head strong { display: flex; align-items: center; gap: .52em; font-size: 1.05em; font-weight: 570; }
+      .glass-head strong svg { color: var(--accent); width: 1.25em; height: 1.25em; }
+      .glass-state { font-size: .87em; color: var(--muted); }
+      .glass-diagram {
+        display: grid; grid-template-columns: 24% 1fr 1fr 1fr;
+        grid-template-areas: "menu menu menu menu" "sidebar titlebar titlebar titlebar"
+          "sidebar . user user" "sidebar assistant assistant ." "sidebar composer composer composer";
+        gap: .35em; min-width: 0; margin: 0 .32em .62em; padding: .42em;
+        background: linear-gradient(145deg, var(--wash), var(--field));
+        border: 1px solid var(--line); border-radius: .94em;
+      }
+      .surface .glass-diagram .item {
+        background-color: color-mix(in srgb,var(--lift) 74%,transparent);
+        color: var(--muted); padding: .16em .35em; min-width: 0; min-height: 2.05em;
+        font-size: .9em; font-weight: 490; border-radius: .45em; overflow-wrap: anywhere;
+      }
+      .surface .glass-diagram .item:is([data-region=user],[data-region=assistant]) { border-radius: .9em; }
+      .surface .glass-diagram .item[data-region=composer] { min-height: 2.38em; border-radius: .86em; }
+      .surface .glass-diagram .item[data-region=sidebar] { min-height: 100%; }
+      .surface .glass-diagram .item[data-region=sidebar]::before,
+      .surface .glass-diagram .item[data-region=sidebar]::after {
+        content: ""; position: absolute; width: 62%; height: 2px; background: currentColor;
+        border-radius: 1em; opacity: .23; left: 19%; top: 16%; box-shadow: 0 .44em, 0 .88em;
+      }
+      .surface .glass-diagram .item[data-region=sidebar]::after { top: auto; bottom: 26%; }
+      .surface .glass-diagram .item[data-region=menu]::before {
+        content: ""; position: absolute; left: .85em; width: .34em; height: .34em; border-radius: 50%;
+        opacity: .62; background: currentColor; box-shadow: .56em 0, 1.12em 0;
+      }
+      .surface .glass-diagram .item[aria-checked=true], .surface .glass-diagram .item[aria-checked=true]:hover {
+        color: var(--on-accent, var(--paper)); background: var(--accent); font-weight: 590;
+      }
+      .surface .glass-diagram .item[data-custom]::after {
+        content: ""; position: absolute; right: .47em; top: .46em; width: .34em; height: .34em;
+        box-shadow: none; left: auto; opacity: .84; background: currentColor; border-radius: 50%;
+      }
+      .glass-controls { min-width: 0; }
+      .glass-controls .setting { min-height: 2.85em; }
+      .studio-controls-group.glass-editor { grid-column: 1 / -1; }
+      .surface:not([data-studio-docked]) .glass-editor { margin-block: .62em; }
+      @container workspace (min-width: 37em) {
+        .glass-body { display: grid; grid-template-columns: minmax(15.8em, .91fr) minmax(0, 1.25fr); align-items: center; gap: .85em; }
+        .glass-diagram { margin: 0; }
+        .studio-controls-group.glass-editor .setting:has([type=range]) {
+          display: grid; grid-template-columns: 1fr auto; gap: 0 .3em; min-height: 0; padding-block: .15em;
+        }
+        .studio-controls-group.glass-editor .setting input[type=range] { grid-column: 1 / -1; grid-row: 2; }
+        .studio-controls-group.glass-editor .setting .value { grid-column: 2; }
+      }
       select, .surface input:is([type=text]:not([inputmode]),[type=number],[type=search]) {
         min-height: 2.6em; border: 1px solid transparent; background-color: var(--field);
         border-radius: .65em; padding: .35em .68em; max-width: 100%; transition: border-color .12s, background-color .12s;
@@ -920,15 +986,18 @@
     heading.setAttribute("role", "heading");
     heading.setAttribute("aria-level", "2");
     panel.appendChild(heading);
-    const resetValues = { "set-reveal": 100, "set-transparency": 30, "set-zoom": 100,
+    const resetValues = { "glass-enabled": 1, "set-reveal": 100, "set-transparency": 30, "set-zoom": 100,
       "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
-    function setting(label, kind, { options, min = 0, max = 100, unit = "%", container = panel } = {}) {
+    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
       const caption = document.createElement("label");
       caption.textContent = label;
-      row.appendChild(caption);
+      const heading = document.createElement("div");
+      heading.className = "setting-caption";
+      heading.appendChild(caption);
+      row.appendChild(heading);
       const binary = options?.length === 2 && options.some(([, text]) => text === "开启");
       const control = document.createElement(binary ? "button" : options ? "select" : "input");
       control.id = "studio-setting-" + kind;
@@ -940,9 +1009,26 @@
         livePreviews.delete(kind);
         void run({ kind, value: Number(control.value) });
       };
+      const reset = () => {
+        if (control.disabled) return;
+        if (resetButton) pulse(resetButton);
+        control.editing = false;
+        livePreviews.delete(kind);
+        void run({ kind, value: regional ? -1 : resetValues[kind] ?? 0 });
+      };
+      const resetButton = !options || regional ? button(heading, "复位" + label, reset, "reset", true) : null;
+      if (resetButton) {
+        resetButton.setAttribute("aria-label", "复位" + label);
+        resetButton.setAttribute("data-reset", kind);
+        resetButton.title = "复位" + label + (regional ? "，跟随全局" : "至 " + (resetValues[kind] ?? 0) + unit);
+      }
       const readout = document.createElement("input");
       const suffix = document.createElement("span");
-      function paint(number, isDefault = false) {
+      function paint(number, isDefault = false, modified = number !== (resetValues[kind] ?? 0)) {
+        if (resetButton) {
+          resetButton.disabled = control.disabled;
+          resetButton.toggleAttribute?.("data-modified", modified);
+        }
         if (binary) {
           control.setAttribute("aria-checked", String(number === 1));
           control.title = label + (number === 1 ? "已开启" : "已关闭");
@@ -979,7 +1065,7 @@
         control.type = "range";
         control.min = String(min);
         control.max = String(max);
-        control.title = "双击恢复到 " + (resetValues[kind] ?? 0) + unit;
+        control.title = regional ? "双击恢复跟随全局" : "双击恢复到 " + (resetValues[kind] ?? 0) + unit;
         const preview = () => {
           control.editing = true;
           const value = Number(control.value);
@@ -997,15 +1083,12 @@
         control.addEventListener("input", preview);
         control.addEventListener("blur", cancel);
         control.addEventListener("pointercancel", cancel);
-        control.addEventListener("dblclick", () => {
-          control.value = String(resetValues[kind] ?? 0);
-          commit();
-        });
+        control.addEventListener("dblclick", reset);
         const value = document.createElement("span");
         value.className = "value";
         readout.type = "text";
         readout.inputMode = "numeric";
-        readout.placeholder = "默认";
+        readout.placeholder = regional ? "自动" : "默认";
         readout.setAttribute("role", "spinbutton");
         readout.setAttribute("aria-label", label + "数值" + unit.trim());
         readout.setAttribute("aria-valuemin", String(min));
@@ -1059,7 +1142,20 @@
       control.addEventListener("change", commit);
       row.appendChild(control);
       container.appendChild(row);
-      return { control, paint };
+      return {
+        control, paint, key: () => kind,
+        bind(next) {
+          if (kind === next) return;
+          if (root.activeElement === readout) readout.blur();
+          if (livePreviews.delete(kind)) publishPreview();
+          control.editing = false;
+          kind = next;
+          control.id = "studio-setting-" + kind;
+          caption.htmlFor = control.id;
+          control.setAttribute("data-setting", kind);
+          resetButton?.setAttribute("data-reset", kind);
+        },
+      };
     }
     const reveal = setting("壁纸透出程度", "set-reveal");
     const fit = setting("壁纸适配", "set-fit", { options: [[0, "填满窗口"], [1, "完整显示"]] });
@@ -1076,8 +1172,128 @@
     const glass = setting("液态玻璃", "glass-enabled", { options: [[1, "开启"], [0, "关闭"]] });
     const blur = setting("雾化", "glass-blur", { max: 24, unit: " px" });
     const gloss = setting("边缘高光", "glass-gloss");
-    const glassSidebar = setting("侧栏玻璃", "glass-sidebar", { options: [[0, "关闭"], [1, "开启"]] });
-    const glassTitlebar = setting("顶栏玻璃", "glass-titlebar", { options: [[0, "关闭"], [1, "开启"]] });
+    const glassSidebar = setting("侧栏默认开关", "glass-sidebar", { options: [[0, "关闭"], [1, "开启"]] });
+    const glassTitlebar = setting("顶部默认开关", "glass-titlebar", { options: [[0, "关闭"], [1, "开启"]] });
+    // Keep one set of controls mounted. Switching panes changes the binding
+    // and values only, so the pointer, focus ring and the scrollbar stay put.
+    const areaNames = [["menu", "顶部菜单"], ["sidebar", "侧栏"], ["titlebar", "会话标题栏"],
+      ["user", "我的消息"], ["assistant", "助手回复"], ["composer", "输入框"]];
+    let activeArea = "sidebar";
+    const regionDetails = document.createElement("details");
+    regionDetails.className = "region-options";
+    const summary = document.createElement("summary");
+    summary.textContent = "分区玻璃";
+    regionDetails.appendChild(summary);
+    panel.appendChild(regionDetails);
+    regionDetails.addEventListener("toggle", () => positionSurface());
+    const editor = document.createElement("div");
+    editor.className = "glass-editor";
+    regionDetails.appendChild(editor);
+    const regionNode = (parent, css, tag = "div") => {
+      const result = document.createElement(tag);
+      result.className = css;
+      parent.appendChild(result);
+      return result;
+    };
+    const regionHead = regionNode(editor, "glass-head");
+    const regionTitle = regionNode(regionHead, "", "strong");
+    decorate(regionTitle, "分区玻璃", "stack");
+    const regionStatus = regionNode(regionHead, "glass-state", "span");
+    regionStatus.setAttribute("aria-live", "polite");
+    const regionReset = button(regionHead, "复位", () => {
+      const area = activeArea;
+      const layers = regional.map(([item, field]) => ({ kind: regionKey(area, field), value: -1 }));
+      pulse(regionReset);
+      void run({ kind: regionKey(area, "reset"), value: 0 }, layers);
+    }, "reset");
+    regionReset.setAttribute("data-reset-group", "region");
+    const regionBody = regionNode(editor, "glass-body");
+    const diagram = regionNode(regionBody, "glass-diagram");
+    diagram.setAttribute("role", "radiogroup");
+    diagram.setAttribute("aria-label", "选择要调整的 Codex 区域");
+    const regionControls = regionNode(regionBody, "glass-controls");
+    regionControls.setAttribute("role", "group");
+    const regionKey = (area, field) => "region-" + area + "-" + field;
+    const regional = [
+      ["玻璃效果", "enabled", { options: [[0, "关闭"], [1, "开启"]] }],
+      ["雾化", "blur", { max: 24, unit: " px" }],
+      ["高光", "gloss", {}],
+      ["透明度", "transparency", {}],
+    ].map(([label, field, options]) =>
+      [setting(label, regionKey(activeArea, field), { ...options, regional: true, container: regionControls }), field]);
+    function selectArea(area) {
+      if (area === activeArea) return;
+      activeArea = area;
+      for (const [item, field] of regional) item.bind(regionKey(area, field));
+      paintRegions();
+    }
+    const regionButtons = areaNames.map(([area, label], index) => {
+      const item = button(diagram, label, () => selectArea(area));
+      item.style?.setProperty("grid-area", area);
+      item.setAttribute("role", "radio");
+      item.setAttribute("data-region", area);
+      item.addEventListener("keydown", event => {
+        let target = index;
+        if (event.key === "Home") target = 0;
+        else if (event.key === "End") target = areaNames.length - 1;
+        else if (["ArrowRight", "ArrowDown"].includes(event.key)) target++;
+        else if (["ArrowLeft", "ArrowUp"].includes(event.key)) target--;
+        else return;
+        event.stopPropagation();
+        event.preventDefault();
+        target = (target + areaNames.length) % areaNames.length;
+        selectArea(areaNames[target][0]);
+        regionButtons[target].focus({ preventScroll: true });
+      });
+      return item;
+    });
+    function paintRegions() {
+      const enabled = Boolean(pendingSettings.get("glass-enabled")?.value ?? state.glass?.enabled ?? true);
+      const actions = state.availableActions ?? [];
+      const available = actions.includes(regionKey(activeArea, "reset"));
+      regionDetails.hidden = editor.hidden = !available;
+      if (!available) return;
+      const global = field => pendingSettings.get("glass-" + field)?.value ?? state.glass?.[field];
+      const overrides = area => {
+        const row = { ...state.glass?.regions?.[area] };
+        for (const [, field] of regional) {
+          const latest = pendingSettings.get(regionKey(area, field));
+          if (latest?.value === -1) delete row[field];
+          else if (latest) row[field] = latest.value;
+        }
+        return row;
+      };
+      const current = overrides(activeArea);
+      const changed = Object.keys(current).length > 0;
+      const areaLabel = areaNames.find(([area]) => area === activeArea)[1];
+      const follow = activeArea === "sidebar" ? global("sidebar")
+        : ["titlebar", "menu"].includes(activeArea) ? global("titlebar") : activeArea === "composer" || activeArea === "assistant";
+      const active = Boolean(current.enabled ?? follow);
+      const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
+        transparency: ({ composer: 30, assistant: 14, user: 30 })[activeArea] ?? 40 };
+      const message = !enabled ? "全局已关闭" : changed ? "已自定义" : "跟随全局";
+      if (regionStatus.textContent !== message) regionStatus.textContent = message;
+      regionControls.setAttribute("aria-label", areaLabel + "玻璃参数");
+      regionReset.title = "让" + areaLabel + "重新跟随全局";
+      regionReset.setAttribute("aria-label", "复位" + areaLabel + "玻璃");
+      regionReset.disabled = !enabled || !changed;
+      regionButtons.forEach((item, index) => {
+        const [area, label] = areaNames[index];
+        const custom = Object.keys(overrides(area)).length > 0;
+        item.toggleAttribute?.("data-custom", custom);
+        item.title = label + (custom ? " · 已自定义" : " · 跟随全局");
+        item.setAttribute("aria-checked", String(area === activeArea));
+        item.tabIndex = area === activeArea ? 0 : -1;
+      });
+      for (const [item, field] of regional) {
+        item.control.disabled = !enabled || (field !== "enabled" && !active) ||
+          !actions.includes(regionKey(activeArea, field));
+        if (!item.control.editing) {
+          const isGlobal = current[field] === undefined;
+          item.paint(isGlobal ? defaults[field] : Number(current[field]), isGlobal && field === "transparency", !isGlobal);
+        }
+      }
+    }
     const playback = document.createElement("details");
     const playbackLabel = document.createElement("summary");
     playbackLabel.textContent = "更多播放设置";
@@ -1606,8 +1822,31 @@
         parent.appendChild(block);
         return block;
       };
+      const addReset = (block, label, rows, batch) => {
+        const reset = button(block.firstElementChild, "复位", () => {
+          const layers = rows.map(item => ({ kind: item.key(), value: resetValues[item.key()] ?? 0 }));
+          const changed = layers.filter((layer, i) => Number(rows[i].control.value) !== layer.value);
+          if (!changed.length) return;
+          pulse(reset);
+          if (batch && state.availableActions?.includes(batch)) {
+            const combined = layers.filter(layer => layer.kind !== "effect-flip");
+            if (changed.some(item => item.kind !== "effect-flip")) void run({ kind: batch, value: 0 }, combined);
+            for (const item of changed) if (item.kind === "effect-flip") void run(item);
+          } else for (const item of changed) void run(item);
+        }, "reset");
+        reset.setAttribute("data-reset-group", batch ?? "exposure");
+        reset.title = "复位" + label;
+        reset.setAttribute("aria-label", reset.title);
+        groupResets.push({ reset, rows });
+      };
+      const groupResets = [];
+      const quickGlass = [glass, blur, gloss, glassSidebar, glassTitlebar];
+      editor.className = "studio-controls-group glass-editor";
+      look.appendChild(editor);
       group(look, "主题与界面", [palette, transparency, scaling], "palette").setAttribute("data-wide", "");
-      group(look, "玻璃材质", [glass, blur, gloss, glassSidebar, glassTitlebar], "stack").setAttribute("data-wide", "");
+      const material = group(look, "全局玻璃", quickGlass, "stack");
+      material.setAttribute("data-wide", "");
+      addReset(material, "全局玻璃", quickGlass, "reset-glass");
       const rotation = group(play, "播放列表与自动轮播");
       rotation.classList.add("studio-rotation");
       const rotationControls = element("div", "studio-list-tools");
@@ -1635,9 +1874,15 @@
       const imports = choose(management, "导入 WE 播放列表", [["", "导入 WE 播放列表"]]);
       imports.addEventListener("change", () => { if (imports.value) void operation("import", { id: imports.value }); });
       group(play, "实时渲染", [fps], "scene");
-      group(play, "画面滤镜", effects.slice(0, 4).map(([row]) => row), "tune").setAttribute("data-columns", "");
-      group(play, "构图与适配", [fit, zoom, x, y, effects[5][0]], "crop").setAttribute("data-columns", "");
-      group(play, "明暗与透出", [reveal, effects[4][0]], "sun").setAttribute("data-columns", "");
+      for (const [label, rows, icon, batch] of [
+        ["画面滤镜", effects.slice(0, 4).map(([row]) => row), "tune", "reset-filters"],
+        ["构图与适配", [fit, zoom, x, y, effects[5][0]], "crop", "reset-framing"],
+        ["明暗与透出", [reveal, effects[4][0]], "sun"],
+      ]) {
+        const section = group(play, label, rows, icon);
+        section.setAttribute("data-columns", "");
+        addReset(section, label, rows, batch);
+      }
       controls.replaceChildren(look, play);
       controls.before(banner, tabs);
       body.append(gallery, status);
@@ -2479,6 +2724,10 @@
       void operation("list");
       return {
         refresh() {
+          for (const { reset, rows } of groupResets) {
+            reset.disabled = !rows.some(item => !item.control.disabled &&
+              Number(item.control.value) !== (resetValues[item.key()] ?? 0));
+          }
           if (pending) return;
           paintCurrent();
           if (snapshot.items && !editing && !document.hidden && Date.now() >= nextStatusCheck) void operation("status");
@@ -2507,6 +2756,8 @@
           pool.length = spare.length = 0;
           currentPoster = null;
           playback.replaceChildren(...advanced);
+          editor.className = "glass-editor";
+          regionDetails.appendChild(editor);
           controls.replaceChildren(...originals);
         },
       };
@@ -2521,7 +2772,7 @@
     function publishPreview() {
       if (destroyed || !onPreview) return;
       const layers = [...pendingSettings.values(), ...livePreviews.values()];
-      onPreview(layers.at(-1) ?? null, layers);
+      onPreview(layers.at(-1) ?? null, layers, livePreviews.size > 0);
     }
     let destroyed = false;
     let unsubscribe;
@@ -2658,23 +2909,30 @@
             selected == null && kind === "set-transparency");
         }
       }
+      paintRegions();
       host.setAttribute("data-studio-scale", scaling.control.value);
       dockWorkspace?.refresh();
       positionSurface();
     }
 
-    async function run(action) {
+    async function run(action, layers = typeof action === "object" ? [action] : []) {
       if (destroyed) return;
       const key = typeof action === "string" ? action : action.kind;
       if (!state.availableActions?.includes(key)) return;
-      if (typeof action === "object") pendingSettings.set(key, action);
-      writes.set(key, action);
+      // A batch is one durable write, with one optimistic layer per field.
+      // Discard older queued field writes, and order replacement batches after
+      // unrelated edits. Acknowledgements can remove only their own layers.
+      for (const layer of layers) {
+        pendingSettings.set(layer.kind, layer);
+        if (layer.kind !== key) writes.delete(layer.kind);
+      }
+      writes.set(key, { action, layers });
       publishPreview();
       if (busy) { refresh(); return; }
       busy = true;
       status.textContent = menuStatus.textContent = "";
       while (writes.size && !destroyed) {
-        const [kind, next] = writes.entries().next().value;
+        const [kind, { action: next, layers: sent }] = writes.entries().next().value;
         writes.delete(kind);
         refresh();
         try {
@@ -2682,7 +2940,9 @@
         } catch {
           if (!writes.has(kind)) status.textContent = menuStatus.textContent = "操作未完成，请重试。";
         } finally {
-          if (pendingSettings.get(kind) === next) pendingSettings.delete(kind);
+          for (const layer of sent) {
+            if (pendingSettings.get(layer.kind) === layer) pendingSettings.delete(layer.kind);
+          }
           if (typeof next === "object") publishPreview();
         }
       }

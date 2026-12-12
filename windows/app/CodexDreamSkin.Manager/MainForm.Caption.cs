@@ -34,7 +34,9 @@ internal sealed partial class MainForm
 
   private void InstallStudioCaption(Control commands, Control status)
   {
-    _caption = new StudioCaption(this, commands, status) { Dock = DockStyle.Top, Height = 51 };
+    _usage.BackColor = Canvas;
+    ConnectUsage();
+    _caption = new StudioCaption(this, commands, status, _usage) { Dock = DockStyle.Top, Height = 51 };
     Controls.Add(_caption);
   }
 
@@ -110,16 +112,17 @@ internal sealed partial class MainForm
     private readonly CaptionButton _maximize;
     private readonly CaptionButton _close;
     private readonly Font _wordmark = new("Segoe UI Semibold", 11.5f, FontStyle.Regular);
-    private readonly Control _commands, _status;
+    private readonly Control _commands, _status, _usageIndicator;
     private bool _maximized;
 
-    internal StudioCaption(Form form, Control commands, Control status)
+    internal StudioCaption(Form form, Control commands, Control status, Control usageIndicator)
     {
       _form = form;
       _commands = commands;
       _status = status;
+      _usageIndicator = usageIndicator;
       _commands.Dock = _status.Dock = DockStyle.None;
-      Controls.AddRange([_status, _commands]);
+      Controls.AddRange([_status, _commands, _usageIndicator]);
       using var master = LoadBrandIcon(256);
       _logo = master.ToBitmap();
       AccessibleName = form.Text;
@@ -164,7 +167,13 @@ internal sealed partial class MainForm
       int controlsWidth = Px(compact ? 137 : 355);
       _commands.SetBounds(limit - controlsWidth, (Height - Px(36)) / 2, controlsWidth, Px(36));
       _status.Visible = Width >= Px(945);
-      _status.SetBounds(Px(191), (Height - Px(30)) / 2, Math.Clamp(_commands.Left - Px(224), 0, Px(302)), Px(30));
+      int space = Math.Max(0, _commands.Left - Px(205));
+      int statusWidth = Math.Min(space, Px(201));
+      int meterWidth = Math.Clamp(space - statusWidth, 0, Px(206));
+      _usageIndicator.Visible = meterWidth >= Px(156);
+      int y = (Height - Px(30)) / 2;
+      _status.SetBounds(Px(191), y, _usageIndicator.Visible ? statusWidth : Math.Min(space, Px(302)), Px(30));
+      _usageIndicator.SetBounds(_status.Right, y, meterWidth, Px(30));
     }
 
     protected override void OnPaint(PaintEventArgs e)

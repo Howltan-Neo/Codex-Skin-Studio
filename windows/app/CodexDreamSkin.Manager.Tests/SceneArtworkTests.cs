@@ -8,6 +8,23 @@ internal static class SceneArtworkTests
 {
   internal static void Run()
   {
+    using (var container = new MemoryStream(new byte[] { 7, 91, 92, 93, 8 }, writable: false))
+    {
+      using var slice = new SceneArtwork.TextureStream(container, 1, 3);
+      var bytes = new byte[8];
+      if (slice.Read(bytes, 1, 7) != 3 || bytes[1] != 91 || bytes[3] != 93 || slice.ReadByte() != -1 ||
+          slice.Seek(-2, SeekOrigin.End) != 1 || slice.ReadByte() != 92 || slice.Seek(-2, SeekOrigin.Current) != 0)
+        throw new InvalidOperationException("Scene texture escaped its mip.");
+      foreach (long offset in new long[] { -1, 4, long.MaxValue, long.MinValue })
+      {
+        try { slice.Seek(offset, SeekOrigin.Begin); throw new InvalidOperationException("Unbounded seek."); }
+        catch (IOException) { }
+      }
+      slice.Dispose();
+      if (slice.CanRead || !container.CanRead) throw new InvalidOperationException("Unexpected package ownership.");
+      try { _ = new SceneArtwork.TextureStream(container, 2, 4); throw new InvalidOperationException("Invalid slice."); }
+      catch (InvalidDataException) { }
+    }
     VerifyImage(64, 36, "landscape 16:9");
     VerifyImage(36, 64, "portrait");
     VerifyImage(64, 36, "legacy TEXB0003", legacy: true);
@@ -41,6 +58,7 @@ internal static class SceneArtworkTests
   {
     using var package = new MemoryStream(Package(Scene(width, height), Model(), Material(), Texture(width, height, legacy: legacy)), false);
     var bitmap = SceneArtwork.TryRead(package, 128);
+    package.Dispose(); // Decoded pixels must outlive the package and its mip stream.
     if (bitmap is null || !bitmap.IsFrozen || bitmap.PixelWidth != width || bitmap.PixelHeight != height)
       throw new InvalidOperationException($"Failed to preserve frozen {description} artwork.");
     var pixels = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);

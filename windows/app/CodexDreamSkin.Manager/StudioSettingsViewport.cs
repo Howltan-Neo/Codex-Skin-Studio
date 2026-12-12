@@ -314,6 +314,9 @@ internal sealed class StudioSettingsViewport : Panel, IStudioScrollViewport
   private void DescendantEntered(object? sender, EventArgs e)
   {
     if (sender is not Control control || !control.Visible || !control.IsHandleCreated || !IsHandleCreated) return;
+    // Enter bubbles through every ancestor, including the entire scrollable
+    // page. Revealing those containers first moves already visible sliders.
+    if (!control.CanSelect || control.Height > ClientSize.Height) return;
     var rectangle = RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
     if (rectangle.Top < 0) SetOffset(_offset + rectangle.Top);
     else if (rectangle.Bottom > ClientSize.Height) SetOffset(_offset + rectangle.Bottom - ClientSize.Height);

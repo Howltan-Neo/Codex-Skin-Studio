@@ -16,7 +16,7 @@ internal sealed partial class StudioGallery
   private int _generation, _cacheBytes;
   private bool _scheduled;
   private (int First, int Limit, int Width, bool Scrolling)? _completeRange;
-  private int _coverWidth = 256;
+  private int _coverWidth;
 
   private void ClearCovers()
   {
@@ -162,13 +162,15 @@ internal sealed partial class StudioGallery
     var range = CoverRange();
     var (first, limit, target, scrolling) = range;
     _completeRange = null;
-    if (target > _coverWidth * 1.24 || target < _coverWidth * .55)
-      _coverWidth = Math.Clamp((target + 63) / 64 * 64, 160, 448);
+    // Pick the first bucket from the actual DPI-scaled cell. Stay in that
+    // bucket during small resizes rather than re-decoding the visible page.
+    if (target > _coverWidth * 1.08 || target < _coverWidth * .65)
+      _coverWidth = Math.Clamp((target + 31) / 32 * 32, 160, 448);
     void Fetch(int i)
     {
       if (Item(i) is not { } item || item is { Source: "saved-theme", Type: "empty" } || _reading.Count >= 2 || _unavailable.Contains(item.Id) ||
           _reading.Contains(item.Id)) return;
-      if (_covers.TryGetValue(item.Id, out var old) && (old.NativePoster || old.TargetWidth * 1.3 >= _coverWidth || _scrollStart != 0)) return;
+      if (_covers.TryGetValue(item.Id, out var old) && (old.NativePoster || old.TargetWidth * 1.08 >= target || _scrollStart != 0)) return;
       _reading.Add(item.Id);
       _ = FetchAsync(item, _generation, new Size(_coverWidth, _coverWidth * 2 / 3));
     }

@@ -1725,6 +1725,63 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   --color-background-primary-soft: var(--ds-auto-raised);
 }
 
+/* Metered settings cards paint their own native panel behind skinned text. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-settings-panel="true"] [class~="rounded-2xl"][style*="--color-background-panel"]:has(> [class~="@container/settings-row"] progress) {
+  --color-text: var(--ds-wallpaper-ink);
+  --color-text-secondary: color-mix(in srgb, var(--ds-wallpaper-ink) 84%, var(--ds-wallpaper-paper));
+  --color-text-tertiary: var(--color-text-secondary);
+  --ds-quota-track: color-mix(in srgb, var(--ds-wallpaper-paper) 82%, var(--ds-wallpaper-ink));
+  background-color: var(--ds-wallpaper-paper) !important;
+  color: var(--ds-wallpaper-ink);
+
+  & progress {
+    --ds-quota-fill: var(--ds-wallpaper-ink);
+    background-color: var(--ds-quota-track);
+    accent-color: var(--ds-quota-fill);
+  }
+
+  & progress[class*="bg-warning-solid"] {
+    --ds-quota-fill: light-dark(#87400d, #ffb77e);
+  }
+
+  & progress::-webkit-progress-bar {
+    background-color: var(--ds-quota-track);
+  }
+
+  & progress::-webkit-progress-value {
+    background-color: var(--ds-quota-fill);
+  }
+
+  & progress::-moz-progress-bar {
+    background-color: var(--ds-quota-fill);
+  }
+}
+
+/* Keep the settings tabs readable when pinned and stop the native fade from
+   painting over the first lines of the scrolling content. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-settings-panel="true"] [class~="group/settings"] >
+  [class~="sticky"][class~="bg-surface"][class~="after:from-surface"][class*="--settings-scroll-padding"] {
+  background-color: var(--ds-wallpaper-paper) !important;
+
+  &::after {
+    content: none !important;
+  }
+
+  & [role="group"] button {
+    color: var(--ds-wallpaper-ink);
+  }
+
+  & [role="group"] button[class~="bg-segmented-selected"] {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 86%, var(--ds-wallpaper-ink));
+  }
+
+  & [role="group"] button:not(:disabled):not([aria-disabled="true"]):hover {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 78%, var(--ds-wallpaper-ink));
+  }
+}
+
 /* Codex derives a separate accent palette on the sidebar itself. Its
    foreground must resolve against the same material as the rest of the shell. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
@@ -2747,6 +2804,108 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   color: var(--ds-wallpaper-ink);
 }
 
+/* Regional material overrides are emitted only for the selected surfaces.
+   Their scalar variables live on these rules, not the document. Don't change
+   the turn geometry, scroll anchors, native hit targets or the app drag area. */
+@property --ds-titlebar-split-clip { syntax: "*"; inherits: false; }
+@property --ds-titlebar-menu-height { syntax: "*"; inherits: false; }
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="sidebar"]
+  #root aside.app-shell-left-panel {
+  --ds-material-target: sidebar;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset -1px 0 var(--ds-area-shine);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="sidebar"]
+  [data-app-shell-frame][data-app-shell-application-menu-bar][data-app-shell-sidebar-open="false"]
+  aside.app-shell-left-panel [data-sidebar-navigation-root] [data-slate-sidebar-content] {
+  --ds-material-target: sidebar;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / max(.90, var(--ds-area-opacity))) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset -1px 0 var(--ds-area-shine);
+}
+
+/* Normally one backing paints the whole top. Split it at the same physical
+   pixel as the sidebar only when the two rows need independent materials. */
+/* Place the independent backing behind native menu text and window buttons.
+   Keep application-defined stacking levels when the menu already has one. */
+:where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="menu"]
+  [data-dream-titlebar-pane] > :has(> [role="menubar"][data-orientation="horizontal"])) {
+  z-index: 1;
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="menu"]
+  [data-dream-titlebar-pane]::after {
+  --ds-material-target: menu;
+  --ds-titlebar-pane-top: inherit;
+  --ds-titlebar-menu-height: inherit;
+  content: "";
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  -webkit-app-region: initial;
+  inset: var(--ds-titlebar-pane-top) 0 auto;
+  height: var(--ds-titlebar-menu-height);
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 -1px var(--ds-area-shine);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="titlebar"]
+  [data-dream-titlebar-pane]::before {
+  --ds-material-target: titlebar;
+  --ds-titlebar-menu-height: inherit;
+  --ds-titlebar-split-clip: inherit;
+  clip-path: var(--ds-titlebar-split-clip);
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 -1px var(--ds-area-shine);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="titlebar"]
+  [data-app-shell-frame]:not([data-dream-titlebar-pane]) [data-app-shell-titlebar="true"] {
+  --ds-material-target: titlebar;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 -1px var(--ds-area-shine);
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="composer"]
+  [class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
+  --ds-material-target: composer;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter) !important;
+  box-shadow: inset 0 1px 1px var(--ds-area-shine), 0 0 0 1px var(--ds-wallpaper-separator),
+    0 6px 22px rgb(0 0 0 / .17) !important;
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
+  :is([class*="bg-user-message"], .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
+  --ds-material-target: user;
+  --ds-user-bubble: color-mix(in srgb, var(--ds-wallpaper-paper) 90%, var(--ds-wallpaper-accent));
+  background-color: rgb(from var(--ds-user-bubble) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 1px 1px var(--ds-area-shine), 0 0 0 1px var(--ds-wallpaper-separator) !important;
+}
+/* A streaming answer can live in an activity window for the whole turn.
+   Tint its single outer surface and the final reply with the same controls. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"] [data-turn-transcript]
+  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"]):not(:where([data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
+  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface]) *)),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
+  .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) .message-bubble {
+  --ds-material-target: assistant;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
+  backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 1px 1px var(--ds-area-shine) !important;
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
+  :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
+      [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, aside.app-shell-left-panel,
+      [data-app-shell-titlebar], [data-slate-sidebar-content], [data-turn-activity-window], [data-history-section],
+      [data-live-response-surface], [class~="group/activity-header"]),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-pane]::before,
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-pane]::after {
+  --ds-area-filter: none !important;
+}
+
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing] {
   --ds-glass-filter: none !important;
 }
@@ -2981,7 +3140,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   }
 }
 
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]:not([data-dream-studio-areas~="sidebar"])
   #root aside.app-shell-left-panel {
   backdrop-filter: var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18));
   box-shadow: inset -1px 0 var(--ds-glass-highlight);

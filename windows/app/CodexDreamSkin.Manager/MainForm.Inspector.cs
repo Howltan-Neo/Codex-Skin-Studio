@@ -165,11 +165,21 @@ internal sealed partial class MainForm
     long sequence = 0;
     const string framingSlot = "framing";
     static bool IsFraming(string key) => key is "set-fit" or "set-x" or "set-y" or "set-zoom";
+    static void ApplySetting(IDictionary<string, int> values, string key, int value)
+    {
+      if (key.StartsWith("region-", StringComparison.Ordinal) && key.EndsWith("-reset", StringComparison.Ordinal))
+      {
+        var prefix = key[..^"reset".Length];
+        foreach (var field in new[] { "enabled", "blur", "gloss", "transparency" }) values.Remove(prefix + field);
+      }
+      else if (key.StartsWith("region-", StringComparison.Ordinal) && value == -1) values.Remove(key);
+      else values[key] = value;
+    }
     Dictionary<string, int> Values()
     {
       var values = new Dictionary<string, int>(saved, StringComparer.Ordinal);
-      foreach (var (key, change) in pending) values[key] = change.Value;
-      foreach (var (key, item) in live) values[key] = item;
+      foreach (var (key, change) in pending.OrderBy(item => item.Value.Order)) ApplySetting(values, key, change.Value);
+      foreach (var (key, item) in live) ApplySetting(values, key, item);
       values["set-fit"] = _draftFraming.Mode == "contain" ? 1 : 0;
       values["set-zoom"] = (int)Math.Round(_draftFraming.Zoom * 100);
       values["set-x"] = (int)Math.Round(_draftFraming.X * 100);
@@ -266,7 +276,7 @@ internal sealed partial class MainForm
           {
             if (!_disposed && target == FavoriteTarget?.Id) _savedFraming = frame;
           }
-          else saved[kind] = value;
+          else ApplySetting(saved, kind, value);
         }
         finally { writes.Release(); }
       }
@@ -440,16 +450,148 @@ internal sealed partial class MainForm
       AddSlider(label, field, min, max, fallback, unit);
     }
     groups = appearance;
+    AddSelect("液态玻璃", "glass-enabled", ["关闭", "开启"], [0, 1], 1);
+    var glassMap = new StudioGlassMap { Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 4), BackColor = Surface };
+    groups.Controls.Add(glassMap);
+    _toolTip.SetToolTip(glassMap, "选择区域或按方向键切换。圆点表示该区域有单独设置。");
+    readers.Add(glassMap.RefreshOverrides);
+    var regionHeader = new TableLayoutPanel
+    {
+      ColumnCount = 2, RowCount = 1, Height = 33, BackColor = Surface, Dock = DockStyle.Top,
+      Margin = new Padding(0, 1, 0, 2),
+    };
+    regionHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+    regionHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 97));
+    var regionToggle = new StudioToggle
+    {
+      Text = glassMap.SelectedLabel + "玻璃", AccessibleName = "启用当前区域的玻璃效果", Dock = DockStyle.Fill,
+      Margin = new Padding(3, 0, 10, 0), BackColor = Surface, ForeColor = TextPrimary,
+    };
+    regionHeader.Controls.Add(regionToggle, 0, 0);
+    groups.Controls.Add(regionHeader);
+    static string RegionKey(string region, string field) => $"region-{region}-{field}";
+    static int RegionFallback(string region, string field, IReadOnlyDictionary<string, int> values) => field switch
+    {
+      "enabled" => region switch
+      {
+        "sidebar" => values.GetValueOrDefault("glass-sidebar", 0),
+        "menu" or "titlebar" => values.GetValueOrDefault("glass-titlebar", 0),
+        "composer" or "assistant" => 1,
+        _ => 0,
+      },
+      "blur" => values.GetValueOrDefault("glass-blur", 12),
+      "gloss" => values.GetValueOrDefault("glass-gloss", 80),
+      _ => region switch { "sidebar" or "menu" or "titlebar" => 40, "composer" or "user" => 30, "assistant" => 14, _ => 0 },
+    };
+    readers.Add(values =>
+    {
+      var region = glassMap.SelectedKey;
+      var key = RegionKey(region, "enabled");
+      regionToggle.Enabled = values.GetValueOrDefault("glass-enabled", 1) == 1;
+      regionToggle.Checked = values.GetValueOrDefault(key, RegionFallback(region, "enabled", values)) == 1;
+      regionToggle.AccessibleDescription = values.ContainsKey(key) ? "当前区域使用单独设置" : "当前区域跟随默认开关";
+    });
+    regionToggle.Click += async (_, _) => await SaveAsync(RegionKey(glassMap.SelectedKey, "enabled"), regionToggle.Checked ? 1 : 0);
+
+    void AddRegionSlider(string label, string field, int maximum, string unit)
+    {
+      var row = new TableLayoutPanel
+      {
+        ColumnCount = 4, RowCount = 1, Dock = DockStyle.Top, Height = 32,
+        Margin = new Padding(0, 1, 0, 1), BackColor = Surface,
+      };
+      row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 57));
+      row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+      row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
+      row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+      var caption = CreateLabel(label, 9.1f, FontStyle.Regular, TextPrimary);
+      caption.Margin = new Padding(3, 0, 0, 0);
+      caption.TextAlign = ContentAlignment.MiddleLeft;
+      caption.Dock = DockStyle.Fill;
+      var readout = new StudioReadout { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = Accent, Margin = Padding.Empty };
+      var slider = new StudioSlider { Minimum = 0, Maximum = maximum, AccessibleName = $"当前区域的{label}",
+        Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Surface };
+      readout.Attach(slider);
+      var reset = new ActionButton(ActionGlyph.Reset);
+      ConfigureButton(reset, $"复位{label}", false);
+      reset.StudioIconOnly = true;
+      reset.Dock = DockStyle.Fill;
+      reset.Margin = new Padding(2, 2, 0, 2);
+      reset.BackColor = Surface;
+      reset.AccessibleName = "复位分区" + label;
+      _toolTip.SetToolTip(reset, $"恢复{label}跟随全局");
+      reset.Click += async (_, _) => await SaveAsync(RegionKey(glassMap.SelectedKey, field), -1);
+      string? dragRegion = null;
+      slider.MouseDown += (_, args) => { if (args.Button == MouseButtons.Left) dragRegion = glassMap.SelectedKey; };
+      slider.ValueChanged += (_, _) =>
+      {
+        readout.Text = $"{slider.Value}{unit}";
+        if (!reading && !_disposed && slider.Enabled)
+          live[RegionKey(dragRegion ?? glassMap.SelectedKey, field)] = slider.Value;
+      };
+      slider.ValueCommitted += async (_, _) =>
+      {
+        var region = dragRegion ?? glassMap.SelectedKey;
+        dragRegion = null;
+        await SaveAsync(RegionKey(region, field), slider.Value);
+      };
+      readers.Add(values =>
+      {
+        if (slider.Capture) return;
+        slider.Enabled = readout.Enabled = regionToggle.Enabled && regionToggle.Checked;
+        var region = glassMap.SelectedKey;
+        var key = RegionKey(region, field);
+        var hasOverride = values.TryGetValue(key, out var current);
+        slider.Value = Math.Clamp(hasOverride ? current : RegionFallback(region, field, values), 0, maximum);
+        reset.Enabled = slider.Enabled && hasOverride;
+        readout.Text = !hasOverride && field == "transparency" ? "自动" : $"{slider.Value}{unit}";
+        readout.ForeColor = hasOverride ? Accent : TextMuted;
+        caption.ForeColor = slider.Enabled ? TextPrimary : TextMuted;
+        slider.AccessibleDescription = hasOverride ? "当前区域使用单独设置" : "当前区域跟随默认值";
+      });
+      row.Controls.Add(caption, 0, 0);
+      row.Controls.Add(slider, 1, 0);
+      row.Controls.Add(readout, 2, 0);
+      row.Controls.Add(reset, 3, 0);
+      groups.Controls.Add(row);
+    }
+    AddRegionSlider("雾化", "blur", 24, " px");
+    AddRegionSlider("高光", "gloss", 100, "%");
+    AddRegionSlider("透明度", "transparency", 100, "%");
+    var resetRegion = new ActionButton(ActionGlyph.Reset) { Dock = DockStyle.Top, Height = 33, Margin = new Padding(0, 3, 0, 6) };
+    ConfigureButton(resetRegion, "复位本区", false);
+    resetRegion.AccessibleName = "复位本区玻璃";
+    resetRegion.Dock = DockStyle.Fill;
+    resetRegion.Margin = new Padding(0, 1, 0, 1);
+    _toolTip.SetToolTip(resetRegion, "清除本区的单独设置，重新跟随默认值");
+    resetRegion.Click += async (_, _) =>
+    {
+      var region = glassMap.SelectedKey;
+      foreach (var field in new[] { "enabled", "blur", "gloss", "transparency" }) live.Remove(RegionKey(region, field));
+      await SaveAsync(RegionKey(region, "reset"), 0);
+    };
+    readers.Add(values =>
+    {
+      var prefix = $"region-{glassMap.SelectedKey}-";
+      resetRegion.Enabled = values.GetValueOrDefault("glass-enabled", 1) == 1 &&
+        new[] { "enabled", "blur", "gloss", "transparency" }.Any(field => values.ContainsKey(prefix + field));
+    });
+    regionHeader.Controls.Add(resetRegion, 1, 0);
+    glassMap.SelectedChanged += (_, _) =>
+    {
+      regionToggle.Text = glassMap.SelectedLabel + "玻璃";
+      regionToggle.AccessibleName = regionToggle.Text;
+      ReadSettings();
+    };
+    AddSection("全局玻璃与配色");
     AddSelect("Codex 配色", "palette-mode", ["随壁纸", "跟随 Codex", "浅色", "深色"], [0, 1, 2, 3], 0);
     AddSelect("外观弹窗缩放", "set-panel-scale", ["85%", "100%", "115%", "130%", "150%"], [85, 100, 115, 130, 150], 100);
     groups.Controls.Add(revealRow);
     groups.Controls.Add(panelRow);
-    AddSection("玻璃材质");
-    AddSelect("液态玻璃", "glass-enabled", ["关闭", "开启"], [0, 1], 1);
     AddSlider("雾化", "glass-blur", 0, 24, 12, " px");
     AddSlider("边缘高光", "glass-gloss", 0, 100, 80, "%");
-    AddSelect("侧栏玻璃", "glass-sidebar", ["关闭", "开启"], [0, 1], 0);
-    AddSelect("顶栏玻璃", "glass-titlebar", ["关闭", "开启"], [0, 1], 0);
+    AddSelect("侧栏默认开关", "glass-sidebar", ["关闭", "开启"], [0, 1], 0);
+    AddSelect("顶部默认开关", "glass-titlebar", ["关闭", "开启"], [0, 1], 0);
 
     groups = playback;
     var transport = new TableLayoutPanel

@@ -982,9 +982,12 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
   // #codex-dream-skin-media; runtime poster transport still swaps in a real
   // captured frame if the video element is ever reclaimed.
   const isImageArt = loadedTheme.mediaType === "image" && Boolean(loadedTheme.imageBytes);
-  const artDataUrl = isImageArt
-    ? `data:${loadedTheme.artMime ?? "image/png"};base64,${loadedTheme.imageBytes.toString("base64")}`
-    : "";
+  const mime = loadedTheme.artMime ?? "image/png";
+  if (isImageArt && (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mime) ||
+      !Buffer.isBuffer(loadedTheme.imageBytes) || loadedTheme.imageBytes.length < 1 ||
+      loadedTheme.imageBytes.length > MAX_ART_BYTES)) {
+    throw new Error("Invalid wallpaper image");
+  }
   const styleRevision = createHash("sha256").update(combinedCss).digest("hex").slice(0, 20);
   // Stable for both image and video themes; loadTheme already folds media bytes
   // (or size+mtime for video) plus Safe CSS into the fingerprint.
@@ -1006,13 +1009,19 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
   // stray "$`" produced a SyntaxError, while "$&"/"$$" silently corrupted the
   // theme name. Verified compat-profile overrides (if any landed before this
   // build) are folded in first via the same function-replacement discipline.
-  const payload = applyCompatOverridesToTemplate(template, compatSelectorOverrides)
+  const source = applyCompatOverridesToTemplate(template, compatSelectorOverrides)
     .replace("__DREAM_SKIN_CSS_JSON__", () => JSON.stringify(combinedCss))
-    .replace("__DREAM_SKIN_ART_JSON__", () => JSON.stringify(artDataUrl))
     .replace("__DREAM_SKIN_THEME_JSON__", () => JSON.stringify(loadedTheme.theme))
     .replace("__DREAM_SKIN_VERSION_JSON__", () => JSON.stringify(SKIN_VERSION))
     .replace("__DREAM_SKIN_STYLE_REVISION_JSON__", () => JSON.stringify(styleRevision))
     .replace("__DREAM_SKIN_PAYLOAD_REVISION_JSON__", () => JSON.stringify(revision));
+  // Validate the exact program with an empty string in the fixed art slot.
+  // V8 can retain compiled source for several generations. Compiling the
+  // wallpaper bytes here would keep old multi-megabyte images in that cache.
+  const parts = source.split("__DREAM_SKIN_ART_JSON__");
+  if (parts.length !== 2) throw new Error("Payload art placeholder is missing or duplicated");
+  const [head, tail] = parts;
+  const payload = head + '""' + tail;
   // Defence in depth for every caller, not just --check-payload: a template
   // splice leaves an unreplaced placeholder token behind and usually breaks the
   // syntax outright, so refuse to hand a corrupted script to the renderer.
@@ -1027,7 +1036,21 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
     throw new Error(`Payload failed to parse as JavaScript: ${error.message}`);
   }
   const { imageBytes: _imageBytes, mediaBytes: _mediaBytes, ...themeState } = loadedTheme;
-  return { ...themeState, payload, revision, artDataUrl };
+  if (!isImageArt) return { ...themeState, payload, revision, artDataUrl: "" };
+  const artDataUrl = `data:${mime};base64,${Buffer.prototype.toString.call(loadedTheme.imageBytes, "base64")}`;
+  return imagePayload(themeState, revision, head, tail, artDataUrl);
+}
+
+// Keep one image string and no closure over loadTheme's input buffers.
+// A fixed MIME and Buffer's base64 alphabet contain no JSON escapes.
+// The complete source is only materialized by a transport that needs it.
+function imagePayload(themeState, revision, head, tail, artDataUrl) {
+  const prefix = head + '"';
+  const suffix = '"' + tail;
+  return {
+    ...themeState, revision, artDataUrl,
+    get payload() { return prefix + artDataUrl + suffix; },
+  };
 }
 
 export function isOpacityOnlyThemeChange(previous, next) {
@@ -2106,14 +2129,22 @@ async function runWatch(options) {
   let signalled = false;
   let resume;
   const wake = () => { signalled = true; resume?.(); };
-  let directoryWatcher;
-  if (controlsSource && options.themeDir) {
+  const directoryWatchers = [];
+  function watchSettings(directory, names) {
+    const accepted = new Set(names.map(name => name.toLowerCase()));
     try {
-      directoryWatcher = watch(options.themeDir, (_, name) => {
-        if (name?.toLowerCase() === "theme.json") wake();
+      const watcher = watch(directory, (_, name) => {
+        if (name && accepted.has(name.toLowerCase())) wake();
       });
-      directoryWatcher.on("error", () => directoryWatcher.close());
-    } catch { /* Periodic audits still pick up theme changes. */ }
+      watcher.on("error", () => watcher.close());
+      directoryWatchers.push(watcher);
+    } catch { /* The bounded audit loop also recovers from unavailable watches. */ }
+  }
+  if (controlsSource) {
+    if (options.themeDir) watchSettings(options.themeDir, ["theme.json"]);
+    // A native Studio edit atomically renames the finished preferences file.
+    // Ignore staging files, scene frames and other churn in the state folder.
+    watchSettings(path.dirname(options.pauseFile), ["studio-appearance.json", path.basename(options.pauseFile)]);
   }
   let lastPreferencesError = 0;
   const relay = relayStudioScene(options.pauseFile, () => ({
@@ -2237,6 +2268,11 @@ async function runWatch(options) {
                 const updated = values();
                 if (pending.action.kind === "set-reveal") updated.reveal = pending.action.value;
                 if (pending.action.kind === "set-transparency") updated.transparency = pending.action.value;
+                if (pending.action.kind === "reset-framing") {
+                  updated.fit = 0;
+                  updated.zoom = 100;
+                  updated.framing = { mode: "cover", x: .5, y: .5, zoom: 1 };
+                }
                 if (pending.action.kind === "set-fit") {
                   updated.fit = pending.action.value;
                   if (updated.fit === 1) updated.zoom = 100;
@@ -2438,7 +2474,7 @@ async function runWatch(options) {
     }
   } finally {
     stopping = true;
-    directoryWatcher?.close();
+    for (const watcher of directoryWatchers) watcher.close();
     await relay.catch(() => {});
     for (const [id, session] of sessions) {
       await removeEarlyPayload(session, earlyScripts.get(id));

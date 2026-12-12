@@ -8,6 +8,15 @@ internal static class SceneLayersTests
 {
   internal static void Run()
   {
+    using (var opacity = new System.Drawing.Bitmap(37, 5, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+    {
+      using (var graphics = System.Drawing.Graphics.FromImage(opacity)) graphics.Clear(System.Drawing.Color.White);
+      if (!SceneArtwork.IsOpaque(opacity)) throw new InvalidOperationException("Opaque layer was rejected.");
+      opacity.SetPixel(36, 4, System.Drawing.Color.FromArgb(223, 200, 80, 10));
+      if (SceneArtwork.IsOpaque(opacity)) throw new InvalidOperationException("Alpha below 224 was accepted.");
+      opacity.SetPixel(36, 4, System.Drawing.Color.FromArgb(224, 200, 80, 10));
+      if (!SceneArtwork.IsOpaque(opacity)) throw new InvalidOperationException("Alpha at 224 was rejected.");
+    }
     var scene = Scene(64, 36,
       new { image = "models/base.json", size = "64 36", origin = "32 18 0" },
       new { image = "models/overlay.json", size = "16 12", origin = "16 9 0", alpha = .5 });

@@ -12,6 +12,7 @@ internal sealed class SceneStreamHost : IDisposable
   private static readonly HttpClient StreamProbeClient = new();
   private readonly string _stateRoot;
   private Process? _process;
+  internal StudioUsageRoot? UsageRoot => StudioUsage.Identify(Volatile.Read(ref _process));
   private string? _streamFile;
   private (string ScenePath, Uri Uri)? _activePreview;
   private bool _disposed;

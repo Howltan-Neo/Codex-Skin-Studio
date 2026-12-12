@@ -6,10 +6,32 @@ await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
 GalleryLayoutTests.Run();
 GallerySortingTests.Run();
+StudioUsageTests.Run();
+RetiredSceneCacheTests.Run();
+const string threadLink = "codex://threads/01234567-89ab-4def-8123-456789abcdef";
+if (!StudioThreadLink.TryParse(threadLink, out var parsedThread) || parsedThread.ToString("D") != threadLink[16..] ||
+    new[] { "codex://threads/" + Guid.Empty, threadLink + "?prompt=hello", threadLink + "#other",
+      "https://example.org", "file:///C:/tmp", threadLink + "/more", "codex://threads/" + threadLink, "" }
+    .Any(value => StudioThreadLink.TryParse(value, out _)))
+  throw new InvalidOperationException("Only local, unadorned Codex thread URLs are allowed.");
 SceneArtworkTests.Run();
 SceneLayersTests.Run();
 SceneRawTextureTests.Run();
 ScenePosterCacheTests.Run();
+
+var sceneSource = Path.GetFullPath("original/scene.pkg");
+var sameTitle = new WallpaperEngineGalleryItem("same", "Same title", "scene", "original", null, null, "preview", sceneSource);
+var published = new DreamSkinStatus(true, true, false, sameTitle.Title, "art-new.jpg", WallpaperKind.Image,
+  100, FramingIdentity: WallpaperEngineGalleryItem.MediaIdentity(sceneSource));
+Check(published.MatchesScenePoster(sameTitle), "A verified live scene can rejoin its own first frame.");
+Check(!published.MatchesScenePoster(sameTitle with { ScenePath = Path.GetFullPath("duplicate/scene.pkg") }) &&
+      !published.MatchesScenePoster(sameTitle with { ScenePath = null }) &&
+      !published.MatchesScenePoster(sameTitle with { Type = "video" }) &&
+      !(published with { FramingIdentity = null }).MatchesScenePoster(sameTitle) &&
+      !(published with { Paused = true }).MatchesScenePoster(sameTitle) &&
+      !(published with { WatcherRunning = false }).MatchesScenePoster(sameTitle) &&
+      !(published with { MediaKind = WallpaperKind.Video }).MatchesScenePoster(sameTitle),
+  "No scene restart from a matching title, stopped or paused session, or unverified poster.");
 
 var playlistDraft = new WallpaperPlaylist("test", "草稿", ["first"], 5, false);
 var draftVersion = playlistDraft.EditVersion;

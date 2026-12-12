@@ -38,6 +38,7 @@ internal sealed class WallpaperRotation : IDisposable
   private readonly Queue<string> _favoriteShuffle = new();
   private string? _current;
   private string? _currentMode;
+  private string? _recoveryPoster;
   private string? _hintId;
   private bool _busy;
   private bool _disposed;
@@ -260,8 +261,7 @@ internal sealed class WallpaperRotation : IDisposable
       item.Path, item.Path, mode, Source: "manager-local");
   }
 
-  internal static string MediaIdentity(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-    System.Text.Encoding.UTF8.GetBytes("media:" + Path.GetFullPath(path).ToUpperInvariant())));
+  internal static string MediaIdentity(string path) => WallpaperEngineGalleryItem.MediaIdentity(path);
 
   public void ClearCurrent() { _current = null; _currentMode = null; PrepareCandidate(); }
 
@@ -324,6 +324,24 @@ internal sealed class WallpaperRotation : IDisposable
     if (matching.SingleOrDefault(item => item.Id == _current) is { } current)
       return current with { ApplyMode = _currentMode ?? current.ApplyMode };
     return matching.Length == 1 ? matching[0] : null;
+  }
+
+  internal void RecoverSceneIfNeeded(DreamSkinStatus status, WallpaperEngineGalleryItem? active)
+  {
+    if (_disposed || _busy || _currentMode is not null || active is null || active.Id != _current ||
+        status.MediaPath == _recoveryPoster || !status.MatchesScenePoster(active)) return;
+    _recoveryPoster = status.MediaPath;
+    _ = RecoverAsync();
+
+    async Task RecoverAsync()
+    {
+      // Reconnect only the producer. Do not rewrite the theme, change the
+      // selection, advance a playlist, or restart its timer on a UI restart.
+      var joined = await _service.TryResumePublishedSceneAsync(active, status, _lifetime.Token);
+      if (_disposed || _current != active.Id || _currentMode is not null) return;
+      if (joined == true) _currentMode = "scene-live";
+      else if (joined is null && _recoveryPoster == status.MediaPath) _recoveryPoster = null;
+    }
   }
 
   public void Select(string? id)

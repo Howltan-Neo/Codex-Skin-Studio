@@ -182,13 +182,18 @@ internal static partial class SceneArtwork
     }
     if (selected is not { } level || stream.Position != limit) return null;
     token.ThrowIfCancellationRequested();
-    var buffer = new byte[level.Length];
-    stream.Position = level.Offset;
-    stream.ReadExactly(buffer);
-    var data = buffer.AsSpan();
-    if (format == 2 ? !data[..3].SequenceEqual(new byte[] { 0xff, 0xd8, 0xff }) || data[^2] != 0xff || data[^1] != 0xd9
-                    : !data[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return null;
-    using var encoded = new MemoryStream(buffer, writable: false);
+    using var encoded = new TextureStream(stream, level.Offset, level.Length);
+    Span<byte> signature = stackalloc byte[8];
+    encoded.ReadExactly(signature);
+    if (format == 2)
+    {
+      if (signature[0] != 0xff || signature[1] != 0xd8 || signature[2] != 0xff) return null;
+      encoded.Seek(-2, SeekOrigin.End);
+      encoded.ReadExactly(signature[..2]);
+      if (signature[0] != 0xff || signature[1] != 0xd9) return null;
+    }
+    else if (!signature.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return null;
+    encoded.Position = 0;
     var frame = BitmapFrame.Create(encoded, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.PreservePixelFormat,
       BitmapCacheOption.None);
     if (frame.PixelWidth != selectedW || frame.PixelHeight != selectedH) return null;
@@ -207,5 +212,71 @@ internal static partial class SceneArtwork
     image.Freeze();
     token.ThrowIfCancellationRequested();
     return image;
+  }
+
+  // WIC may seek while probing a JPEG/PNG. Expose only the validated mip,
+  // without copying up to 10 MiB per layer into a retained MemoryStream.
+  // Each reader owns its package cursor until OnLoad has detached the frame.
+  internal sealed class TextureStream : Stream
+  {
+    private Stream? _package;
+    private readonly long _offset;
+    private long _position;
+
+    internal TextureStream(Stream package, long offset, int length)
+    {
+      if (!package.CanRead || !package.CanSeek || offset < 0 || length <= 0 || length > MaxEncoded ||
+          offset > package.Length - length) throw new InvalidDataException("纹理数据超出场景文件范围。");
+      _package = package;
+      _offset = offset;
+      Length = length;
+    }
+
+    public override bool CanRead => _package is not null;
+    public override bool CanSeek => _package is not null;
+    public override bool CanWrite => false;
+    public override long Length { get; }
+    public override long Position
+    {
+      get => _position;
+      set => Seek(value, SeekOrigin.Begin);
+    }
+
+    public override long Seek(long offset, SeekOrigin origin)
+    {
+      ObjectDisposedException.ThrowIf(_package is null, this);
+      long start = origin switch
+      {
+        SeekOrigin.Begin => 0,
+        SeekOrigin.Current => _position,
+        SeekOrigin.End => Length,
+        _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+      };
+      if (offset < -start || offset > Length - start) throw new IOException("纹理读取位置超出范围。");
+      return _position = start + offset;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override int Read(Span<byte> buffer)
+    {
+      ObjectDisposedException.ThrowIf(_package is null, this);
+      int count = (int)Math.Min(buffer.Length, Length - _position);
+      if (count == 0) return 0;
+      if (_package.Position != _offset + _position) _package.Position = _offset + _position;
+      int read = _package.Read(buffer[..count]);
+      _position += read;
+      return read;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+      _package = null;
+      base.Dispose(disposing);
+    }
+
+    public override void Flush() { }
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
   }
 }

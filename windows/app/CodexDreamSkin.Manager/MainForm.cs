@@ -170,6 +170,7 @@ internal sealed partial class MainForm : Form
       if (_editingCrop || ComposeInline) UpdatePreviewTarget();
       if (_shown) RefreshStatus();
       _statusTimer.Interval = 6500;
+      _usageTimer.Interval = 3200;
       _deactivatePreview.Stop();
       _inactivePreview = false;
       _preview.HoldVideo(_videoHeld);
@@ -187,6 +188,7 @@ internal sealed partial class MainForm : Form
       if (_disposed) return;
       CompareOriginal(false);
       _statusTimer.Interval = 18000;
+      _usageTimer.Interval = 12000;
       if (!_previewSuspended) _deactivatePreview.Start();
     };
     _searchTimer.Tick += async (_, _) =>
@@ -242,6 +244,7 @@ internal sealed partial class MainForm : Form
     UpdatePreviewPlayback();
     RefreshStatus();
     if (Visible && WindowState != FormWindowState.Minimized) _statusTimer.Start();
+    SyncUsage();
     StartReleaseChecks();
     _rotation.Restart();
   }
@@ -301,6 +304,8 @@ internal sealed partial class MainForm : Form
       CancelSelectionPreview();
       _deactivatePreview.Dispose();
       _statusTimer.Dispose();
+      _usageTimer.Dispose();
+      _sampler = null;
       _workspace?.Dispose();
       _rotation.Dispose();
       _searchTimer.Dispose();
@@ -418,10 +423,7 @@ internal sealed partial class MainForm : Form
     _startButton.Size = new Size(150, 42);
     _startButton.Anchor = AnchorStyles.None;
     _startButton.AccessibleName = "启动或重新应用 Codex 动态壁纸";
-    _startButton.Click += async (_, _) => await RunOperationAsync(
-      "正在启动 Codex 动态壁纸…",
-      () => _service.StartAsync(_lifetime.Token),
-      "Codex 动态壁纸已启动。");
+    _startButton.Click += async (_, _) => await StartFromStudioAsync();
     ConfigureButton(_importButton, "添加壁纸", false);
     _importButton.AccessibleName = "添加图片或视频壁纸";
     _importButton.Click += async (_, _) => await ImportWallpapersAsync();
@@ -2238,12 +2240,34 @@ internal sealed partial class MainForm : Form
     });
   }
 
+  private async Task StartFromStudioAsync()
+  {
+    if (_busy || _disposed) return;
+    if (_lastStatus?.RestartTarget is not { } target)
+    {
+      await RunOperationAsync("正在启动 Codex 动态壁纸…", () => _service.StartAsync(_lifetime.Token), "Codex 动态壁纸已启动。");
+      return;
+    }
+    ShowManager();
+    using var prompt = new StudioRestartPrompt();
+    if (prompt.ShowDialog(this) != DialogResult.Yes || _disposed) return;
+    bool returned = false;
+    var link = prompt.ThreadId;
+    var resume = prompt.Resume;
+    await RunOperationAsync("正在关闭原窗口并应用皮肤…",
+      async () => returned = await _service.RestartWithSkinAsync(target, resume, link, _lifetime.Token),
+      "已重启并应用皮肤。", outcome: () => returned ? "已恢复会话并应用皮肤。"
+        : link.HasValue ? "已应用皮肤，已请求打开指定会话。"
+        : resume ? "已应用皮肤，未确认回到原会话。" : "已重启并应用皮肤。");
+  }
+
   private async Task RunOperationAsync(
     string progress,
     Func<Task> operation,
     string success,
     bool refreshLibrary = false,
-    bool applying = false)
+    bool applying = false,
+    Func<string>? outcome = null)
   {
     if (_busy)
     {
@@ -2255,7 +2279,7 @@ internal sealed partial class MainForm : Form
     try
     {
       await operation();
-      ShowMessage(success, false);
+      ShowMessage(outcome?.Invoke() ?? success, false);
       RefreshStatus();
       if (refreshLibrary)
       {
@@ -2343,7 +2367,13 @@ internal sealed partial class MainForm : Form
       _rotation.ObservePlayback(status.WatcherRunning && !status.Paused &&
         settings.GetValueOrDefault("paused") == 0 && settings.GetValueOrDefault("focused") == 0);
     _statusLabel.Text = summary;
-    _startButton.Text = status.WatcherRunning ? "重新应用" : "启动 Codex";
+    _startButton.Text = status.RestartTarget is not null ? "重启并应用" : status.WatcherRunning ? "重新应用" : "启动 Codex";
+    var startLabel = status.RestartTarget is not null ? "正常关闭 Codex，再带皮肤重启" : "启动或重新应用 Codex 动态壁纸";
+    if (_startButton.AccessibleName != startLabel)
+    {
+      _startButton.AccessibleName = startLabel;
+      _toolTip.SetToolTip(_startButton, startLabel);
+    }
     _toolTip.SetToolTip(_statusLabel, $"{summary}；当前壁纸：{status.CurrentWallpaperLabel}");
     _statusDot.BackColor = status.Paused
       ? Warning
@@ -2356,6 +2386,8 @@ internal sealed partial class MainForm : Form
     _pauseButton.Glyph = status.Paused ? ActionGlyph.Resume : ActionGlyph.Pause;
     _pauseButton.Enabled = !_busy && (status.WatcherRunning || status.Paused);
     _activeItem = _rotation.ResolveCurrent(status);
+    if (settings?.GetValueOrDefault("paused") == 0 && settings.GetValueOrDefault("focused") == 0)
+      _rotation.RecoverSceneIfNeeded(status, _activeItem);
     _embeddedGallery?.SetActive(_activeItem?.Id);
     _themesPage?.SetActive(status.ActiveThemeId);
     if (_gallerySelection is null && !_editingCrop && (_wallpaperEngineButton.StudioSelected || _favoritesButton.StudioSelected))
@@ -2463,10 +2495,7 @@ internal sealed partial class MainForm : Form
     }
 
     AddItem("打开壁纸管理器", ActionGlyph.Window, (_, _) => ShowManager());
-    AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await RunOperationAsync(
-      "正在启动 Codex 动态壁纸…",
-      () => _service.StartAsync(_lifetime.Token),
-      "Codex 动态壁纸已启动。"));
+    var launch = AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await StartFromStudioAsync());
     var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
     var focus = AddItem("开启专注模式", ActionGlyph.Focus, async (_, _) =>
     {
@@ -2501,6 +2530,8 @@ internal sealed partial class MainForm : Form
         }
       }
       var (paused, focused) = _service.GetPlaybackPreferences();
+      launch.Text = _lastStatus?.RestartTarget is null ? "启动 / 重新应用" : "重启并应用皮肤";
+      launch.Enabled = !_busy;
       playback.Text = WallpaperPlaybackLabel(paused);
       playback.Enabled = focus.Enabled = !_busy;
       focus.Text = focused ? "退出专注模式" : "开启专注模式";
@@ -2564,6 +2595,7 @@ internal sealed partial class MainForm : Form
     {
       _windowSuspended = background;
       if (_shown) _statusTimer.Enabled = !background;
+      SyncUsage();
       _libraryGrid.SetSuspended(background);
       _embeddedGallery?.SetSuspended(background);
       _themesPage?.SetSuspended(background);

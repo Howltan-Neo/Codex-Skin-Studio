@@ -646,6 +646,8 @@ internal sealed class WallpaperMediaView : ElementHost
 
   public static BitmapSource DecodeSceneFrame(Bitmap frame)
   {
+    var copy = ScenePreviewFrame.CopyStill(frame);
+    if (copy is not null) return copy;
     using var stream = new MemoryStream();
     frame.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
     stream.Position = 0;

@@ -10,6 +10,15 @@ internal static class SceneRawTextureTests
     var rgba = Enumerable.Repeat(new byte[] { 255, 0, 0, 255 }, 16).SelectMany(x => x).ToArray();
     var raw = Texture(0, 4, 4, 3, 2, false, [(4, 4, 0, 0, rgba)]);
     Verify(raw, 16, 3, 2, [0, 0, 255, 255]);
+    byte[] mixed = [1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0];
+    using (var reader = new BinaryReader(new MemoryStream(Texture(0, 3, 2, 2, 2, false, [(3, 2, 0, 0, mixed)]))))
+    {
+      var picture = SceneRawTexture.TryReadRawTexture(reader, 0, (int)reader.BaseStream.Length, 16, out _);
+      var output = new byte[16];
+      picture?.CopyPixels(output, 8, 0);
+      if (!output.SequenceEqual(new byte[] { 3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12, 15, 14, 13, 16 }))
+        throw new InvalidOperationException("Padded RGBA lost color or alpha across a row.");
+    }
     var literal = new byte[66];
     literal[0] = 0xf0; literal[1] = 49;
     rgba.CopyTo(literal, 2);

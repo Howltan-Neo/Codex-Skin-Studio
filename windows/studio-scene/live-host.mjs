@@ -38,19 +38,25 @@ if (!sceneInfo.isFile() || sceneInfo.dev !== pkg.dev || sceneInfo.ino !== pkg.in
   throw Error("Scene package changed during opening");
 }
 const scenePatch = await readScenePatch(sceneHandle).catch(() => null);
-const engineInfo = await lstat(engine);
-if (!engineInfo.isFile() || engineInfo.size !== 1122847) throw Error("Scene engine integrity check failed");
-const engineBytes = await readFile(engine);
-if (createHash("sha256").update(engineBytes).digest("hex") !==
+// Keep a single verified bundle. Patching the ASCII hook in bytes avoids
+// keeping both the original and a UTF-16 copy alive for the whole session.
+async function readEngineWithClock() {
+  const info = await lstat(engine);
+  if (!info.isFile() || info.size !== 1122847) throw Error("Scene engine integrity check failed");
+  const bytes = await readFile(engine);
+  if (createHash("sha256").update(bytes).digest("hex") !==
       "469e79fb50ba2991ce1e26af967ccffb797c8937fa927fce148e9340dae85d43") throw Error("Scene engine integrity check failed");
-// WebWallGL 3.1.1's verified bundle has one text sandbox factory. The hook
-// supplies a host-owned clock in scripts-off mode and retains that mode's
-// existing rejection for every other author script.
-const textFactory = "Be=>ln(Be,Q.textScriptProps,pe())";
-const engineSource = engineBytes.toString("utf8");
-if (engineSource.split(textFactory).length !== 2) throw Error("Scene engine text hook changed");
-const engineWithClock = engineSource.replace(textFactory,
-  "Be=>(cn&&globalThis.createStudioClock?.(Be,Q,Ke))||ln(Be,Q.textScriptProps,pe())");
+  // The verified 3.1.1 hook retains scripts-off rejection for every other author script.
+  const factory = "Be=>ln(Be,Q.textScriptProps,pe())";
+  const index = bytes.indexOf(factory);
+  if (index < 0 || bytes.indexOf(factory, index + 1) >= 0) throw Error("Scene engine text hook changed");
+  return Buffer.concat([
+    bytes.subarray(0, index),
+    Buffer.from("Be=>(cn&&globalThis.createStudioClock?.(Be,Q,Ke))||ln(Be,Q.textScriptProps,pe())"),
+    bytes.subarray(index + factory.length),
+  ]);
+}
+const engineWithClock = await readEngineWithClock();
 
 const browsers = [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"]].filter(Boolean)
   .flatMap((root) => ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"].map(name => path.join(root, name)));
@@ -95,7 +101,10 @@ async function publish(request, response, isPoster) {
       if (size > limit) { response.writeHead(413).end(); return; }
       chunks.push(chunk);
     }
-    const body = Buffer.concat(chunks);
+    // Ordinary packets fit in one read. Forward that buffer directly and
+    // release any split chunks before waiting on a pipe or the filesystem.
+    const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
+    chunks.length = 0;
     if (inspector) {
       if (!isPoster || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
           body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
@@ -165,6 +174,12 @@ function validPacket(packet) {
   return true;
 }
 
+const routes = new Map([
+  [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
+  [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
+  [token + "/engine.js", ["text/javascript", engineWithClock]],
+]);
+
 const server = createServer(async (request, response) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -191,11 +206,6 @@ const server = createServer(async (request, response) => {
       } else response.writeHead(202).end();
       return;
     }
-    const routes = new Map([
-      [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
-      [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
-      [token + "/engine.js", ["text/javascript", engineWithClock]],
-    ]);
     if (routes.has(url.pathname)) {
       const [type, body] = routes.get(url.pathname);
       response.writeHead(200, { "Content-Type": type }).end(body); return;

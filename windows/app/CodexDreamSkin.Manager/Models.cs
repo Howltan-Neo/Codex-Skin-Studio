@@ -90,6 +90,8 @@ internal sealed record WallpaperEngineGalleryItem(
   string? Source = null, string? Rating = null, string? PosterPath = null)
 {
   public bool CanApply => ApplyMode is not null || ScenePath is not null;
+  internal static string MediaIdentity(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+    System.Text.Encoding.UTF8.GetBytes("media:" + Path.GetFullPath(path).ToUpperInvariant())));
   public string TypeLabel => Type switch
   {
     "video" => "视频",
@@ -117,6 +119,21 @@ internal sealed record WallpaperPlaylist(string Id, string Name, string[] Wallpa
 
 internal sealed record WallpaperEngineLibrary(WallpaperEngineGalleryItem[] Items, WallpaperPlaylist[] Playlists);
 
+internal sealed record CodexWindowIdentity(int Pid, long StartedUtcTicks, nint Window);
+
+internal static class StudioThreadLink
+{
+  internal static bool TryParse(string? input, out Guid thread)
+  {
+    const string prefix = "codex://threads/";
+    thread = Guid.Empty;
+    if (input is null || input.Length > 128) return false;
+    var value = input.Trim();
+    return value.Length == prefix.Length + 36 && value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+      Guid.TryParseExact(value.AsSpan(prefix.Length), "D", out thread) && thread != Guid.Empty;
+  }
+}
+
 internal sealed record DreamSkinStatus(
   bool WatcherRunning,
   bool CodexRunning,
@@ -129,6 +146,17 @@ internal sealed record DreamSkinStatus(
   string? FramingIdentity = null,
   string? ActiveThemeId = null)
 {
+  internal CodexWindowIdentity? RestartTarget { get; init; }
+
+  // A live Studio scene is represented by its committed JPEG first frame.
+  // Match only the validated scene source, never a same-named static cover.
+  internal bool MatchesScenePoster(WallpaperEngineGalleryItem? item) =>
+    WatcherRunning && CodexRunning && !Paused && MediaKind == WallpaperKind.Image &&
+    MediaPath is not null && Path.GetExtension(MediaPath).Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+    item is { Type: "scene", ScenePath: { } scene } && Path.IsPathFullyQualified(scene) &&
+    item.Title == ActiveTheme && FramingIdentity is { Length: 64 } identity &&
+    identity.Equals(WallpaperEngineGalleryItem.MediaIdentity(scene), StringComparison.OrdinalIgnoreCase);
+
   // Compare the media, not the display name. A playlist may contain different
   // wallpapers with identical titles. Saved themes can share their source file.
   public bool HasSameWallpaper(DreamSkinStatus other) =>

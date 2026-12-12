@@ -2183,6 +2183,141 @@ function Get-DreamSkinCodexProcesses {
     })
 }
 
+function Initialize-DreamSkinWindowValidationNative {
+  if (-not ('DreamSkin.WindowOwner' -as [type])) {
+    Add-Type -Namespace DreamSkin -Name WindowOwner -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true)]
+public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+[DllImport("kernel32.dll", SetLastError = true)]
+[return: MarshalAs(UnmanagedType.Bool)]
+public static extern bool CheckRemoteDebuggerPresent(IntPtr process, [MarshalAs(UnmanagedType.Bool)] out bool debuggerPresent);
+'@
+  }
+}
+
+function Test-DreamSkinOwnedMainWindow {
+  param([int]$ProcessId, [IntPtr]$Handle)
+  if ($ProcessId -le 0 -or $Handle -eq [IntPtr]::Zero) { return $false }
+  Initialize-DreamSkinWindowValidationNative
+  $owner = [uint32]0
+  return [DreamSkin.WindowOwner]::GetWindowThreadProcessId($Handle, [ref]$owner) -ne 0 -and
+    $owner -eq [uint32]$ProcessId
+}
+
+function Test-DreamSkinExternalDebugger {
+  param([Parameter(Mandatory = $true)][object]$Process)
+  Initialize-DreamSkinWindowValidationNative
+  $present = $false
+  if (![DreamSkin.WindowOwner]::CheckRemoteDebuggerPresent($Process.Handle, [ref]$present)) {
+    throw 'The Codex debugger status could not be verified.'
+  }
+  return $present
+}
+
+function Get-DreamSkinReplacementProcesses {
+  param([Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Registered)
+  $entries = @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop)
+  $matched = @()
+  foreach ($entry in $entries) {
+    $path = Get-DreamSkinProcessExecutablePath -ProcessInfo $entry
+    if (!$path) { throw 'A running ChatGPT process could not be identified.' }
+    if (@($Registered | Where-Object { Test-DreamSkinPathEqual -Left $path -Right $_.Executable }).Count) {
+      $matched += $entry
+    }
+  }
+  return $matched
+}
+
+function Get-DreamSkinAuthorizedReplacement {
+  param(
+    [Parameter(Mandatory = $true)][object]$Codex,
+    [Parameter(Mandatory = $true)][int]$ProcessId,
+    [Parameter(Mandatory = $true)][long]$StartedTicks,
+    [AllowNull()][object]$PreviousState
+  )
+  if ($ProcessId -le 0 -or $StartedTicks -le 0) { throw 'Invalid authorized Codex identity.' }
+  Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
+  $registered = @(Get-DreamSkinRegisteredCodexInstalls)
+  $matchingInstall = @($registered | Where-Object {
+    $_.PackageFullName -ceq $Codex.PackageFullName -and
+      (Test-DreamSkinPathEqual -Left $_.Executable -Right $Codex.Executable)
+  })
+  if ($matchingInstall.Count -ne 1) { throw 'The authorized Codex installation is no longer uniquely registered.' }
+  if ($PreviousState -and [int]$PreviousState.managedCodexPid -eq $ProcessId) {
+    throw 'A previously managed Codex process cannot be replaced by this operation.'
+  }
+  $all = @(Get-DreamSkinReplacementProcesses -Registered $registered)
+  $all = @($all | Sort-Object ProcessId -Unique)
+  if ($all.Count -eq 0) { throw 'The authorized Codex process is no longer running.' }
+  foreach ($entry in $all) {
+    $commandLine = "$($entry.CommandLine)"
+    if (!$commandLine -or $commandLine.Length -gt 32768) { throw 'A Codex command line could not be verified.' }
+    try { $decoded = [Uri]::UnescapeDataString($commandLine) } catch { throw 'A Codex command line could not be verified.' }
+    if ($decoded -match '(?i)--(?:remote-debugging(?:-port|-pipe|-address)?|inspect(?:-brk|-port)?)(?:[=\s"]|$)' -or
+        ($decoded -notmatch '(?i)(?:^|[\s"])--type(?:=|\s)' -and
+          $decoded -match '(?i)--user-data-dir(?:[=\s"]|$)')) {
+      throw 'A debugging or separate-profile Codex process is active.'
+    }
+  }
+  $main = @($all | Where-Object { "$($_.CommandLine)" -notmatch '(?i)(?:^|[\s"])--type(?:=|\s)' })
+  if ($main.Count -ne 1 -or [int]$main[0].ProcessId -ne $ProcessId) {
+    throw 'The authorized Codex process is not the only main instance.'
+  }
+  # A listening socket could be a separately enabled debugger. If ownership
+  # cannot be inspected, fail closed rather than assume it is an ordinary app.
+  $ids = @{}; foreach ($entry in $all) { $ids[[int]$entry.ProcessId] = $true }
+  $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+  if (@($listeners | Where-Object { $ids.ContainsKey([int]$_.OwningProcess) }).Count) {
+    throw 'A Codex process has an active listening endpoint.'
+  }
+  $target = Get-Process -Id $ProcessId -ErrorAction Stop
+  try {
+    $created = $target.StartTime.ToUniversalTime()
+    if ($target.HasExited -or $created.Ticks -ne $StartedTicks -or
+        !$main[0].CreationDate -or
+        [Math]::Abs(($created - $main[0].CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1 -or
+        $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+        !(Test-DreamSkinPathEqual -Left $target.Path -Right $Codex.Executable) -or (Test-DreamSkinExternalDebugger -Process $target) -or
+        !(Test-DreamSkinOwnedMainWindow -ProcessId $ProcessId -Handle $target.MainWindowHandle)) {
+      throw 'The authorized Codex window identity changed.'
+    }
+    return $target
+  } catch {
+    $target.Dispose()
+    throw
+  }
+}
+
+function Request-DreamSkinAuthorizedReplacement {
+  param(
+    [Parameter(Mandatory = $true)][object]$Codex,
+    [Parameter(Mandatory = $true)][int]$ProcessId,
+    [Parameter(Mandatory = $true)][long]$StartedTicks,
+    [AllowNull()][object]$PreviousState
+  )
+  $target = Get-DreamSkinAuthorizedReplacement -Codex $Codex -ProcessId $ProcessId -StartedTicks $StartedTicks -PreviousState $PreviousState
+  try {
+    $target.Refresh()
+    if ($target.HasExited -or $target.StartTime.ToUniversalTime().Ticks -ne $StartedTicks -or (Test-DreamSkinExternalDebugger -Process $target) -or
+        !(Test-DreamSkinOwnedMainWindow -ProcessId $ProcessId -Handle $target.MainWindowHandle)) {
+      throw 'The authorized Codex window identity changed.'
+    }
+    if (!$target.CloseMainWindow()) { throw 'Codex did not accept the normal close request.' }
+    if (!$target.WaitForExit(15000) -or !$target.HasExited) {
+      throw 'Codex did not exit. It may have been minimized to the tray or the close was cancelled.'
+    }
+  } finally { $target.Dispose() }
+  # No forcing or second close request. Descendant shutdown may take a moment.
+  $deadline = [DateTime]::UtcNow.AddSeconds(5)
+  do {
+    $remaining = @(Get-DreamSkinReplacementProcesses -Registered @(Get-DreamSkinRegisteredCodexInstalls))
+    if ($remaining.Count -eq 0) { return }
+    if ([DateTime]::UtcNow -ge $deadline) { break }
+    Start-Sleep -Milliseconds 200
+  } while ($true)
+  throw 'Codex did not completely exit. The existing session was preserved.'
+}
+
 function Get-DreamSkinCodexProcessesExcept {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,

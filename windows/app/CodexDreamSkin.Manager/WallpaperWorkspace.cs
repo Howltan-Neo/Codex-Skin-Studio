@@ -310,6 +310,7 @@ internal sealed class WallpaperWorkspace : IDisposable
     var status = await Task.Run(_service.GetStatus, token);
     token.ThrowIfCancellationRequested();
     var active = _rotation.ResolveCurrent(status);
+    _rotation.RecoverSceneIfNeeded(status, active);
     var mode = active?.ApplyMode;
     return new
     {

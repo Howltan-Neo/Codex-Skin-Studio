@@ -49,6 +49,38 @@ internal sealed partial class DreamSkinService : IDisposable
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
 
+  internal async Task<bool> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
+  {
+    if (await Task.Run(() => CodexClientViewport.SingleWindow() != expected || WatcherIsRunning() ||
+          IsManagedWindow(expected), token))
+      throw new InvalidOperationException("Codex 窗口状态已变化，请重新检查后再试。");
+    var arguments = new List<string>
+    {
+      "-ReplaceCodexPid", expected.Pid.ToString(CultureInfo.InvariantCulture),
+      "-ReplaceCodexStartedTicks", expected.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
+    };
+    if (resume && thread is { } id && id != Guid.Empty) arguments.AddRange(["-ResumeThreadId", id.ToString("D")]);
+    else if (resume)
+    {
+      try
+      {
+        var selected = await Task.Run(() => StudioCurrentThread.Capture(expected), token).WaitAsync(TimeSpan.FromSeconds(2), token);
+        if (selected is not null) arguments.AddRange(["-ResumeSelection", selected]);
+      }
+      catch (TimeoutException) { /* Accessibility is optional. Don't hold a restart on another app's UI. */ }
+    }
+    var result = await _runner.RunScriptAsync(_runtime.StartScript, arguments, token, captureOutput: true,
+      timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds);
+    if (result.ExitCode != 0)
+    {
+      var stillOpen = await Task.Run(() => CodexClientViewport.SingleWindow() == expected, token);
+      throw new InvalidOperationException(stillOpen
+        ? "原窗口仍在运行。请保存草稿并从 Codex 菜单退出，然后点击启动。"
+        : "带皮肤的 Codex 未能启动。请确认原窗口已退出，再点击启动。");
+    }
+    return result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal);
+  }
+
   public (bool Paused, bool Focused) GetPlaybackPreferences()
   {
     try
@@ -106,7 +138,20 @@ internal sealed partial class DreamSkinService : IDisposable
       Read(root, "sceneFps", "scene-fps");
       Read(root, "panelScale", "set-panel-scale");
       if (root.TryGetProperty("glass", out var glass) && glass.ValueKind == JsonValueKind.Object)
+      {
         foreach (var field in new[] { "enabled", "blur", "gloss", "sidebar", "titlebar" }) Read(glass, field, "glass-" + field);
+        if (glass.TryGetProperty("regions", out var regions) && regions.ValueKind == JsonValueKind.Object)
+          foreach (var name in new[] { "sidebar", "menu", "titlebar", "composer", "assistant", "user" })
+          {
+            if (!regions.TryGetProperty(name, out var region) || region.ValueKind != JsonValueKind.Object) continue;
+            if (region.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+              values[$"region-{name}-enabled"] = enabled.GetBoolean() ? 1 : 0;
+            foreach (var field in new[] { "blur", "gloss", "transparency" })
+              if (region.TryGetProperty(field, out var number) && number.ValueKind == JsonValueKind.Number &&
+                  number.TryGetInt32(out var value) && value >= 0 && value <= (field == "blur" ? 24 : 100))
+                values[$"region-{name}-{field}"] = value;
+          }
+      }
       if (root.TryGetProperty("effects", out var effects) && effects.ValueKind == JsonValueKind.Object)
         foreach (var field in new[] { "blur", "brightness", "contrast", "saturation", "dim", "flip" }) Read(effects, field, "effect-" + field);
     }
@@ -982,8 +1027,20 @@ internal sealed partial class DreamSkinService : IDisposable
     if (!await Task.Run(WatcherIsRunning, token)) await StartAsync(token);
   }
 
+  private sealed record UsageWatcher(StudioUsageRoot Root);
+  private volatile UsageWatcher? _usageWatcher;
+
+  internal StudioUsage CreateUsageSampler() => new(() =>
+  {
+    var roots = new List<StudioUsageRoot>(_sceneLifetime.Snapshot());
+    if (Volatile.Read(ref _sceneStream)?.UsageRoot is { } stream) roots.Add(stream);
+    if (Volatile.Read(ref _pendingSceneStream)?.UsageRoot is { } pending) roots.Add(pending);
+    return roots;
+  }, () => _usageWatcher?.Root);
+
   private bool WatcherIsRunning()
   {
+    UsageWatcher? verifiedWatcher = null;
     try
     {
       using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
@@ -996,17 +1053,33 @@ internal sealed partial class DreamSkinService : IDisposable
           !DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started))
         return false;
       using var process = Process.GetProcessById(pid);
-      return !process.HasExited &&
+      var active = !process.HasExited &&
         process.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase) &&
         process.StartTime.ToUniversalTime() == started.UtcDateTime &&
         System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
           .Any(endpoint => endpoint.Port == cdpPort && System.Net.IPAddress.IsLoopback(endpoint.Address));
+      if (active)
+      {
+        try
+        {
+          if (string.Equals(process.MainModule?.FileName, _runtime.NodePath, StringComparison.OrdinalIgnoreCase))
+            verifiedWatcher = new UsageWatcher(new StudioUsageRoot(pid, started.UtcDateTime.Ticks));
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        { /* Optional metering never affects the connection status. */ }
+      }
+      return active;
     }
     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
       System.ComponentModel.Win32Exception or NotSupportedException or UnauthorizedAccessException)
     {
       // The watcher may have exited between reading its identity and opening it.
       return false;
+    }
+    finally
+    {
+      // Do not briefly drop a healthy watcher from the meter during a status read.
+      _usageWatcher = verifiedWatcher;
     }
   }
 
@@ -1015,7 +1088,26 @@ internal sealed partial class DreamSkinService : IDisposable
   internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible)
   {
     var status = ReadStatus(out var framing);
+    if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target &&
+        !IsManagedWindow(target))
+      status = status with { RestartTarget = target };
     return (status, visible ? ReadStudioSettings(framing) : null);
+  }
+
+  private bool IsManagedWindow(CodexWindowIdentity target)
+  {
+    try
+    {
+      using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
+      if (state is null) return false;
+      var root = state.RootElement;
+      return root.TryGetProperty("managedCodexPid", out var pid) && pid.TryGetInt32(out var id) && id == target.Pid &&
+        root.TryGetProperty("managedCodexStartedAt", out var time) && time.ValueKind == JsonValueKind.String &&
+        DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started) &&
+        started.UtcDateTime.Ticks == target.StartedUtcTicks;
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+    { return true; }
   }
 
   private DreamSkinStatus ReadStatus(out WallpaperFraming framing)

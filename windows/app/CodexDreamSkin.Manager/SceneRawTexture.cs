@@ -83,7 +83,9 @@ internal static class SceneRawTexture
       int divisor = 1 << mip.Level;
       int cropWidth = Math.Min(mip.Width, Math.Max(1, (int)Math.Floor(imageWidth / (double)divisor + 0.5)));
       int cropHeight = Math.Min(mip.Height, Math.Max(1, (int)Math.Floor(imageHeight / (double)divisor + 0.5)));
-      var pixels = new byte[checked(cropWidth * cropHeight * 4)];
+      // RGBA has the same stride as the output. Its cropped destination can
+      // never outrun unread input when decoded in row order.
+      var pixels = format == 0 ? raw : new byte[checked(cropWidth * cropHeight * 4)];
       if (!DecodePixels(raw, format, mip.Width, mip.Height, cropWidth, cropHeight, pixels, token)) return null;
       var image = BitmapSource.Create(cropWidth, cropHeight, 96, 96, PixelFormats.Bgra32, null, pixels, cropWidth * 4);
       image.Freeze();
@@ -166,7 +168,8 @@ internal static class SceneRawTexture
           }
           else
           {
-            output[d] = raw[p + 2]; output[d + 1] = raw[p + 1]; output[d + 2] = raw[p];
+            byte red = raw[p]; // RGBA can be converted in place.
+            output[d] = raw[p + 2]; output[d + 1] = raw[p + 1]; output[d + 2] = red;
             output[d + 3] = stride == 4 ? raw[p + 3] : (byte)255;
           }
         }

@@ -22,7 +22,14 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
   {
     internal readonly HashSet<Task> Retiring = [];
     internal readonly HashSet<StudioSceneHost> Live = [];
-    internal bool Closed;
+    internal bool Closed, RecoveryStarted;
+
+    internal StudioUsageRoot[] Snapshot()
+    {
+      Process?[] hosts;
+      lock (this) hosts = Live.Select(host => host._process).ToArray();
+      return hosts.Select(StudioUsage.Identify).OfType<StudioUsageRoot>().ToArray();
+    }
 
     public void Dispose()
     {
@@ -72,6 +79,11 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     Directory.CreateDirectory(_directory);
     if (File.GetAttributes(_directory).HasFlag(FileAttributes.ReparsePoint))
       throw new IOException("场景运行目录无效。");
+    if (!_lifetime.RecoveryStarted)
+    {
+      _lifetime.RecoveryStarted = true;
+      _ = Task.Run(() => RetiredSceneCache.Recover(_root));
+    }
     _ownsDirectory = true;
     _lifetime.Live.Add(this);
     var launch = new ProcessStartInfo(_runtime.NodePath)
@@ -146,16 +158,17 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     }
   }
 
-  public void Publish()
+  public void Publish(string? existingPoster = null)
   {
     if (_process is null || _process.HasExited) throw new InvalidOperationException("场景进程已结束。");
-    using var file = File.OpenRead(FirstFrame);
+    using var file = File.OpenRead(existingPoster ?? FirstFrame);
+    if (file.Length is < 1 or > 10 * 1024 * 1024) throw new IOException("场景首帧尺寸无效。");
     var sha256 = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
     var temporary = Ticket + "." + _id + ".tmp";
     try
     {
       File.WriteAllText(temporary, JsonSerializer.Serialize(new { id = _id, sha256 }));
-      File.Move(temporary, Ticket, overwrite: true);
+      File.Move(temporary, Ticket, overwrite: existingPoster is null);
       _published = true;
     }
     finally { File.Delete(temporary); }
@@ -194,18 +207,21 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
 
   private async Task StopAndCleanAsync()
   {
+    bool exited = _process is null;
     if (_process is { } process)
     {
       try
       {
         if (!process.HasExited) process.Kill(entireProcessTree: true);
-        process.WaitForExit(800);
+        exited = process.WaitForExit(800);
       }
       catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception
         or AggregateException or NotSupportedException)
       { }
       finally { process.Dispose(); }
     }
+    if (!exited) return;
+    string? retirement = null;
     // The renderer can exit before its file locks disappear. Retry only the
     // generated directory that this instance created, off the UI thread.
     foreach (int wait in new[] { 70, 110, 220, 380, 680 })
@@ -216,7 +232,9 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
         if (!Directory.Exists(_directory) || Path.GetDirectoryName(_directory) != _root ||
             Path.GetFileName(_directory) != _id || File.GetAttributes(_root).HasFlag(FileAttributes.ReparsePoint)
             || File.GetAttributes(_directory).HasFlag(FileAttributes.ReparsePoint)) return;
+        if (wait == 220) retirement = RetiredSceneCache.Record(_root, _id);
         Directory.Delete(_directory, recursive: true);
+        if (retirement is not null) File.Delete(retirement);
         return;
       }
       catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
