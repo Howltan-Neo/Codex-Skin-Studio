@@ -51,6 +51,7 @@ internal sealed class WallpaperEngineDialog : Form
     _ = ReloadAsync();
   }
   internal System.Windows.Media.Imaging.BitmapSource? Poster(string id) => _view.Poster(id);
+  internal void SetPoster(string id, System.Windows.Media.Imaging.BitmapSource source) => _view.SetPoster(id, source);
   internal void FocusSearch() { _search.Focus(); _search.SelectAll(); }
   internal void RefreshGallery() => _ = ReloadAsync(refresh: true);
   internal void SetActive(string? id)
@@ -87,6 +88,13 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly StudioChoice _filter = new();
   private readonly StudioMenu _wallpaperMenu = new();
   private readonly StudioMenu _galleryMenu = new();
+  private readonly StudioMenu _sortMenu = new();
+  private readonly ActionButton _sortButton = new(ActionGlyph.Sort) { AccessibleName = "排序壁纸" };
+  private IReadOnlyList<WallpaperEngineGalleryItem>? _sortingSource;
+  private GallerySort _sortingMode, _playlistSort = GallerySort.Original, _favoritesSort = GallerySort.Original;
+  private bool InPlaylist => _editingId is null && (_favoritesOnly || _rotation.SelectedPlaylist is not null);
+  private GallerySort ViewSort => !InPlaylist ? _rotation.GallerySort : _favoritesOnly ? _favoritesSort : _playlistSort;
+  private CancellationTokenSource? _sortCancellation;
   private string? _rating;
   private readonly Label _status = new();
   private readonly ActionButton _refresh = new(ActionGlyph.Refresh);
@@ -136,6 +144,8 @@ internal sealed class WallpaperEngineDialog : Form
     bool embedded = false)
   {
     _service = service;
+    _view.ResolveFrame = service.ReadGalleryStillAsync;
+    _view.LoadThumbnail = (item, size) => LoadCover(item, size, service);
     _rotation = rotation;
     _embedded = embedded;
     _rotation.StatusChanged += ShowRotationStatus;
@@ -228,11 +238,11 @@ internal sealed class WallpaperEngineDialog : Form
       Dock = DockStyle.Fill,
       AutoSize = true,
       AutoSizeMode = AutoSizeMode.GrowAndShrink,
-      ColumnCount = 5,
+      ColumnCount = 6,
       RowCount = 1,
       Margin = new Padding(0, 0, 0, 6)
     };
-    foreach (var i in Enumerable.Range(0, 5))
+    foreach (var i in Enumerable.Range(0, 6))
       heading.ColumnStyles.Add(i == 1 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
     heading.RowStyles.Add(new RowStyle(SizeType.AutoSize));
     var galleryOptions = new ActionButton(ActionGlyph.MoreSettings) { AccessibleName = "图库选项" };
@@ -276,11 +286,6 @@ internal sealed class WallpaperEngineDialog : Form
     _galleryMenu.Items.Add(ratings);
     _galleryMenu.Items.Add(stack);
     _galleryMenu.Items.Add(properties);
-    _galleryMenu.Items.Add("Steam 创意工坊", null, (_, _) =>
-    {
-      try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://steamcommunity.com/app/431960/workshop/") { UseShellExecute = true })?.Dispose(); }
-      catch (Exception error) { _status.Text = error.Message; }
-    });
 
     var sizeMenu = new ToolStripMenuItem("缩略图大小");
     var direct = new ToolStripMenuItem("单击直接应用");
@@ -295,7 +300,6 @@ internal sealed class WallpaperEngineDialog : Form
       _view.ClickToApply = _oneClick = !_oneClick;
       ViewPreferenceChanged?.Invoke(_view.Density, _oneClick, _view.Mode);
     };
-    _galleryMenu.Items[^1].Tag = ActionGlyph.Workshop;
     sizeMenu.Tag = ActionGlyph.Grid;
     ratings.Tag = ActionGlyph.Filter;
     properties.Tag = ActionGlyph.Adjust;
@@ -310,9 +314,39 @@ internal sealed class WallpaperEngineDialog : Form
     };
     StyleToolbarButton(_refresh, "刷新", 33);
     StyleToolbarButton(_viewMode, "列表", 33);
+    StyleToolbarButton(_sortButton, "排序", 33);
+    _sortButton.AccessibleRole = AccessibleRole.ButtonDropDown;
+    foreach (var (mode, label) in new[] {
+      (GallerySort.AddedNewest, "入库时间 · 最新"),
+      (GallerySort.AddedOldest, "入库时间 · 最早"),
+      (GallerySort.NameAscending, "名称 · A 到 Z"),
+      (GallerySort.NameDescending, "名称 · Z 到 A"),
+      (GallerySort.Type, "类型"),
+      (GallerySort.Original, "原始顺序"),
+    })
+    {
+      var option = new ToolStripMenuItem(label) { Tag = mode };
+      option.Click += (_, _) =>
+      {
+        try
+        {
+          if (!InPlaylist) _rotation.SetGallerySort(mode);
+          else if (_favoritesOnly) _favoritesSort = mode;
+          else _playlistSort = mode;
+          RenderItems(reset: true);
+        }
+        catch (Exception error) { _status.Text = error.Message; }
+      };
+      _sortMenu.Items.Add(option);
+    }
+    _sortMenu.Opening += (_, _) =>
+    {
+      foreach (ToolStripMenuItem option in _sortMenu.Items) option.Checked = (GallerySort)option.Tag! == ViewSort;
+    };
+    _sortButton.Click += (_, _) => _sortMenu.Show(_sortButton, new Point(0, _sortButton.Height));
     _refresh.Click += async (_, _) => await ReloadAsync(refresh: true);
     _viewMode.Click += (_, _) => SetGalleryView(_view.Mode == GalleryMode.List ? GalleryMode.Grid : GalleryMode.List);
-    foreach (var b in new[] { _refresh, _viewMode, galleryOptions })
+    foreach (var b in new[] { _refresh, _viewMode, _sortButton, galleryOptions })
     {
       b.AutoSize = false;
       b.StudioIconOnly = true;
@@ -323,6 +357,7 @@ internal sealed class WallpaperEngineDialog : Form
       _hints.SetToolTip(b, b.Text);
     }
     _hints.SetToolTip(_refresh, "重新扫描壁纸库  F5");
+    _hints.SetToolTip(_sortButton, "按时间、名称或类型排序，不改变轮播顺序");
     heading.Controls.Add(_galleryHeading, 0, 0);
     // Use the count's space for transient feedback. Neither a long item
     // name nor a completed operation should move the scroll viewport.
@@ -335,7 +370,8 @@ internal sealed class WallpaperEngineDialog : Form
     heading.Controls.Add(summary, 1, 0);
     heading.Controls.Add(_refresh, 2, 0);
     heading.Controls.Add(_viewMode, 3, 0);
-    heading.Controls.Add(galleryOptions, 4, 0);
+    heading.Controls.Add(_sortButton, 4, 0);
+    heading.Controls.Add(galleryOptions, 5, 0);
     layout.Controls.Add(heading, 0, 0);
     var tools = new TableLayoutPanel
     {
@@ -353,7 +389,7 @@ internal sealed class WallpaperEngineDialog : Form
     var search = new StudioInput(_search, ActionGlyph.Search) { Dock = DockStyle.Fill, Height = 33, Margin = new Padding(0, 0, 7, 0) };
     _search.Hint = "搜索壁纸";
     _search.AccessibleName = "搜索 Wallpaper Engine 壁纸";
-    _hints.SetToolTip(_search, "搜索名称或创意工坊编号  Ctrl+F");
+    _hints.SetToolTip(_search, "搜索壁纸名称或编号  Ctrl+F");
     _search.TextChanged += (_, _) => { if (!_resettingFilters) RenderItems(reset: true); };
     _search.KeyDown += (_, e) =>
     {
@@ -833,7 +869,7 @@ internal sealed class WallpaperEngineDialog : Form
     {
       if (IsDisposed) return;
       _status.Text = _view.ItemCount == 0 ? "读取失败" : "刷新失败，已保留上次的结果。";
-      _view.SetEmpty("无法读取壁纸库，请检查文件夹或 Steam 连接。", retry: true);
+      _view.SetEmpty("无法读取壁纸库，请检查本地资源目录。", retry: true);
     }
     catch (Exception) when (_lifetime.IsCancellationRequested) { }
     finally
@@ -886,6 +922,34 @@ internal sealed class WallpaperEngineDialog : Form
     ItemSelected?.Invoke(item);
   }
 
+  private void QueueSort(IReadOnlyList<WallpaperEngineGalleryItem> source, GallerySort mode)
+  {
+    if (ReferenceEquals(_sortingSource, source) && _sortingMode == mode) return;
+    _sortCancellation?.Cancel();
+    _sortCancellation?.Dispose();
+    _sortCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+    _sortingSource = source;
+    _sortingMode = mode;
+    _ = CompleteSortAsync(source, mode, _sortCancellation.Token);
+  }
+
+  private async Task CompleteSortAsync(IReadOnlyList<WallpaperEngineGalleryItem> source, GallerySort mode, CancellationToken token)
+  {
+    try
+    {
+      await _rotation.GetSortedInventoryAsync(mode, token);
+      if (_disposed || token.IsCancellationRequested || !ReferenceEquals(source, Catalog) ||
+          ViewSort != mode) return;
+      RenderItems(reset: true);
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    catch (Exception) { if (!_disposed) _status.Text = "排序暂时不可用，请重试。"; }
+    finally
+    {
+      if (_sortCancellation?.Token == token) _sortingSource = null;
+    }
+  }
+
   private void RenderItems(bool reset = false, bool refresh = false)
   {
     if (_view.LoadFailed && Catalog.Count == 0) return;
@@ -900,7 +964,20 @@ internal sealed class WallpaperEngineDialog : Form
       order = new(StringComparer.OrdinalIgnoreCase);
       for (int i = 0; i < members.Length; i++) order.TryAdd(members[i], i);
     }
-    foreach (var item in Catalog)
+    _sortButton.Enabled = !_busy;
+    var source = Catalog;
+    var mode = ViewSort;
+    var display = _rotation.SortedInventory(mode);
+    if (display is null)
+    {
+      // Keep the last complete view until the new projection is ready. A
+      // cached async result can finish synchronously, so never fall through
+      // and overwrite its rows with the physical inventory order.
+      QueueSort(source, mode);
+      return;
+    }
+    if (_sortingSource is not null && _sortingMode != mode) _sortCancellation?.Cancel();
+    foreach (var item in display)
     {
       if (order is not null && !order.ContainsKey(item.Id)) continue;
       if (_rating is not null && !StringComparer.OrdinalIgnoreCase.Equals(_rating,
@@ -911,7 +988,7 @@ internal sealed class WallpaperEngineDialog : Form
       rows.Add(item);
     }
     // Sequential playback uses playlist order, not catalog order.
-    if (order is not null) rows.Sort((left, right) => order[left.Id].CompareTo(order[right.Id]));
+    if (order is not null && mode == GallerySort.Original) rows.Sort((left, right) => order[left.Id].CompareTo(order[right.Id]));
     _resultCount.Text = $"{rows.Count} 张";
     _hints.SetToolTip(_resultCount, $"{rows.Count(x => x.CanApply)} 张可应用");
     bool filtered = query.Length > 0 || filter > 0 || _rating is not null;
@@ -937,33 +1014,64 @@ internal sealed class WallpaperEngineDialog : Form
     PaintMode();
   }
 
-  internal static Bitmap? LoadCover(WallpaperEngineGalleryItem wallpaper, Size size)
+  internal static Bitmap? LoadCover(WallpaperEngineGalleryItem wallpaper, Size size) => LoadCover(wallpaper, size, null);
+
+  internal static Bitmap? LoadCover(WallpaperEngineGalleryItem wallpaper, Size size, DreamSkinService? service)
   {
+    if (wallpaper.ScenePath is not null && (SceneArtwork.TryThumbnail(wallpaper, Math.Max(size.Width, size.Height))
+        ?? service?.ReadCachedPoster(wallpaper)) is { } scene)
+      return StudioGallery.ThumbnailFromSource(scene, size);
+    if (wallpaper.PosterPath is not null && ReadLargePoster(wallpaper, size) is { } extra)
+      return extra;
+    if (wallpaper.ApplyMode is "video" or "reference" && wallpaper.ApplyPath is { } clip &&
+        WallpaperCatalog.GetKind(clip) == WallpaperKind.Video &&
+        WallpaperEngineReferenceCatalog.GetGalleryFile(wallpaper, clip, wallpaper.ApplyMode == "reference"
+          ? WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes : 128 * 1024 * 1024) is { } video &&
+        LoadCover(video, size, preserveAspect: true) is { } poster)
+      return poster;
+    if (wallpaper.ApplyMode == "image" && wallpaper.ApplyPath is { } original &&
+        WallpaperCatalog.GetKind(original) == WallpaperKind.Image &&
+        WallpaperEngineReferenceCatalog.GetGalleryFile(wallpaper, original, 10 * 1024 * 1024) is { } image &&
+        LoadCover(image, size, preserveAspect: true) is { } cover)
+      return cover;
     var maxBytes = wallpaper.PreviewPath is { } path && WallpaperCatalog.GetKind(path) == WallpaperKind.Video
       ? 128 * 1024 * 1024 : 10 * 1024 * 1024;
     var file = WallpaperEngineReferenceCatalog.GetGalleryFile(wallpaper, wallpaper.PreviewPath, maxBytes);
-    return file is null ? null : LoadCover(file, size, preserveAspect: false);
+    var fallback = file is null ? null : LoadCover(file, size, preserveAspect: true);
+    if (fallback is not null && wallpaper.ScenePath is not null)
+      fallback.Tag = GalleryImageKind.Pending;
+    else if (fallback is not null && wallpaper.Type is "scene" or "video")
+      fallback.Tag = GalleryImageKind.Cover;
+    return fallback;
+  }
+
+  // Read-only media information for items above playback limits. Never pass
+  // these paths to the live scene host, video player or "apply" command.
+  internal static Bitmap? ReadLargePoster(WallpaperEngineGalleryItem item, Size size)
+  {
+    var candidate = item.PosterPath;
+    if (candidate is null || item.Source is not ("workshop" or "local") || item.ScenePath is not null ||
+        item.ApplyMode is "video" or "reference") return null;
+    if (item.Type == "video" && WallpaperCatalog.GetKind(candidate) == WallpaperKind.Video &&
+        WallpaperEngineReferenceCatalog.GetGalleryFile(item, candidate, 512 * 1024 * 1024) is { } video)
+      return LoadCover(video, size, preserveAspect: true);
+    if (item.Type != "scene" || !Path.GetExtension(candidate).Equals(".pkg", StringComparison.OrdinalIgnoreCase) ||
+        WallpaperEngineReferenceCatalog.GetGalleryFile(item, candidate, 192 * 1024 * 1024) is not { } path) return null;
+    try
+    {
+      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.RandomAccess);
+      var source = SceneArtwork.TryReadLayers(stream, Math.Min(Math.Max(size.Width, size.Height), 512));
+      return source is null ? null : StudioGallery.ThumbnailFromSource(source, size);
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+    { return null; }
   }
 
   internal static Bitmap? LoadCover(string file, Size size, bool preserveAspect)
   {
     using var source = ShellThumbnail.Get(file, size.Width, size.Height);
     if (source is null) return null;
-    if (!preserveAspect) return StudioGallery.FitCover(source, size);
-    var scaleX = size.Width / (float)source.Width;
-    var scaleY = size.Height / (float)source.Height;
-    var scale = preserveAspect ? Math.Min(scaleX, scaleY) : Math.Max(scaleX, scaleY);
-    var output = preserveAspect
-      ? new Size(Math.Max(1, (int)MathF.Round(source.Width * scale)), Math.Max(1, (int)MathF.Round(source.Height * scale)))
-      : size;
-    var card = new Bitmap(output.Width, output.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-    using var graphics = Graphics.FromImage(card);
-    graphics.Clear(Color.FromArgb(17, 23, 31));
-    var width = source.Width * scale;
-    var height = source.Height * scale;
-    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-    graphics.DrawImage(source, (output.Width - width) / 2, (output.Height - height) / 2, width, height);
-    return card;
+    return StudioGallery.FitCover(source, size);
   }
 
   private Task RequestActivationAsync(WallpaperEngineGalleryItem item)
@@ -1079,6 +1187,7 @@ internal sealed class WallpaperEngineDialog : Form
     _view.Enabled = !value || allowBrowse;
     _search.Enabled = !value || allowBrowse;
     _filter.Enabled = !value || allowBrowse;
+    _sortButton.Enabled = !value || allowBrowse;
     _refresh.Enabled = !value;
     _playlistTools.Enabled = !value;
     _playbackTools.Enabled = !value;
@@ -1094,11 +1203,12 @@ internal sealed class WallpaperEngineDialog : Form
       _preloadTimer.Dispose(); _statusReset.Dispose();
       if (_hinted is not null) _rotation.HintWallpaper(null);
       _lifetime.Cancel();
+      _sortCancellation?.Cancel(); _sortCancellation?.Dispose(); _sortCancellation = null;
       _rotation.StatusChanged -= ShowRotationStatus;
       _rotation.WallpaperChanged -= FollowWallpaper;
       _rotation.ListsChanged -= OnListsChanged;
       _rotation.InventoryChanged -= OnInventoryChanged;
-      _wallpaperMenu.Dispose(); _galleryMenu.Dispose(); _playlistMenu.Dispose(); _hints.Dispose(); _lifetime.Dispose();
+      _wallpaperMenu.Dispose(); _galleryMenu.Dispose(); _sortMenu.Dispose(); _playlistMenu.Dispose(); _hints.Dispose(); _lifetime.Dispose();
     }
     base.Dispose(disposing);
   }

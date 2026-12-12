@@ -148,7 +148,7 @@ internal sealed partial class MainForm : Form
         if (_disposed || DeviceDpi != dpi) return;
         MinimumSize = ManagerLayout.WindowSizes(area.Size, dpi).Minimum;
         _resizePanes?.Invoke();
-        if (_editingCrop || _pictureSelected) UpdatePreviewTarget();
+        if (_editingCrop || ComposeInline) UpdatePreviewTarget();
         else ResizePreview();
         if (_editingCrop || _focusPreview) RefinePreview();
       }));
@@ -167,7 +167,7 @@ internal sealed partial class MainForm : Form
     };
     Activated += (_, _) =>
     {
-      if (_editingCrop || _pictureSelected) UpdatePreviewTarget();
+      if (_editingCrop || ComposeInline) UpdatePreviewTarget();
       if (_shown) RefreshStatus();
       _statusTimer.Interval = 6500;
       _deactivatePreview.Stop();
@@ -435,8 +435,8 @@ internal sealed partial class MainForm : Form
         () => _service.SetPausedAsync(nextPaused, _lifetime.Token),
         nextPaused ? "皮肤已暂停。" : "皮肤已恢复。");
     };
-    ConfigureButton(_themesButton, "已存主题", false);
-    ConfigureButton(_wallpaperEngineButton, "全部壁纸", false);
+    ConfigureButton(_themesButton, "DreamSkin主题", false);
+    ConfigureButton(_wallpaperEngineButton, "WE 壁纸", false);
     _wallpaperEngineButton.AccessibleName = "浏览并应用 Wallpaper Engine 壁纸";
     _wallpaperEngineButton.Click += (_, _) => ShowWallpaperEngine();
     _wallpaperEngineButton.StudioSelected = true;
@@ -568,7 +568,7 @@ internal sealed partial class MainForm : Form
     ConfigureReleaseButton(toolbar);
     var rail = new Panel { BackColor = Canvas, Margin = Padding.Empty, AccessibleName = "工作台导航" };
     EnableDoubleBuffering(rail);
-    var sources = CreateLabel("资源库", 9.1f, FontStyle.Bold, TextMuted);
+    var sources = CreateLabel("壁纸来源", 9.1f, FontStyle.Bold, TextMuted);
     sources.TextAlign = ContentAlignment.MiddleLeft;
     var collapse = new ActionButton(ActionGlyph.Sidebar);
     ConfigureButton(collapse, "收起侧栏", false);
@@ -653,6 +653,7 @@ internal sealed partial class MainForm : Form
         _startButton.StudioIconOnly = _pauseButton.StudioIconOnly = _releaseButton.StudioIconOnly = compact;
         toolbar.ResumeLayout(true);
       }
+      using var repaint = StudioRepaint.Begin(rootPane, _expandedLayout != design);
       rootPane.SuspendLayout();
       rail.SuspendLayout();
       try
@@ -696,16 +697,23 @@ internal sealed partial class MainForm : Form
         if (!hideCenter) center.Bounds = bounds.Gallery;
         divider.Visible = !bounds.Divider.IsEmpty;
         if (!bounds.Divider.IsEmpty) divider.Bounds = bounds.Divider;
-        preview.Visible = showPreview;
-        if (showPreview) preview.Bounds = bounds.Preview;
-        _focusButton.Glyph = hideCenter ? ActionGlyph.Back : ActionGlyph.Expand;
-        _focusButton.AccessibleName = hideCenter ? "返回图库" : "放大预览";
-        _focusButton.Visible = !_editingCrop && !_focusPreview;
-        if (_focusPreview || _lastFocusPreview != _focusPreview)
+        // Commit each pane at its final size. Let a hidden inspector keep its
+        // last width, so re-opening it never reflows all settings twice.
+        if (showPreview)
         {
-          _lastFocusPreview = _focusPreview;
-          foreach (var area in _appearanceControls) area.Visible = !design;
+          bool unchanged = preview.Bounds == bounds.Preview;
+          preview.Bounds = bounds.Preview;
+          if (unchanged) ResizePreview();
         }
+        preview.Visible = showPreview;
+        _focusButton.Glyph = _focusPreview ? ActionGlyph.Contract : hideCenter ? ActionGlyph.Back : ActionGlyph.Expand;
+        string focusTip = _focusPreview ? "缩小预览" : hideCenter ? "返回图库" : "放大预览";
+        if (_focusButton.AccessibleName != focusTip)
+        {
+          _focusButton.AccessibleName = _focusButton.Text = focusTip;
+          _toolTip.SetToolTip(_focusButton, focusTip + "  F11");
+        }
+        _focusButton.Visible = !_editingCrop;
         UpdatePreviewPlayback();
       }
       finally { rail.ResumeLayout(true); rootPane.ResumeLayout(true); }
@@ -835,6 +843,7 @@ internal sealed partial class MainForm : Form
     };
     _libraryGrid.Dock = DockStyle.Fill;
     _libraryGrid.AccessibleName = "本地壁纸列表";
+    _libraryGrid.ResolveFrame = _service.ReadGalleryStillAsync;
     _libraryGrid.SetMode(GalleryMode.Grid, _settings.GalleryDensity);
     _libraryGrid.ClickToApply = _settings.ApplyOnClick;
     _libraryGrid.DensityChanged += _ =>
@@ -893,9 +902,10 @@ internal sealed partial class MainForm : Form
       Padding = new Padding(14, 13, 14, 12),
     };
     var panel = new Panel { BackColor = Surface };
+    EnableDoubleBuffering(_previewHeader);
+    EnableDoubleBuffering(_previewActions);
     var settingsScroll = new StudioSettingsViewport
     {
-      Dock = DockStyle.Fill,
       BackColor = Surface,
       AccessibleName = "工作台参数",
     };
@@ -960,19 +970,15 @@ internal sealed partial class MainForm : Form
     _focusButton.VisibleChanged += (_, _) => ArrangePreviewHeader();
     _previewHeader.VisibleChanged += (_, _) => ArrangePreviewHeader();
 
-    _previewSlot.Dock = DockStyle.Top;
     _preview.BackColor = Surface;
     _previewSlot.Height = 170;
     _previewSlot.Controls.Add(_preview);
     _swatches.TintChanged += color => _previewSlot.Tint = color;
     panel.Controls.Add(_previewSlot);
-    _previewActionsSlot.Dock = DockStyle.Top;
     _previewActionsSlot.Controls.Add(_previewActions);
     panel.Controls.Add(_previewActionsSlot);
     panel.Controls.SetChildIndex(_previewActionsSlot, 0);
     previewPane.Resize += (_, _) => RequestResizeLayout(preview: true);
-    _previewSlot.Resize += (_, _) => RequestResizeLayout(preview: true);
-    _previewActionsSlot.Resize += (_, _) => RequestResizeLayout(preview: true);
     panel.DpiChangedAfterParent += (_, _) =>
     {
       if (_editingCrop) UpdatePreviewTarget();
@@ -1047,13 +1053,15 @@ internal sealed partial class MainForm : Form
     };
     var footer = _previewFooter = new TableLayoutPanel
     {
-      Dock = DockStyle.Bottom,
       Height = 43,
       ColumnCount = 2,
       RowCount = 1,
       BackColor = Surface,
       AccessibleName = "当前壁纸操作",
     };
+    // Pin the row to its viewport. An implicit AutoSize row can retain a
+    // button's previously scaled height after a DPI or canvas transition.
+    footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
     footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 43));
     footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     _favoriteCurrent.Dock = _applyButton.Dock = DockStyle.Fill;
@@ -1100,13 +1108,17 @@ internal sealed partial class MainForm : Form
     };
     var tabs = new TableLayoutPanel
     {
-      Dock = DockStyle.Top,
       Height = 44,
       ColumnCount = pages.Length,
       RowCount = 1,
       BackColor = Surface,
       AccessibleName = "壁纸设置分类",
     };
+    EnableDoubleBuffering(tabs);
+    EnableDoubleBuffering(settings);
+    foreach (var child in pages) EnableDoubleBuffering(child);
+    var offsets = new Dictionary<Control, int>();
+    Control? activePage = null;
     string[] pageNames = ["播放", "画面", "外观"];
     ActionGlyph[] tabIcons = [ActionGlyph.Play, ActionGlyph.Picture, ActionGlyph.Appearance];
     for (var index = 0; index < pages.Length; index++)
@@ -1118,13 +1130,27 @@ internal sealed partial class MainForm : Form
       settings.Controls.Add(page);
       tab.CheckedChanged += (_, _) =>
       {
-        page.Visible = tab.Checked;
-        if (!tab.Checked) return;
-        settingsScroll.ScrollToStart();
-        _pictureSelected = ReferenceEquals(page, pages[1]);
-        if (_pictureSelected) UpdatePreviewTarget();
-        else ResizePreview();
-        UpdateCropTools();
+        // The outgoing radio button unchecks first. Keep its content in
+        // place until the replacement is ready and commit the switch once.
+        if (!tab.Checked || activePage == page) return;
+        using var repaint = StudioRepaint.Begin(settingsScroll);
+        settings.SuspendLayout();
+        try
+        {
+          if (activePage is not null)
+          {
+            offsets[activePage] = settingsScroll.ScrollOffset;
+            activePage.Visible = false;
+          }
+          activePage = page;
+          page.Visible = true;
+          _pictureSelected = ReferenceEquals(page, pages[1]);
+        }
+        finally { settings.ResumeLayout(true); }
+        settingsScroll.RestoreScroll(offsets.GetValueOrDefault(page));
+        // Changing tools must not remeasure or crop the source. Only a
+        // framing gesture or an explicit request opens the output preview.
+        if (!_pictureSelected && _showOutput) SetOutputPreview(false);
       };
       tab.Checked = index == 0;
       page.Visible = tab.Checked;
@@ -1135,6 +1161,7 @@ internal sealed partial class MainForm : Form
     panel.Controls.Add(settingsScroll);
     panel.Controls.SetChildIndex(settingsScroll, 0);
     _appearanceControls = [settingsScroll, tabs];
+    settingsScroll.PrepareOnFirstShow(pages.Skip(1), _lifetime.Token);
 
     _messageLabel.UseMnemonic = false;
     _messageLabel.BackColor = Surface;
@@ -1157,7 +1184,7 @@ internal sealed partial class MainForm : Form
 
   private Control BuildCropTools()
   {
-    ConfigureButton(_designButton, "在预览中调整取景", false);
+    ConfigureButton(_designButton, "放大取景", false);
     _designButton.AccessibleName = _designButton.Text;
     _designButton.Dock = DockStyle.Top;
     _designButton.Height = 34;
@@ -1267,9 +1294,8 @@ internal sealed partial class MainForm : Form
       return;
     }
     if (_appearanceControls.Length < 2) return;
-    // Resize docked children once, after the image height and footer are known.
-    // Otherwise every step of the splitter also measures the entire settings
-    // column at its stale height before immediately doing it again.
+    // All modes share one set of manual bounds. Switching between dock and
+    // absolute positioning would resize each HWND at several stale sizes.
     _layingOutPreview = true;
     panel.SuspendLayout();
     try { ArrangePreview(panel, shell); }
@@ -1289,6 +1315,9 @@ internal sealed partial class MainForm : Form
     var insets = shell.Padding;
     int width = Math.Max(1, shell.ClientSize.Width - insets.Horizontal);
     int height = Math.Max(1, shell.ClientSize.Height - insets.Vertical - headerHeight);
+    bool full = _editingCrop || _focusPreview;
+    if (full && !_expandedLayout)
+      foreach (var area in _appearanceControls) area.Visible = false;
     _previewHeader.SetBounds(insets.Left, insets.Top, width, headerHeight);
     panel.SetBounds(insets.Left, insets.Top + headerHeight, width, height);
     bool split = _singlePane && _narrowInspector && !_editingCrop && !_focusPreview &&
@@ -1302,11 +1331,12 @@ internal sealed partial class MainForm : Form
     if (split)
     {
       LayoutSplitInspector(panel, true);
+      foreach (var area in _appearanceControls) area.Visible = true;
       return;
     }
-    var size = new Size(panel.ClientSize.Width, Math.Max(1, panel.ClientSize.Height - _previewFooter.Height));
-    var target = _pictureSelected && _preview.HasMedia && !_previewTarget.IsEmpty
-      ? _previewTarget : _preview.HasMedia ? _preview.SourceSize : new Size(16, 9);
+    int footerHeight = Px(43);
+    var size = new Size(width, Math.Max(1, height - footerHeight));
+    var target = InspectorAspect;
     _selectionTitle.Height = Px(shortWindow ? 22 : 31);
     _selectionTitle.Padding = new Padding(0, Px(shortWindow ? 0 : 4), 0, 0);
     _selectionMeta.Parent!.Height = Px(shortWindow ? 19 : 24);
@@ -1314,15 +1344,23 @@ internal sealed partial class MainForm : Form
     var reserved = _selectionTitle.Height + _selectionMeta.Height + Px(126);
     int previewLimit = Math.Max(Px(40), size.Height - reserved);
     if (shortWindow) previewLimit = Math.Min(previewLimit, Px(99));
-    var bounds = ManagerLayout.PreviewBounds(size, dpi, target, maxHeight: previewLimit);
+    // Keep the same reserved stage for posters, decoded frames and all
+    // three tool pages. Fit the actual canvas (including portrait/ultrawide)
+    // inside that stage, without changing the dimensions of the tab strip.
+    var slot = ManagerLayout.PreviewBounds(size, dpi, new Size(16, 9), maxHeight: previewLimit);
+    var bounds = ManagerLayout.PreviewBounds(size, dpi, target, maxHeight: slot.Height);
+    bounds.Y = Math.Max(0, (slot.Height - bounds.Height) / 2);
     var actionsHeight = _selectionTitle.Height + _selectionMeta.Parent.Height;
-    if (!bounds.IsEmpty)
-    {
-      _previewSlot.Height = bounds.Height;
-      _preview.Bounds = bounds;
-    }
-    _previewActionsSlot.Height = actionsHeight;
+    int stage = Math.Max(1, slot.Height);
+    int tab = Px(44), top = stage + actionsHeight;
+    _previewSlot.SetBounds(0, 0, width, stage);
+    if (!bounds.IsEmpty) _preview.Bounds = bounds;
+    _previewActionsSlot.SetBounds(0, stage, width, actionsHeight);
     _previewActions.SetBounds(0, 0, width, actionsHeight);
+    _previewFooter.SetBounds(0, size.Height, width, footerHeight);
+    _appearanceControls[1].SetBounds(0, top, width, tab);
+    _appearanceControls[0].SetBounds(0, top + tab, width, Math.Max(1, size.Height - top - tab));
+    foreach (var area in _appearanceControls) area.Visible = true;
   }
 
   private async Task ReloadLibraryAsync(bool refresh = false)
@@ -1362,6 +1400,8 @@ internal sealed partial class MainForm : Form
           selection = selection.Concat(imported.Select(file => new WallpaperRotation.LocalRow(file,
             WallpaperRotation.LocalGalleryItem(file) with
             {
+              ScenePath = file.Kind == WallpaperKind.Scene ? file.Path : null,
+              PreviewPath = WallpaperEngineReferenceCatalog.GetPreviewPath(file),
               Type = file.Kind switch
               { WallpaperKind.Scene => "scene", WallpaperKind.Video => "video", _ => "picture" }
             })))
@@ -1385,8 +1425,9 @@ internal sealed partial class MainForm : Form
       _librarySummary.Text = rows.Count == 0 ? "暂无壁纸" : $"{rows.Count} 张";
       _localItems = map;
       _libraryGrid.ActiveId = LocalActiveId(_activeItem);
-      _libraryGrid.LoadThumbnail = (entry, size) => map.TryGetValue(entry.Id, out var item)
-        ? StudioGallery.LocalThumbnail(item, size) : null;
+      _libraryGrid.LoadThumbnail = (entry, size) => entry.ScenePath is not null
+        ? WallpaperEngineDialog.LoadCover(entry, size, _service)
+        : map.TryGetValue(entry.Id, out var item) ? StudioGallery.LocalThumbnail(item, size) : null;
       _libraryGrid.SetEmpty(_searchBox.TextLength > 0 ? "没有匹配的本地壁纸" : "从左侧添加图片或视频，或选择已有文件夹。", _searchBox.TextLength > 0);
       _libraryGrid.SetItems(rows, resetScroll: _searchBox.TextLength > 0, refresh: refresh);
       if (_selectedWallpaper is { } previous && _localItems.TryGetValue(WallpaperRotation.MediaIdentity(previous.Path), out var selected))
@@ -1538,7 +1579,7 @@ internal sealed partial class MainForm : Form
 
   private async Task BeginCropAsync()
   {
-    if (!_framingReady || _editingCrop || _busy || _galleryApplying ||
+    if (!CanFrameSource || _editingCrop || _busy || _galleryApplying ||
         (_gallerySelection is null && _selectedWallpaper is null)) return;
     _beforeCrop = _draftFraming;
     _cropResetRequested = false;
@@ -1627,7 +1668,7 @@ internal sealed partial class MainForm : Form
     var item = _selectedWallpaper;
     if (item is null || _selectionLoad is null) return;
     var token = _selectionLoad.Token;
-    _preview.ShowStatus(cover is null ? _scenePreviewStatus : $"工坊封面\n{_scenePreviewStatus}", cover,
+    _preview.ShowStatus(cover is null ? _scenePreviewStatus : $"本地封面\n{_scenePreviewStatus}", cover,
       () => RestoreScenePreview(item, token), () => ReleaseScenePreview(item), preserveSize: _preview.HasMedia);
   }
 
@@ -1651,6 +1692,7 @@ internal sealed partial class MainForm : Form
   private void CancelSelectionPreview()
   {
     ParkFraming();
+    _showOutput = false;
     CompareOriginal(false);
     ResetMotion();
     _scenePreviewLoad?.Cancel();
@@ -1671,7 +1713,6 @@ internal sealed partial class MainForm : Form
       if (_messageLabel.Visible) _messageLabel.Hide();
       _previewHeading.Text = editing ? "调整画面" : "当前壁纸";
       _resizePanes?.Invoke();
-      ResizePreview();
       if (_previewSlot.Parent is ScrollableControl body)
       {
         body.AutoScrollPosition = Point.Empty;
@@ -1687,7 +1728,9 @@ internal sealed partial class MainForm : Form
       var contain = _draftFraming.Mode == "contain";
       var canAdjust = _editingCrop && !_busy && _preview.HasMedia;
       _designButton.Visible = !_editingCrop;
-      _designButton.Enabled = !_busy && !_galleryApplying && _framingReady &&
+      _outputButton.StudioSelected = _showOutput;
+      _outputButton.Enabled = CanFrameSource && _preview.HasMedia && !_busy;
+      _designButton.Enabled = !_busy && !_galleryApplying && CanFrameSource &&
         (_preview.HasMedia || _gallerySelection is null && _selectedWallpaper?.Kind == WallpaperKind.Scene);
       _designTools.Visible = _editingCrop;
       _cropMode.SelectedIndex = contain ? 1 : 0;
@@ -1702,10 +1745,9 @@ internal sealed partial class MainForm : Form
       _applyButton.Enabled = !_busy && (_localLibraryButton.StudioSelected
         ? _selectedWallpaper is not null && (!_editingCrop || canAdjust)
         : _gallerySelection?.CanApply == true);
-      foreach (var control in _appearanceControls) control.Visible = !_editingCrop && !_focusPreview;
       UpdateActionState();
       UpdateCropHint();
-      _preview.SetFraming(_draftFraming, canAdjust, _pictureSelected && !_focusPreview);
+      _preview.SetFraming(_draftFraming, canAdjust, ComposeInline);
     }
     finally
     {
@@ -1919,8 +1961,8 @@ internal sealed partial class MainForm : Form
     _selectionLoad = selection;
     _selectionTitle.Text = item.Title;
     _selectionMeta.Text = item.Source == "saved-theme" ? $"已保存主题 · {item.TypeLabel}" : !item.CanApply ? "素材不可用" :
-      item.ApplyMode == "scene-live" ? "实时场景 · 首帧预览" :
-      item.ScenePath is not null ? "实时场景 · 封面预览" :
+      item.ScenePath is not null ? "实时场景 · 正在读取原画…" :
+      item.PosterPath is not null ? $"{item.TypeLabel} · 文件较大，应用时仅使用封面" :
       item.ApplyMode == "preview" ? $"{item.TypeLabel} · 静态封面" : item.TypeLabel;
     var poster = _previewSuspended ? null : item.Source == "saved-theme"
       ? _themesPage?.Poster(item.Id) : _localLibraryButton.StudioSelected && _selectedWallpaper is { } local
@@ -1930,7 +1972,7 @@ internal sealed partial class MainForm : Form
     _refreshStudioSettings?.Invoke();
     try
     {
-      if (item.ApplyMode is "video" or "reference")
+      if (item.ScenePath is null && item.ApplyMode is "video" or "reference")
       {
         // Rapid keyboard traversal must not open a decoder for each skipped row.
         await Task.Delay(75, token);
@@ -1941,6 +1983,12 @@ internal sealed partial class MainForm : Form
         if (poster is not null) _swatches.Sample(poster, token);
         else if (!_previewSuspended && item.PreviewPath is not null && !string.Equals(item.PreviewPath, video, StringComparison.OrdinalIgnoreCase))
           _ = SampleGalleryPosterAsync(item, token);
+      }
+      else if (item.ScenePath is not null)
+      {
+        // The source and its settings are independent. Never block focus,
+        // saving or video controls while a scene renderer is starting.
+        _ = RestoreGalleryImageAsync(item, token);
       }
       else await RestoreGalleryImageAsync(item, token);
       token.ThrowIfCancellationRequested();
@@ -1979,6 +2027,11 @@ internal sealed partial class MainForm : Form
       return;
     }
     if (_preview.DeferImage(() => _ = RestoreGalleryImageAsync(item, token))) return;
+    if (item.ScenePath is not null)
+    {
+      await RestoreSceneStillAsync(item, generation, token);
+      return;
+    }
     int pixels = PreviewPixels;
     try
     {
@@ -2013,10 +2066,10 @@ internal sealed partial class MainForm : Form
   private void RefinePreview()
   {
     if (IsVideoSelection) { _preview.UseOriginalVideo(); return; }
-    if (_inspecting is not null || _hasSceneFrame || _selectionLoad is not { } selection ||
+    if (_inspecting is not null || _hasSceneFrame || _stillLoad is not null || _selectionLoad is not { } selection ||
         _previewDetail == 0 || _previewDetail >= PreviewPixels ||
         !_preview.HasMedia) return;
-    if (_gallerySelection is { ApplyMode: not ("video" or "reference") } gallery)
+    if (_gallerySelection is { } gallery)
       _ = RestoreGalleryImageAsync(gallery, selection.Token);
     else if (_gallerySelection is null && _selectedWallpaper is { Kind: WallpaperKind.Image } local)
       _ = RestoreLocalImageAsync(local, selection.Token);
@@ -2025,6 +2078,12 @@ internal sealed partial class MainForm : Form
   private static BitmapSource? DecodeGalleryPreview(WallpaperEngineGalleryItem item, string? applied, int pixels)
   {
     const int maxImageBytes = 10 * 1024 * 1024;
+    if (item.PosterPath is not null)
+    {
+      int target = Math.Min(1280, pixels);
+      using var source = WallpaperEngineDialog.ReadLargePoster(item, new Size(target, target));
+      if (source is not null) return WallpaperMediaView.DecodeSceneFrame(source);
+    }
     if (applied is not null && File.Exists(applied))
     {
       try { return WallpaperMediaView.DecodeImage(applied, pixels); }
@@ -2302,7 +2361,7 @@ internal sealed partial class MainForm : Form
     if (_gallerySelection is null && !_editingCrop && (_wallpaperEngineButton.StudioSelected || _favoritesButton.StudioSelected))
       _embeddedGallery?.SyncActiveWallpaper(reveal: true);
     _libraryGrid.ActiveId = LocalActiveId(_activeItem);
-    _currentTile.SetWallpaper(_activeItem, status.CurrentWallpaperLabel);
+    _currentTile.SetWallpaper(_activeItem, status.CurrentWallpaperLabel, _service, status);
     UpdateActionState();
     _toolTip.SetToolTip(_pauseButton, _pauseButton.Text);
     UpdatePlaylistStatus();
@@ -2529,6 +2588,12 @@ internal sealed partial class MainForm : Form
       _deactivatePreview.Stop();
       StopSceneInspection();
       _preview.PauseVideo();
+      if (_stillLoad is not null && _gallerySelection is { } pending && _selectionLoad is { } read)
+      {
+        CancelStill();
+        var owner = read.Token;
+        _preview.DeferImage(() => _ = RestoreGalleryImageAsync(pending, owner));
+      }
       if (_scenePreviewLoad is not null && _gallerySelection is null &&
           _selectedWallpaper is { Kind: WallpaperKind.Scene } scene && _selectionLoad is { } selection)
       {

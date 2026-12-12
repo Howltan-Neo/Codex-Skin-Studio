@@ -2043,14 +2043,26 @@
       if (stream.decoder.state !== "closed") stream.decoder.close();
     }
 
+    // At QHD only nine decoded frames fit in the memory budget. At 60 fps
+    // the old fixed 280 ms preroll exceeded the whole queue. If the decoder
+    // evicted a frame before its deadline, each new deadline moved *away*
+    // from the clock. Keep headroom for a packet and recover on overflow.
+    function lead(stream) {
+      return Math.min(leadTime, Math.max(0, (stream.capacity - 3) * 1000 / 60));
+    }
+
     // Worker animation frames can wait for the owning window's compositor tick.
     // Schedule decoded worker frames by media time even while the UI thread is busy.
     function scheduleFrame(stream) {
       if (!prepareImage) return requestAnimationFrame(time => renderSceneBatch(stream, time));
-      const due = stream.start
+      const now = performance.now();
+      const due = stream.start && !stream.rebase
         ? stream.start.at + (stream.frames[0].timestamp - stream.start.timestamp) / 1000
-        : performance.now();
-      return setTimeout(() => renderSceneBatch(stream, performance.now()), Math.min(250, Math.max(0, Math.ceil(due - performance.now()))));
+        : now;
+      // A resumed source can have advanced by seconds while this clock was
+      // stopped. Wake promptly instead of waiting on an obsolete timeline.
+      if (due > now + lead(stream) + 150) stream.rebase = true;
+      return setTimeout(() => renderSceneBatch(stream, performance.now()), stream.rebase ? 0 : Math.min(250, Math.max(0, Math.ceil(due - now))));
     }
 
     function renderSceneBatch(stream, now) {
@@ -2062,8 +2074,18 @@
       }
       if (stream.frames.length === 0) return;
       const next = stream.frames[0].timestamp;
-      if (!stream.start) {
-        stream.start = { at: now + (stream.resuming ? 0 : leadTime), timestamp: next };
+      if (stream.rebase) {
+        // Anchor to an actual queued frame. Leave a small amount of future
+        // video ready for normal cadence, and never queue another preroll.
+        const floor = stream.frames.at(-1).timestamp - lead(stream) * 1000;
+        while (stream.frames.length > 1 && stream.frames[0].timestamp < floor) {
+          stream.frames.shift().image.close();
+          stream.dropped++;
+        }
+        stream.rebase = false;
+        stream.start = { at: now, timestamp: stream.frames[0].timestamp };
+      } else if (!stream.start) {
+        stream.start = { at: now + (stream.resuming ? 0 : lead(stream)), timestamp: next };
       } else if (now > stream.start.at + (next - stream.start.timestamp) / 1000 + 150) {
         // After a blocked animation frame, present the freshest decoded image
         // now. Rebuffering the old queue would extend the visible stall.
@@ -2109,7 +2131,7 @@
           frames = frames.slice(firstKey);
           const next = keepFrames ? stream : { ticket, format, width, height, frames: [], rendered: 0, dropped: 0, raf: null,
             capacity: prepareImage ? Math.min(capacity, Math.max(1, Math.floor(128 * 1024 * 1024 / (width * height * 4)))) : capacity,
-            start: null, resuming, lastFrameAt: null, maxFrameGap: 0 };
+            start: null, resuming, rebase: false, lastFrameAt: null, maxFrameGap: 0 };
           if (keepFrames && stream.decoder.state !== "closed") stream.decoder.close();
           const decoder = new VideoDecoder({
             output(frame) {
@@ -2117,6 +2139,11 @@
               if (next.frames.length >= next.capacity) {
                 next.frames.shift().image.close();
                 next.dropped++;
+                if (!next.rebase && prepareImage && next.raf != null) {
+                  clearTimeout(next.raf);
+                  next.raf = null;
+                }
+                next.rebase = true;
               }
               const timestamp = frame.timestamp;
               const image = prepareImage ? prepareImage(frame, width, height) : frame;

@@ -10,7 +10,7 @@ internal sealed partial class MainForm
   private CancellationTokenSource? _inspecting;
   private bool _hasSceneFrame, _videoHeld, _inactivePreview;
 
-  private bool IsVideoSelection => _gallerySelection is { ApplyMode: "video" or "reference" } ||
+  private bool IsVideoSelection => _gallerySelection is { ScenePath: null, ApplyMode: "video" or "reference" } ||
     _gallerySelection is null && _localLibraryButton.StudioSelected && _selectedWallpaper?.Kind == WallpaperKind.Video;
 
   private void RefreshMotionButton()
@@ -40,14 +40,15 @@ internal sealed partial class MainForm
     if (_disposed) return;
     _rotation.SetScenePreviewActive(false);
     if (_gallerySelection?.ScenePath is not null)
-      _selectionMeta.Text = _hasSceneFrame ? "实时场景 · 画面已定格" : "实时场景 · 封面预览";
+      _selectionMeta.Text = _hasSceneFrame ? "实时场景 · 画面已定格" : _sceneStillReady ? "实时场景 · 原画预览" : "实时场景 · 正在读取原画…";
     RefreshMotionButton();
   }
 
   private void ResetMotion()
   {
+    CancelStill();
     StopSceneInspection();
-    _hasSceneFrame = _videoHeld = false;
+    _hasSceneFrame = _videoHeld = _sceneStillReady = false;
     if (!_disposed) _preview.HoldVideo(_inactivePreview);
   }
 
@@ -65,6 +66,7 @@ internal sealed partial class MainForm
     if (_selectionLoad is null || _gallerySelection is not { ScenePath: not null } item) return;
 
     var selection = _selectionLoad.Token;
+    CancelStill();
     using var session = CancellationTokenSource.CreateLinkedTokenSource(selection);
     _inspecting = session;
     _rotation.SetScenePreviewActive(true);
@@ -85,12 +87,14 @@ internal sealed partial class MainForm
         if (!first) return;
         _previewGeneration++;
         _hasSceneFrame = true;
+        _sceneStillReady = true;
+        _refreshStudioSettings?.Invoke();
         _selectionMeta.Text = "实时场景 · 试播中";
         _preview.ShowImage(surface, () =>
         {
           if (selection.IsCancellationRequested) return;
           _hasSceneFrame = false;
-          _selectionMeta.Text = "实时场景 · 封面预览";
+          _selectionMeta.Text = "实时场景 · 正在读取原画…";
           _ = RestoreGalleryImageAsync(item, selection);
         });
         RefreshMotionButton();
@@ -105,6 +109,9 @@ internal sealed partial class MainForm
     finally
     {
       if (ReferenceEquals(_inspecting, session)) StopSceneInspection();
+      if (!_disposed && !selection.IsCancellationRequested && !_sceneStillReady && _inspecting is null &&
+          _gallerySelection?.Id == item.Id && _stillLoad is null)
+        _ = RestoreGalleryImageAsync(item, selection);
     }
   }
 }

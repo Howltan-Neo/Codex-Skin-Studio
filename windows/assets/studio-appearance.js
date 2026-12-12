@@ -55,7 +55,7 @@
         .badge:hover,.badge[aria-expanded=true],.close:hover { background:color-mix(in srgb,currentColor 9%,transparent); }
         button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
         .panel { position:fixed; inset:auto; z-index:2147482500; width:min(380px,calc(100vw - 72px));
-          margin:0; font:400 .8125rem/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;
+          margin:0; font:435 .8125rem/1.6 "Segoe UI Variable Text","Segoe UI","Noto Sans SC","MiSans","Microsoft YaHei UI",sans-serif;
           max-height:calc(100vh - 16px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
           padding:1.15em 1.3em; color:#1a2235; background:#fff;
           border:1px solid color-mix(in srgb,currentColor 13%,transparent);
@@ -163,6 +163,7 @@
     const document = anchor.ownerDocument;
     const host = document.createElement("span");
     host.setAttribute("data-codex-skin-studio", "appearance");
+    host.lang = "zh-CN";
     if (inMenubar) host.setAttribute("data-studio-menubar", "");
     const root = host.attachShadow({ mode: "open" });
     const updateNotice = createStudioCodexUpdateNotice(document, anchor);
@@ -211,7 +212,8 @@
         --outline: color-mix(in srgb, var(--accent) 70%, transparent);
         --curve: cubic-bezier(.2,.75,.22,1);
         color-scheme: light; color: var(--ink); accent-color: var(--accent);
-        font: 400 calc(.75rem * var(--studio-scale))/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        font: 435 calc(.8125rem * var(--studio-scale))/1.5 "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif;
+        font-synthesis: none; text-rendering: auto; -webkit-font-smoothing: auto;
         font-variant-numeric: tabular-nums; text-align: start; letter-spacing: normal; text-transform: none;
         position: absolute; z-index: 2147483000; top: 100%; left: 0; width: 19em;
         padding: .46em; border: 1px solid var(--line); border-radius: 1.08em;
@@ -301,7 +303,8 @@
         border-color: var(--outline); background-color: var(--lift); box-shadow: 0 0 0 2px var(--wash); outline: none;
       }
       .value {
-        display: inline-flex; align-items: center; justify-content: flex-end; gap: .13em; color: var(--muted);
+        display: inline-flex; align-items: center; justify-content: flex-end; gap: .13em; color: color-mix(in srgb, var(--ink) 74%, var(--muted));
+        font-weight: 470; font-variant-numeric: tabular-nums;
         border-radius: .4em; background: var(--field); min-height: 1.85em; padding-inline: .5em;
       }
       .value input { background: none; border: 0; outline: 0; width: 4.4ch; padding: 0; text-align: right; color: inherit; }
@@ -337,7 +340,7 @@
       .surface :is([role=switch],input[type=checkbox]):active::before { scale: .88; }
       .settings[data-studio-docked] {
         --reading: color-mix(in srgb, var(--lift) 82%, transparent);
-        --panel-pad: clamp(9px, 1.36em, 23px);
+        --panel-pad: clamp(9px, 1.18em, 23px);
         container: workspace / size; width: auto; max-width: none; padding: 0; border: 0;
         border-radius: 1em 0 0 1em; background: var(--canvas); box-shadow: none; overflow: hidden;
       }
@@ -353,7 +356,7 @@
         border-radius: 1.08em; box-shadow: 0 1.2em 3.5em #0d122b30; outline: 1px solid var(--line);
       }
       .dock-content {
-        display: flex; flex-direction: column; height: 100%; max-width: 68em; gap: .76em; margin-inline: auto;
+        display: flex; flex-direction: column; height: 100%; max-width: 68em; gap: .67em; margin-inline: auto;
         padding: .85em var(--panel-pad) .9em; overflow: auto; overscroll-behavior: contain;
       }
       .dock-content > * { min-width: 0; }
@@ -364,7 +367,7 @@
       .dock-heading, .dock-heading-actions, .studio-refresh-actions, .studio-tabs, .studio-bar, .studio-list-tools,
       .studio-filters, .studio-controls-group h3, .dock-heading .heading { display: flex; gap: .55em; align-items: center; }
       .dock-heading { flex: none; justify-content: space-between; flex-wrap: wrap; padding-left: .15em; }
-      .dock-heading .heading { font-size: 1.29em; letter-spacing: .01em; }
+      .dock-heading .heading { font-size: 1.22em; letter-spacing: .005em; }
       .dock-heading-actions { margin-inline-start: auto; min-width: 0; max-width: 100%; gap: .28em; }
       .dock-heading-actions .item { background: transparent; color: var(--muted); overflow-wrap: anywhere; }
       .dock-heading-actions .item:not(.dock-close) { padding: .4em .6em; }
@@ -378,7 +381,7 @@
       }
       .studio-poster {
         display: flex; align-items: center; justify-content: center; flex: none;
-        width: min(9.42em, 32%); height: 5.3em; margin-inline-end: .4em;
+        width: min(9em, 32%); aspect-ratio: 16 / 9; height: auto; margin-inline-end: .4em;
         background: var(--field); border-radius: .67em; overflow: hidden;
       }
       .studio-poster > svg { color: var(--muted); width: 1.9em; height: 1.9em; opacity: .72; }
@@ -391,7 +394,7 @@
       .studio-current strong, .studio-current small {
         overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap;
       }
-      .studio-current strong { font-size: 1.19em; font-weight: 600; }
+      .studio-current strong { font-size: 1.14em; font-weight: 585; }
       .studio-current small { color: var(--muted); margin-top: .24em; font-size: .94em; }
       .studio-current small[data-error] { color: var(--heart); white-space: normal; overflow-wrap: anywhere; }
       .studio-current small[data-wait] { color: var(--accent); }
@@ -406,7 +409,7 @@
       [data-icon=heart][aria-pressed=true] svg, [data-playback] svg { fill: currentColor; }
       .studio-tabs { position: relative; flex: none; border-bottom: 1px solid var(--line); gap: .2em; }
       .studio-tabs .item {
-        flex: 1; min-width: 0; min-height: 3.05em; padding-inline: .18em; gap: .42em; white-space: nowrap;
+        flex: 1; min-width: 0; min-height: 2.84em; padding-inline: .18em; gap: .42em; white-space: nowrap;
         background: none; border-radius: .55em .55em 0 0; color: var(--muted);
       }
       .studio-tabs .item[aria-selected=true] { color: var(--accent); font-weight: 600; }
@@ -419,7 +422,7 @@
       .studio-controls-group { border-radius: .98em; padding: .85em; background: var(--reading); margin: 0 0 .77em; }
       .studio-controls-group:last-child { margin-bottom: 0; }
       .studio-controls-group h3 {
-        font-size: 1.06em; font-weight: 600; margin: 0 .32em .64em; min-width: 0; overflow-wrap: anywhere;
+        font-size: 1.05em; font-weight: 565; margin: 0 .32em .6em; min-width: 0; overflow-wrap: anywhere;
       }
       .studio-controls-group h3 > svg { height: 1.3em; width: 1.3em; }
       .studio-controls-group p { color: var(--muted); }
@@ -454,6 +457,7 @@
         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; min-height: 2.45em; gap: .25em;
       }
       .studio-footer .studio-filters { min-width: 0; gap: .15em; }
+      .studio-footer .studio-links select { flex: none; width: 7.65em; min-width: 0; min-height: 2.36em; font-size: .96em; margin: 0; }
       .studio-footer .item { min-height: 2.4em; padding-inline: .5em; font-size: .96em; }
       .studio-gallery .studio-list-tools > button[aria-expanded=true] { background: var(--wash); color: var(--accent); }
       .studio-gallery .studio-list-tools > button[aria-expanded] { padding-inline: .62em; }
@@ -523,17 +527,16 @@
       }
       .studio-grid[data-list] .studio-tile .art::before { display: none; }
       .studio-tile img {
-        position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover;
-        transition: scale .14s var(--curve,ease-out);
+        position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain;
+        transition: opacity .11s ease-out;
       }
       .studio-tile img:not([src]) { visibility: hidden; }
-      .studio-tile:not([data-unavailable]):is(:hover,:focus-within) img { scale: 1.045; }
-      .studio-tile:not([data-unavailable]):active img { opacity: .7; scale: 1.01; transition-duration: 0s; }
-      .studio-tile:not([data-unavailable]):is(:hover,:focus-within) .art { box-shadow: 0 .35em .86em #0d122b25; }
+      .studio-tile:not([data-unavailable]):active img { opacity: .7; transition-duration: 0s; }
+      .studio-tile:not([data-unavailable]):is(:hover,:focus-within) .art { box-shadow: 0 0 0 1px var(--outline), 0 .3em .72em #0d122b20; }
       .studio-tile .art::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--line); border-radius: inherit; }
       .studio-tile[data-selected] .art { outline: 2px solid var(--accent); outline-offset: 1px; }
       .studio-tile[data-selected] strong { color: var(--accent); font-weight: 600; }
-      .studio-tile strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+      .studio-tile strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 435; }
       .studio-tile small { color: var(--muted); margin-left: .14em; }
       .studio-tile .mark, .studio-tile .save {
         position: absolute; top: .5em; display: inline-flex; align-items: center; justify-content: center;
@@ -669,6 +672,16 @@
         .dock-content:has(.studio-gallery:not([hidden])) .studio-poster { display: none; }
         .dock-content:has(.studio-gallery:not([hidden])) .studio-current { padding-inline-start: .28em; }
         .dock-content:has(.studio-gallery:not([hidden])) .studio-bar .item[data-glyph] { width: 1.98em; height: 1.98em; }
+      }
+      @container workspace (max-width: 16em) and (max-height: 24em) {
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-bar {
+          display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: .25em; gap: .15em;
+        }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-current { grid-column: 1 / -1; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-current small:not([data-error]) { display: none; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-bar .item[data-glyph] {
+          width: min(100%, 1.98em); padding: 0; min-width: 0;
+        }
       }
       @container workspace ((max-width: 24em) and (max-height: 38em)) or (max-height: 24em) {
         .studio-gallery { min-height: 10em; }
@@ -1109,6 +1122,7 @@
     let dockMode = false;
     let dockControls = null;
     let dockWorkspace = null;
+    let galleryOrder = "newest";
     // DOM rectangles are measured after Codex's CSS zoom. Inline lengths are not.
     const localPixels = (element, length) => `${length / (element.currentCSSZoom || 1)}px`;
     const sizeToolbarButton = () => {
@@ -1196,16 +1210,23 @@
               background: var(--color-background-secondary-ghost-hover, color-mix(in srgb, currentColor 10%, transparent)); }
             :host([data-studio-toolbar]) button:focus-visible {
               outline: 2px solid var(--color-ring, Highlight); outline-offset: -2px; }
-            .toolbar-hint { position: fixed; inset: auto; margin: 0; border: 0; box-sizing: border-box; pointer-events: none;
-              width: max-content; padding: .32rem .72rem; border-radius: .55rem; text-align: center;
-              box-shadow: 0 .2rem .8rem #10163323, inset 0 0 0 1px color-mix(in srgb,currentColor 10%, transparent);
-              font-family: inherit; font-size: .75rem; font-weight: 500; line-height: 1.35;
-              background: var(--ds-wallpaper-popup, var(--color-token-dropdown-background, Canvas));
-              color: var(--color-text-primary, CanvasText); }
-            @media (prefers-reduced-motion: no-preference) {
-              .toolbar-hint:popover-open { animation: toolbar-hint-in 110ms ease-out; }
-              @keyframes toolbar-hint-in { from { opacity: 0; } to { opacity: 1; } }
+            /* Use the same surface, typography and timing as the adjacent
+               Codex toolbar actions. Older shells omit some of the tokens. */
+            :host([data-studio-toolbar]) button {
+              font: var(--tooltip-font-weight, 430) var(--tooltip-font-size, 13px)/var(--tooltip-line-height, 18px) var(--font-sans, "Segoe UI", sans-serif);
+              cursor: var(--cursor-interaction, pointer);
             }
+            .toolbar-hint { position: fixed; inset: auto; margin: 0; box-sizing: border-box; pointer-events: none;
+              width: max-content; text-align: center; overflow-wrap: anywhere;
+              border: 1px solid var(--tooltip-border-color, rgb(255 255 255 / .05));
+              padding: var(--tooltip-padding-block, 5px) var(--tooltip-padding-inline, 12px);
+              border-radius: var(--tooltip-border-radius, 16px);
+              corner-shape: var(--tooltip-corner-shape, round);
+              box-shadow: var(--tooltip-box-shadow, 0 8px 18px rgb(15 23 42 / .2));
+              font-family: var(--font-sans, "Segoe UI", sans-serif); font-size: var(--tooltip-font-size, 13px);
+              font-weight: var(--tooltip-font-weight, 430); line-height: var(--tooltip-line-height, 18px);
+              color: var(--tooltip-text-color, var(--color-text-tooltip, white));
+              background: var(--tooltip-background-color, var(--color-background-tooltip, #1a1c1f)); }
             svg { width: var(--studio-toolbar-icon-size, 16px); height: var(--studio-toolbar-icon-size, 16px); }
           `;
           shadow.appendChild(rules);
@@ -1246,7 +1267,7 @@
             positionToolbarHint = () => {
               if (!hint.matches(":popover-open")) return;
               const box = control.getBoundingClientRect();
-              const inset = 4;
+              const inset = 8, gap = 2;
               const left = viewport?.offsetLeft ?? 0;
               const top = viewport?.offsetTop ?? 0;
               const width = viewport?.width ?? document.defaultView.innerWidth;
@@ -1254,8 +1275,8 @@
               hint.style.maxWidth = localPixels(hint, Math.max(0, width - inset * 2));
               const tip = hint.getBoundingClientRect();
               const x = Math.max(left + inset, Math.min(box.left + (box.width - tip.width) / 2, left + width - tip.width - inset));
-              const above = box.top - tip.height - inset;
-              const below = Math.min(box.bottom + inset, top + height - tip.height - inset);
+              const above = box.top - tip.height - gap;
+              const below = Math.min(box.bottom + gap, top + height - tip.height - inset);
               hint.style.left = localPixels(hint, x);
               hint.style.top = localPixels(hint, Math.max(top + inset, above >= top + inset ? above : below));
             };
@@ -1263,7 +1284,8 @@
             control.addEventListener("pointerenter", event => {
               if (event.pointerType === "touch") return;
               clearTimeout(hintTimer);
-              hintTimer = setTimeout(showHint, 320);
+              const nearby = event.relatedTarget?.closest?.('button[aria-describedby], button[data-state="open"]');
+              hintTimer = setTimeout(showHint, nearby && nearby.closest?.('[data-app-shell-titlebar]') ? 0 : 250);
             });
             control.addEventListener("pointerleave", hideHint);
             control.addEventListener("focus", () => { if (control.matches(":focus-visible")) showHint(); });
@@ -1375,11 +1397,8 @@
         showingProperties = !showingProperties;
         renderLibrary();
       }, "info");
-      const workshop = button(tools, "Steam 创意工坊", () => void operation("workshop"), "external");
-      for (const item of [workshop, properties]) {
-        item.title = item.textContent;
-        item.setAttribute("aria-label", item.title);
-      }
+      properties.title = properties.textContent;
+      properties.setAttribute("aria-label", properties.title);
       const filters = element("div", "studio-filters");
       const search = element("input");
       search.type = "search";
@@ -1416,6 +1435,16 @@
         void operation("select", { id: galleryList.value });
       });
       const type = choose(filters, "壁纸类型", [["", "全部类型"], ...Object.entries(types)]);
+      const sort = choose(tools, "壁纸排序", [["newest", "最新入库"], ["oldest", "最早入库"],
+        ["az", "名称正序"], ["za", "名称倒序"], ["kind", "壁纸类型"], ["source", "原始顺序"]]);
+      tools.prepend(sort);
+      sort.value = galleryOrder;
+      sort.addEventListener("change", () => {
+        galleryOrder = sort.value;
+        grid.scrollTop = 0;
+        hintWallpaper(null);
+        renderLibrary();
+      });
       const rating = choose(filters, "内容分级", [["", "全部分级"], ["everyone", "全年龄"],
         ["pg13", "PG-13"], ["mature", "成人级"], ["", "未标注"]]);
       rating.lastChild.value = "unknown";
@@ -1603,7 +1632,7 @@
       rotation.appendChild(management);
       const newList = button(management, "新建", () => startEdit(null), "plus");
       const edit = button(management, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)), "edit");
-      const imports = choose(management, "导入 Steam 列表", [["", "导入 Steam 列表"]]);
+      const imports = choose(management, "导入 WE 播放列表", [["", "导入 WE 播放列表"]]);
       imports.addEventListener("change", () => { if (imports.value) void operation("import", { id: imports.value }); });
       group(play, "实时渲染", [fps], "scene");
       group(play, "画面滤镜", effects.slice(0, 4).map(([row]) => row), "tune").setAttribute("data-columns", "");
@@ -1693,6 +1722,7 @@
       const cache = new Map();
       const tiles = new Map();
       const visible = new Set();
+      const delayed = new Set();
       const pool = [];
       // Keep a bounded set of image-free slots across successive search edits.
       const spare = [];
@@ -1745,14 +1775,23 @@
           if (closed || pending || document.hidden) return;
           const current = snapshot.current;
           const id = current?.cover && currentPoster?.id !== current.id ? current.id : null;
-          const ids = [...new Set([id, ...visible].filter(key => key && (key === id || shouldLoad(key))))].slice(0, 10);
+          const ids = [...new Set([id, ...visible].filter(key => key && (key === id ||
+            (shouldLoad(key) && !delayed.has(key)))))].slice(0, 10);
+          const compose = !ids.length;
+          if (compose) {
+            const next = [...visible].find(key => delayed.has(key) && shouldLoad(key));
+            if (next) ids.push(next);
+          }
           if (!ids.length) return;
           loadingCovers = true;
           const epoch = coverEpoch;
           try {
-            const loaded = await send("covers", id ? { ids, currentId: id } : { ids }) ?? {};
+            const loaded = await send("covers", { ids, progressive: true, compose, ...(id ? { currentId: id } : {}) }) ?? {};
             if (closed || epoch !== coverEpoch) return;
+            const waiting = new Set(typeof loaded.$waiting === "string" ? loaded.$waiting.split(",") : []);
             for (const key of ids) {
+              if (!compose && waiting.has(key) && key !== id) { delayed.add(key); continue; }
+              delayed.delete(key);
               const data = loaded[key] || "";
               if (key === id && snapshot.current?.id === key) currentPoster = { id: key, data };
               if (!visible.has(key)) continue;
@@ -2107,8 +2146,31 @@
         tiles.get(matched[next].id)?.parts.hit.focus({ preventScroll: true });
       });
       const searchText = new WeakMap();
+      let ordered = [], sortedInventory, sortedBy;
+      const names = new Intl.Collator("zh-CN", { sensitivity: "accent" });
+      function libraryRows() {
+        const rows = snapshot.items;
+        if (!rows) return [];
+        if (sortedInventory === rows && sortedBy === galleryOrder) return ordered;
+        sortedInventory = rows;
+        sortedBy = galleryOrder;
+        // Cache a view, preserving the source order for playlists and equal
+        // timestamps. Search edits and status updates never sort a second time.
+        if (sortedBy === "source" || (["newest", "oldest"].includes(sortedBy) && !rows.some(x => x.addedAt > 0)))
+          return ordered = rows;
+        ordered = rows.slice();
+        ordered.sort((a, b) => {
+          if (sortedBy === "az") return names.compare(a.title, b.title);
+          if (sortedBy === "za") return names.compare(b.title, a.title);
+          if (sortedBy === "kind") return names.compare(types[a.type] || a.type, types[b.type] || b.type);
+          const l = a.addedAt || 0, r = b.addedAt || 0;
+          return !l || !r ? Number(!l) - Number(!r) : sortedBy === "oldest" ? l - r : r - l;
+        });
+        return ordered;
+      }
       function renderLibrary() {
         properties.setAttribute("aria-pressed", String(showingProperties));
+        sort.hidden = showingProperties;
         compactTools.toggleAttribute("data-filtered", Boolean(type.value || rating.value || (!favoritesOnly && snapshot.selected)));
         collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
         details.hidden = !showingProperties;
@@ -2119,7 +2181,7 @@
           dropPosters();
           const item = snapshot.items?.find(row => row.id === snapshot.current?.id);
           details.replaceChildren(element("h3", "", snapshot.current?.title || "当前无壁纸"));
-          if (item) details.append(element("p", "", [types[item.type], item.source === "workshop" ? "Steam 创意工坊" : "本地",
+          if (item) details.append(element("p", "", [types[item.type], item.source === "workshop" ? "Wallpaper Engine" : "本地",
             item.live ? "支持实时渲染" : item.applyMode === "preview" ? "静态封面" : ""].filter(Boolean).join(" · ")));
           button(details, "调整取景与滤镜", () => setTab("play"), "tune");
           return;
@@ -2131,7 +2193,7 @@
         const typeFilter = type.value, ratingFilter = rating.value;
         const members = !editing && !favoritesOnly && selectedMembers() ? new Set(selectedMembers()) : null;
         const previousId = matched[selectedIndex]?.id;
-        matched = (snapshot.items ?? []).filter(item => {
+        matched = libraryRows().filter(item => {
           if ((typeFilter && item.type !== typeFilter) || (ratingFilter && (item.rating || "unknown") !== ratingFilter) ||
               (favoritesOnly ? !marked.has(item.id) : members && !members.has(item.id))) return false;
           if (!filter) return true;
@@ -2327,6 +2389,7 @@
           cache.clear();
           cacheChars = 0;
           coverEpoch++;
+          delayed.clear();
           currentPoster = null;
           for (const tile of tiles.values()) tile.studioLoaded = false;
         } else if (currentChanged || !snapshot.current?.cover) currentPoster = null;
@@ -2393,6 +2456,7 @@
         renderLibrary();
       });
       function dropPosters() {
+        delayed.clear();
         for (const id of visible) {
           const tile = tiles.get(id);
           if (!tile) continue;

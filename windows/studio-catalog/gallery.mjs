@@ -30,6 +30,13 @@ async function buildGallery(catalog) {
       videoFormats, (workshopVideo ? 256 : 128) * 1024 * 1024);
     const scenePath = item.type === 'scene'
       ? await usableFile(local.main, sceneFormats, 128 * 1024 * 1024) : null;
+    // A large local movie can still supply a shell thumbnail. For a large
+    // package the manager reads only small texture mip levels by offset.
+    // Neither path is an input to playback, theme import or live rendering.
+    const posterPath = !videoPath && item.type === 'video'
+      ? await usableFile(local.main, videoFormats, 512 * 1024 * 1024)
+      : !scenePath && item.type === 'scene'
+        ? await usableFile(local.main, sceneFormats, 192 * 1024 * 1024) : null;
     // cover already passed the same file, link and size checks above.
     const still = mainImage ?? (cover && imageFormats.has(extname(cover).toLowerCase()) ? cover : null);
     const applyPath = item.type === 'application' ? null : videoPath ?? still;
@@ -47,6 +54,7 @@ async function buildGallery(catalog) {
       applyPath,
       applyMode,
       scenePath,
+      ...(posterPath ? { posterPath } : {}),
     };
   });
 }

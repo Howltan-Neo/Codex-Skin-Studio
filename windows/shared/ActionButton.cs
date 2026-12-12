@@ -31,11 +31,13 @@ internal enum ActionGlyph
   Refresh,
   Download,
   List,
+  Sort,
   Heart,
   HeartFilled,
   Appearance,
   Sidebar,
   Expand,
+  Contract,
   Timer,
   Compare,
   Tune,
@@ -379,6 +381,12 @@ internal sealed class ActionButton : Button
         graphics.DrawRectangle(pen, 2.2f, 3f, 13.6f, 12f);
         graphics.DrawLine(pen, 7, 3, 7, 15);
         break;
+      case ActionGlyph.Contract:
+        Line(new(2.5f, 7), new(7, 7), new(7, 2.5f));
+        Line(new(11, 2.5f), new(11, 7), new(15.5f, 7));
+        Line(new(2.5f, 11), new(7, 11), new(7, 15.5f));
+        Line(new(11, 15.5f), new(11, 11), new(15.5f, 11));
+        break;
       case ActionGlyph.Expand:
         Line(new(7, 2.5f), new(2.5f, 2.5f), new(2.5f, 7));
         Line(new(11, 2.5f), new(15.5f, 2.5f), new(15.5f, 7));
@@ -535,6 +543,13 @@ internal sealed class ActionButton : Button
         Line(new(14.3f, 2.8f), new(14.3f, 6.2f), new(10.8f, 6.2f));
         graphics.DrawArc(pen, 3, 3, 12, 12, 21, 131);
         Line(new(3.7f, 15.2f), new(3.7f, 11.8f), new(7.2f, 11.8f));
+        break;
+      case ActionGlyph.Sort:
+        Line(new(2, 4.2f), new(10, 4.2f));
+        Line(new(2, 8.8f), new(8, 8.8f));
+        Line(new(2, 13.4f), new(5.5f, 13.4f));
+        Line(new(13, 3), new(13, 15));
+        Line(new(10, 12), new(13, 15), new(16, 12));
         break;
       case ActionGlyph.List:
         Line(new(3, 5), new(4, 5));

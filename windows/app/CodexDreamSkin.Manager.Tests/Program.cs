@@ -5,6 +5,11 @@ await ReleaseClientTests.RunAsync();
 await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
 GalleryLayoutTests.Run();
+GallerySortingTests.Run();
+SceneArtworkTests.Run();
+SceneLayersTests.Run();
+SceneRawTextureTests.Run();
+ScenePosterCacheTests.Run();
 
 var playlistDraft = new WallpaperPlaylist("test", "草稿", ["first"], 5, false);
 var draftVersion = playlistDraft.EditVersion;

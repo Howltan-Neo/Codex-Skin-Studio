@@ -20,7 +20,7 @@ internal readonly record struct GalleryLayout(int Width, int Height, int Count, 
     {
       GalleryMode.List => Px(52),
       GalleryMode.Stack => Px(33),
-      _ => Math.Max(Px(56), Math.Min(Px(195), (cardWidth * 9 + 7) / 16)),
+      _ => Math.Max(1, (cardWidth * 9 + 8) / 16),
     };
     int stride = mode == GalleryMode.Grid ? media + Px(26) + gap : media + Px(12) + gap;
     return new(w, h, count, cols, gap, stride, media, pad, bar, dpi, mode);

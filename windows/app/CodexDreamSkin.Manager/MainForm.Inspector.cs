@@ -102,10 +102,28 @@ internal sealed partial class MainForm
     _ => original,
   };
 
+  private readonly ActionButton _outputButton = new(ActionGlyph.Window);
+  private bool _showOutput;
+  private bool ComposeInline => _showOutput && _pictureSelected && !_focusPreview && !_editingCrop;
+  private Size InspectorAspect => ComposeInline && !_previewTarget.IsEmpty ? _previewTarget
+    : _preview.HasMedia ? _preview.SourceSize : new Size(16, 9);
+
+  private void SetOutputPreview(bool enabled)
+  {
+    if (_showOutput == enabled) return;
+    _showOutput = enabled;
+    _outputButton.StudioSelected = enabled;
+    _outputButton.AccessibleDescription = enabled ? "正在显示 Codex 取景，再次单击查看完整原画" : "预览在 Codex 窗口里的实际构图";
+    if (enabled) UpdatePreviewTarget();
+    else ResizePreview();
+    _preview.SetFraming(_draftFraming, false, ComposeInline);
+  }
+
   private void SetFramingValue(string key, int value)
   {
     _draftFraming = AdjustFraming(_draftFraming, key, value);
-    _preview.SetFraming(_draftFraming, false, _pictureSelected && !_focusPreview);
+    if (_pictureSelected && !_editingCrop && !_focusPreview) SetOutputPreview(true);
+    _preview.SetFraming(_draftFraming, false, ComposeInline);
   }
 
   private Control[] BuildStudioSettings(Control revealRow, Control panelRow)
@@ -187,7 +205,7 @@ internal sealed partial class MainForm
           _savedFraming = _draftFraming = new WallpaperFraming(values.GetValueOrDefault("set-fit") == 1 ? "contain" : "cover",
             values.GetValueOrDefault("set-zoom", 100) / 100d,
             values.GetValueOrDefault("set-x", 50) / 100d, values.GetValueOrDefault("set-y", 50) / 100d).Normalize();
-          _preview.SetFraming(_draftFraming, false, _pictureSelected && !_focusPreview);
+          _preview.SetFraming(_draftFraming, false, ComposeInline);
         }
       }
       ReadSettings();
@@ -201,7 +219,7 @@ internal sealed partial class MainForm
       var wallpaper = _lastStatus;
       if (IsFraming(kind))
       {
-        if (!_framingReady) return;
+        if (!CanFrameSource) return;
         SetFramingValue(kind, value);
         if (!IsAppliedSelection || _hasCropDraft || _gallerySelection?.Source == "saved-theme")
         {
@@ -279,9 +297,9 @@ internal sealed partial class MainForm
     _saveSetting = SaveAsync;
     bool Available(string key, IReadOnlyDictionary<string, int> values) => key switch
     {
-      "set-fit" => _framingReady,
+      "set-fit" => CanFrameSource,
       "glass-blur" or "glass-gloss" or "glass-sidebar" or "glass-titlebar" => values.GetValueOrDefault("glass-enabled", 1) == 1,
-      "set-zoom" or "set-x" or "set-y" => _framingReady && values.GetValueOrDefault("set-fit", 0) == 0,
+      "set-zoom" or "set-x" or "set-y" => CanFrameSource && values.GetValueOrDefault("set-fit", 0) == 0,
       _ => true,
     };
 
@@ -382,12 +400,22 @@ internal sealed partial class MainForm
     _revertDraft.Click += (_, _) => RevertDraft();
     _revertDraft.Visible = false;
     _designButton.Dock = DockStyle.None;
-    framingActions.Controls.AddRange([_designButton, _revertDraft]);
+    ConfigureButton(_outputButton, "取景效果", false);
+    _outputButton.AccessibleName = "预览 Codex 取景效果";
+    _outputButton.Click += (_, _) => SetOutputPreview(!_showOutput);
+    _toolTip.SetToolTip(_outputButton, "按 Codex 窗口比例预览，再次点按查看完整原画");
+    framingActions.Controls.AddRange([_designButton, _outputButton, _revertDraft]);
     framingActions.Layout += (_, _) =>
     {
       var side = framingActions.Height;
       int width = framingActions.Width;
-      _designButton.SetBounds(0, 0, Math.Max(1, width - (_revertDraft.Visible ? side + LogicalToDeviceUnits(6) : 0)), side);
+      var gap = LogicalToDeviceUnits(6);
+      int available = Math.Max(1, width - (_revertDraft.Visible ? side + gap : 0));
+      _outputButton.StudioIconOnly = available < LogicalToDeviceUnits(204);
+      int output = _outputButton.StudioIconOnly ? side : (available - gap) / 2;
+      int main = Math.Max(1, available - output - gap);
+      _designButton.SetBounds(0, 0, main, side);
+      _outputButton.SetBounds(main + gap, 0, output, side);
       _revertDraft.SetBounds(width - side, 0, side, side);
     };
     groups.Controls.Add(framingActions);

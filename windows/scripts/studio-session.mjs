@@ -33,7 +33,7 @@ const runProcess = promisify(execFile);
 export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
-  "select", "auto", "save", "import", "delete", "workshop", "favorite", "favorite-auto",
+  "select", "auto", "save", "import", "delete", "favorite", "favorite-auto",
   "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {

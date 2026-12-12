@@ -24,9 +24,9 @@ internal sealed class CurrentWallpaperTile : Button
     ForeColor = StudioTheme.Current.Ink;
   }
 
-  internal async void SetWallpaper(WallpaperEngineGalleryItem? item, string title)
+  internal async void SetWallpaper(WallpaperEngineGalleryItem? item, string title, DreamSkinService service, DreamSkinStatus? status = null)
   {
-    string? id = item is null ? null : item.Id + "|" + item.PreviewPath;
+    string? id = item is null ? null : item.Id + "|" + item.PreviewPath + "|" + status?.FramingIdentity;
     if (_identity == id && _title == title) return;
     int generation = ++_version;
     _identity = id;
@@ -38,7 +38,16 @@ internal sealed class CurrentWallpaperTile : Button
     Bitmap? cover = null;
     try
     {
-      cover = await Task.Run(() => WallpaperEngineDialog.LoadCover(item, new Size(336, 189)));
+      cover = await Task.Run(() =>
+      {
+        var size = new Size(336, 189);
+        if (item.ScenePath is { } source && status?.FramingIdentity is { Length: 64 } stamp &&
+            string.Equals(stamp, WallpaperRotation.MediaIdentity(source), StringComparison.OrdinalIgnoreCase) &&
+            service.GetActivePreviewImage(status) is { } applied &&
+            WallpaperEngineDialog.LoadCover(applied, size, preserveAspect: true) is { } image)
+          return image;
+        return WallpaperEngineDialog.LoadCover(item, size, service);
+      });
       if (IsDisposed || generation != _version) return;
       _cover = cover; cover = null;
       Invalidate();

@@ -12,7 +12,7 @@ internal sealed partial class MainForm
   private readonly StudioGallery _libraryGrid = new();
   private Dictionary<string, WallpaperItem> _localItems = new(StringComparer.OrdinalIgnoreCase);
   private WallpaperEngineGalleryItem? _activeItem;
-  private bool _inspectorHidden, _narrowInspector, _singlePane, _focusPreview, _lastFocusPreview;
+  private bool _inspectorHidden, _narrowInspector, _singlePane, _focusPreview;
   private bool _galleryApplying, _applying;
   private bool _shown;
 
@@ -38,7 +38,7 @@ internal sealed partial class MainForm
     _layoutSave.Tick += (_, _) => SaveLayout();
     _messageExpiry.Tick += (_, _) => { _messageExpiry.Stop(); if (!_busy) _messageLabel.Visible = false; };
     _focusButton.Click += (_, _) => ToggleLargePreview();
-    _toolTip.SetToolTip(_focusButton, "放大预览或返回图库  F11");
+    _toolTip.SetToolTip(_focusButton, "放大预览  F11");
     _rotation.ListsChanged += UpdateFavoriteAction;
     _rotation.ListsChanged += _libraryGrid.Invalidate;
     _rotation.WallpaperChanged += OnApplied;
@@ -61,7 +61,7 @@ internal sealed partial class MainForm
     };
     _embeddedGallery.PreviewRequested += () => { if (_singlePane) RevealInspector(); };
     _embeddedGallery.DraftFor = item =>
-      _hasCropDraft && _gallerySelection?.Id == item.Id ? _draftFraming.Normalize() : null;
+      CanFrameSource && _hasCropDraft && _gallerySelection?.Id == item.Id ? _draftFraming.Normalize() : null;
     _embeddedGallery.FramingApplied += AcceptFraming;
     _embeddedGallery.InventoryLoaded += () => { if (!_disposed) RefreshStatus(); };
   }
@@ -73,7 +73,7 @@ internal sealed partial class MainForm
     if (_windowSuspended) return;
     _embeddedGallery?.SetActive(item.Id);
     _libraryGrid.ActiveId = LocalActiveId(item);
-    _currentTile.SetWallpaper(item, item.Title);
+    _currentTile.SetWallpaper(item, item.Title, _service);
     UpdateTransport();
     UpdateFavoriteAction();
     UpdateActionState();
@@ -93,12 +93,12 @@ internal sealed partial class MainForm
     if (_singlePane && _narrowInspector) { ToggleInspector(); return; }
     _focusPreview = !_focusPreview;
     if (_focusPreview) RefinePreview();
-    _preview.SetFraming(_draftFraming, false, _pictureSelected && !_focusPreview);
+    _preview.SetFraming(_draftFraming, false, ComposeInline);
     _inspectorHidden = false;
     _narrowInspector = false;
     _resizePanes?.Invoke();
-    ResizePreview();
     UpdateActionState();
+    _preview.TransitionSize(_focusPreview);
   }
 
   private void ToggleInspector()
@@ -108,7 +108,6 @@ internal sealed partial class MainForm
     else if (_singlePane) _narrowInspector = !_narrowInspector;
     else _inspectorHidden = !_inspectorHidden;
     _resizePanes?.Invoke();
-    ResizePreview();
     UpdateCropTools();
   }
 
@@ -117,7 +116,6 @@ internal sealed partial class MainForm
     _inspectorHidden = false;
     _narrowInspector = _singlePane;
     _resizePanes?.Invoke();
-    ResizePreview();
   }
 
   private void ReturnToLibrary()
@@ -125,7 +123,6 @@ internal sealed partial class MainForm
     if (!_narrowInspector && !_focusPreview) return;
     _focusPreview = _narrowInspector = false;
     _resizePanes?.Invoke();
-    ResizePreview();
     UpdateCropTools();
   }
 
@@ -189,7 +186,7 @@ internal sealed partial class MainForm
     _revertDraft.Visible = _hasCropDraft && !_editingCrop;
     _revertDraft.Enabled = !pending && _framingReady;
     _previewHeading.Text = _editingCrop ? "调整画面" : _focusPreview ? "大图预览" : "预览";
-    _compareButton.Visible = (_editingCrop || _focusPreview || _pictureSelected) && _preview.HasMedia;
+    _compareButton.Visible = (_editingCrop || _focusPreview) && _preview.HasMedia;
     _previewState.Text = _comparing ? "原图 · 松开恢复" : _editingCrop ? "拖动平移 · 滚轮缩放 · 双击重置"
       : _hasCropDraft ? "取景未应用" : applied ? "使用中"
       : _gallerySelection is not null || _localLibraryButton.StudioSelected && _selectedWallpaper is not null ? "未应用" : "";

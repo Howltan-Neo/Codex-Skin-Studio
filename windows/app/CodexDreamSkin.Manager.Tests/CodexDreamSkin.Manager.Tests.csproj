@@ -16,12 +16,17 @@
     <Compile Include="../CodexDreamSkin.Manager/StudioTheme.cs" Link="StudioTheme.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioThemeSwitch.cs" Link="StudioThemeSwitch.cs" />
     <Compile Include="../CodexDreamSkin.Manager/WallpaperFraming.cs" Link="WallpaperFraming.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/GallerySorting.cs" Link="GallerySorting.cs" />
     <Compile Include="../CodexDreamSkin.Manager/GalleryLayout.cs" Link="GalleryLayout.cs" />
     <Compile Include="../CodexDreamSkin.Manager/InventoryLoadCoordinator.cs" Link="InventoryLoadCoordinator.cs" />
     <Compile Include="../CodexDreamSkin.Manager/ManagerLayout.cs" Link="ManagerLayout.cs" />
     <Compile Include="../CodexDreamSkin.Manager/MediaFoundationPreview.cs" Link="MediaFoundationPreview.cs" />
     <None Include="../../tests/fixtures/studio-color-bars.webm" Link="studio-color-bars.webm" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../CodexDreamSkin.Manager/Models.cs" Link="Models.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/SceneArtwork.cs" Link="SceneArtwork.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/SceneArtwork.Layers.cs" Link="SceneArtwork.Layers.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/SceneRawTexture.cs" Link="SceneRawTexture.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/ScenePosterCache.cs" Link="ScenePosterCache.cs" />
     <Compile Include="../CodexDreamSkin.Manager/ScenePreview.cs" Link="ScenePreview.cs" />
     <Compile Include="../CodexDreamSkin.Manager/ScenePreviewFrame.cs" Link="ScenePreviewFrame.cs" />
     <Compile Include="../CodexDreamSkin.Manager/ScenePreviewStream.cs" Link="ScenePreviewStream.cs" />

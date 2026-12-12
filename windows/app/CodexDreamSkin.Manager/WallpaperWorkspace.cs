@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.IO.Pipes;
 using System.Text.Json;
@@ -208,11 +207,6 @@ internal sealed class WallpaperWorkspace : IDisposable
     }
     if (operation == "status") return await SnapshotAsync(token);
     if (operation == "covers") return await LoadCoversAsync(request, token);
-    if (operation == "workshop")
-    {
-      Process.Start(new ProcessStartInfo("https://steamcommunity.com/app/431960/workshop/") { UseShellExecute = true })?.Dispose();
-      return null;
-    }
     if (_busy) throw new WorkspaceError("正在切换壁纸，请稍候。");
     _busy = true;
     try
@@ -325,7 +319,7 @@ internal sealed class WallpaperWorkspace : IDisposable
         title = status.ActiveTheme,
         type = active?.TypeLabel,
         mode,
-        cover = active?.PreviewPath is not null || active is { Type: "video" or "picture", ApplyPath: not null },
+        cover = active?.PreviewPath is not null || active?.ScenePath is not null || active?.PosterPath is not null || active is { Type: "video" or "picture", ApplyPath: not null },
         canFavorite = active?.CanApply == true,
         favorite = _rotation.IsFavorite(active?.Id)
       },
@@ -349,8 +343,9 @@ internal sealed class WallpaperWorkspace : IDisposable
         item.Type,
         item.Source,
         item.Rating,
+        addedAt = _rotation.TryGetAddedAt(item.Id),
         item.CanApply,
-        cover = item.PreviewPath is not null,
+        cover = item.PreviewPath is not null || item.ScenePath is not null || item.PosterPath is not null,
         live = item.ScenePath is not null,
         item.ApplyMode
       }) : null,
@@ -362,6 +357,10 @@ internal sealed class WallpaperWorkspace : IDisposable
     var result = new Dictionary<string, string>();
     var generation = _coverGeneration;
     var ids = ReadIds(request, 10).Distinct().ToArray();
+    var progressive = request.TryGetProperty("progressive", out var streaming) && streaming.ValueKind == JsonValueKind.True;
+    var compose = progressive && ids.Length == 1 && request.TryGetProperty("compose", out var deferred) &&
+      deferred.ValueKind == JsonValueKind.True;
+    var waiting = new List<string>();
     var currentId = request.TryGetProperty("currentId", out _) ? ReadString(request, "currentId", 64) : null;
     var status = currentId is not null && ids.Contains(currentId) ? await Task.Run(_service.GetStatus, token) : null;
     var active = status is not null ? _rotation.ResolveCurrent(status) : null;
@@ -381,15 +380,47 @@ internal sealed class WallpaperWorkspace : IDisposable
         if (cached.Data.Length > 0) result[id] = cached.Data;
         continue;
       }
-      var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id && entry.PreviewPath is not null);
+      var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id &&
+        (entry.PreviewPath is not null || entry.ScenePath is not null || entry.PosterPath is not null));
       if (item is null) continue;
       if (!_covers.TryGetValue(id, out var data))
       {
-        data = await Task.Run(() =>
+        var still = await Task.Run(() =>
         {
-          using var cover = WallpaperEngineDialog.LoadCover(item, new Size(236, 152));
-          return EncodeCover(cover);
+          using var cover = WallpaperEngineDialog.LoadCover(item, new Size(320, 180), _service);
+          return (Pending: item.ScenePath is not null && (cover is null || cover.Tag is GalleryImageKind.Pending),
+            Data: EncodeCover(cover));
         }, token);
+        if (generation != _coverGeneration) return new Dictionary<string, string>();
+        data = still.Data;
+        if (still.Pending)
+        {
+          // Send ordinary thumbnails first. An expensive scene is fetched
+          // separately if it is still visible after scrolling settles.
+          if (progressive && !compose) { waiting.Add(id); continue; }
+          if (!compose) { if (data.Length > 0) result[id] = data; continue; }
+          using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+          timeout.CancelAfter(TimeSpan.FromSeconds(14));
+          try
+          {
+            var frame = await _service.ReadGalleryStillAsync(item, timeout.Token);
+            if (frame is not null)
+            {
+              data = await Task.Run(() =>
+              {
+                using var cover = StudioGallery.ThumbnailFromSource(frame, new Size(320, 180));
+                return EncodeCover(cover);
+              }, token);
+            }
+          }
+          catch (Exception) when (!token.IsCancellationRequested)
+          {
+            // A live preview may currently own the renderer. Keep the rest
+            // of the gallery responsive and allow the next visit to retry.
+            if (data.Length > 0) result[id] = data;
+            continue;
+          }
+        }
         if (generation != _coverGeneration) return new Dictionary<string, string>();
         // An older manager client can simultaneously request this ID on the command pipe.
         if (_covers.TryGetValue(id, out var alreadyLoaded))
@@ -407,6 +438,7 @@ internal sealed class WallpaperWorkspace : IDisposable
       }
       if (data.Length > 0) result[id] = data;
     }
+    if (waiting.Count > 0) result["$waiting"] = string.Join(",", waiting);
     return result;
   }
 
@@ -422,7 +454,7 @@ internal sealed class WallpaperWorkspace : IDisposable
     foreach (var source in new[] { video, appliedImage, preview }.Distinct())
     {
       if (source is null) continue;
-      using var image = WallpaperEngineDialog.LoadCover(source, new Size(236, 152), preserveAspect: true);
+      using var image = WallpaperEngineDialog.LoadCover(source, new Size(320, 180), preserveAspect: true);
       var data = EncodeCover(image);
       if (data.Length > 0) return data;
     }
@@ -434,7 +466,10 @@ internal sealed class WallpaperWorkspace : IDisposable
     if (cover is null) return "";
     using var bytes = new MemoryStream();
     cover.Save(bytes, ImageFormat.Jpeg);
-    return bytes.Length <= 44_000 ? "data:image/jpeg;base64," + Convert.ToBase64String(bytes.ToArray()) : "";
+    if (bytes.Length <= 44_000) return "data:image/jpeg;base64," + Convert.ToBase64String(bytes.GetBuffer(), 0, (int)bytes.Length);
+    if (cover.Width <= 192 && cover.Height <= 128) return "";
+    using var small = StudioGallery.FitCover(cover, new Size(192, 128));
+    return EncodeCover(small);
   }
 
   private static string ReadString(JsonElement document, string key, int max)

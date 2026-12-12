@@ -30,6 +30,54 @@ internal sealed class StudioSettingsViewport : Panel, IStudioScrollViewport
     Controls.Add(_host);
   }
 
+  // Creating all Win32 child handles on the first press made an otherwise
+  // small tab change noticeably slower. Prepare a few controls between input
+  // events, once, after the workbench is on screen. A tray-only startup never
+  // starts this operation. No idle timer remains afterwards.
+  private Queue<Control>? _pendingHandles;
+  private bool _preparing;
+  private CancellationToken _lifetime;
+
+  internal void PrepareOnFirstShow(IEnumerable<Control> pages, CancellationToken lifetime)
+  {
+    _pendingHandles = new Queue<Control>(pages);
+    _lifetime = lifetime;
+    VisibleChanged += ContinuePreparing;
+    HandleCreated += ContinuePreparing;
+  }
+
+  private async void ContinuePreparing(object? sender, EventArgs args)
+  {
+    if (_preparing || _pendingHandles is not { } queue || !Visible || !IsHandleCreated || IsDisposed ||
+        _lifetime.IsCancellationRequested || SynchronizationContext.Current is null) return;
+    _preparing = true;
+    try
+    {
+      await Task.Delay(650, _lifetime);
+      while (queue.Count != 0 && !IsDisposed && IsHandleCreated && Visible)
+      {
+        if (FindForm() is not { Visible: true, WindowState: not FormWindowState.Minimized }) return;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (queue.TryDequeue(out var child))
+        {
+          if (child.IsDisposed) continue;
+          if (ReferenceEquals(child.Parent, _content) && child.Width != ContentWidth) child.Width = ContentWidth;
+          if (!child.IsHandleCreated) _ = child.Handle;
+          if (child.HasChildren)
+            foreach (Control control in child.Controls) queue.Enqueue(control);
+          if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 2) break;
+        }
+        if (queue.Count != 0) await Task.Delay(20, _lifetime);
+      }
+      if (queue.Count != 0) return;
+      _pendingHandles = null;
+      VisibleChanged -= ContinuePreparing;
+      HandleCreated -= ContinuePreparing;
+    }
+    catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    finally { _preparing = false; }
+  }
+
   private int Slot => Math.Max(1, (int)Math.Round(8 * DeviceDpi / 96d));
   private int ContentWidth => Math.Max(0, ClientSize.Width - Slot);
 
@@ -147,9 +195,13 @@ internal sealed class StudioSettingsViewport : Panel, IStudioScrollViewport
     Invalidate(new Rectangle(ContentWidth, 0, Slot, Height));
   }
 
-  internal void ScrollToStart()
+  internal int ScrollOffset => _offset;
+
+  internal void ScrollToStart() => RestoreScroll(0);
+
+  internal void RestoreScroll(int position)
   {
-    _offset = 0;
+    _offset = position;
     _measuredWidth = -1;
     UpdateGeometry();
   }

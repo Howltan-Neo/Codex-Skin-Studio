@@ -38,6 +38,7 @@ internal sealed class WallpaperPreview : Panel
   public bool HasMedia => _media?.HasMedia == true || !_suspendedSize.IsEmpty;
   internal BitmapSource? NavigatorSource => _media?.NavigatorSource;
   internal bool Mirrored => _effects.Flip;
+  internal void TransitionSize(bool expanding) => _media?.TransitionSize(expanding);
   public Size SourceSize => _media is { HasMedia: true } view ? view.SourceSize : _suspendedSize;
   public event Action? MediaChanged;
   public event Action<WallpaperFraming>? FramingDragged;
@@ -314,6 +315,7 @@ internal sealed class WallpaperMediaView : ElementHost
   private readonly WpfMedia.MatrixTransform _placement = new();
   private readonly WpfControls.Border _gradeLayer = new();
   private readonly WpfMedia.ScaleTransform _effectScale = new();
+  private readonly WpfMedia.ScaleTransform _transition = new();
   private PreviewEffects _effects = PreviewEffects.Default;
   private bool _compose;
   private StudioGradeEffect? _grade;
@@ -349,11 +351,16 @@ internal sealed class WallpaperMediaView : ElementHost
   public WallpaperMediaView()
   {
     AccessibleName = "壁纸预览与裁切画布";
+    WpfMedia.RenderOptions.SetBitmapScalingMode(_image, WpfMedia.BitmapScalingMode.HighQuality);
+    WpfMedia.RenderOptions.SetBitmapScalingMode(_placeholder, WpfMedia.BitmapScalingMode.HighQuality);
     _image.RenderTransform = _placement;
     _canvas.Children.Add(_image);
     _gradeLayer.Child = _canvas;
     _gradeLayer.RenderTransformOrigin = new Wpf.Point(.5, .5);
-    _gradeLayer.RenderTransform = _effectScale;
+    var transforms = new WpfMedia.TransformGroup();
+    transforms.Children.Add(_effectScale);
+    transforms.Children.Add(_transition);
+    _gradeLayer.RenderTransform = transforms;
     _surface.Children.Add(_gradeLayer);
     _surface.Children.Add(_placeholder);
     _surface.Children.Add(_status);
@@ -395,6 +402,7 @@ internal sealed class WallpaperMediaView : ElementHost
     if (_editing != editing)
     {
       _editing = editing;
+      if (editing) ResetSizeTransition();
       UpdateClip();
       ShowGuides();
     }
@@ -422,18 +430,44 @@ internal sealed class WallpaperMediaView : ElementHost
     _clip.RadiusX = _clip.RadiusY = radius;
   }
 
+  // Animate only the existing WPF visual once its HWND has the final bounds.
+  // No bitmap snapshots or per-frame native layout. The entire picture is
+  // visible throughout; input and the framing matrix remain independent.
+  internal void TransitionSize(bool expanding)
+  {
+    if (!_surface.IsVisible || !HasMedia || _editing ||
+        !Wpf.SystemParameters.ClientAreaAnimation || SystemInformation.HighContrast) return;
+    static WpfMedia.Animation.DoubleAnimation Ease(double from, int ms) => new(from, 1, TimeSpan.FromMilliseconds(ms))
+    {
+      FillBehavior = WpfMedia.Animation.FillBehavior.Stop,
+      DecelerationRatio = .93
+    };
+    var settle = expanding ? Ease(.978, 142) : null;
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleXProperty, settle);
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleYProperty, settle);
+    _gradeLayer.BeginAnimation(Wpf.UIElement.OpacityProperty, Ease(expanding ? .86 : .91, expanding ? 130 : 94));
+  }
+
+  private void ResetSizeTransition()
+  {
+    if (!_transition.HasAnimatedProperties) return;
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleXProperty, null);
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleYProperty, null);
+  }
+
   private long _loadStarted;
 
   internal void BeginLoad(string message, BitmapSource? poster)
   {
     StopVideo();
+    ResetSizeTransition();
     EndDrag();
     _loadStarted = Environment.TickCount64;
     _mediaSize = SizeF.Empty;
     _image.Source = null;
     _image.Visibility = Wpf.Visibility.Collapsed;
     _placeholder.Source = poster;
-    _placeholder.Stretch = WpfMedia.Stretch.UniformToFill;
+    _placeholder.Stretch = WpfMedia.Stretch.Uniform;
     _placeholder.Opacity = poster is null ? 0 : .82;
     _status.Text = message;
     _status.Visibility = poster is null ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
@@ -494,6 +528,7 @@ internal sealed class WallpaperMediaView : ElementHost
       Width = 0,
       Height = 0,
     };
+    WpfMedia.RenderOptions.SetBitmapScalingMode(video, WpfMedia.BitmapScalingMode.HighQuality);
     _video = video;
     _canvas.Children.Add(video);
     video.MediaOpened += (_, _) =>
@@ -629,7 +664,7 @@ internal sealed class WallpaperMediaView : ElementHost
     base.Dispose(disposing);
   }
 
-  private static BitmapSource DecodeImage(Stream stream, int maxEdge = 1920)
+  internal static BitmapSource DecodeImage(Stream stream, int maxEdge = 1920)
   {
     // Inspect the header before allocating any large decoded surface. Use WIC's
     // scaled decoder where supported and detach from the file before returning.
@@ -687,7 +722,11 @@ internal sealed class WallpaperMediaView : ElementHost
 
   private void SetMediaSize(SizeF size)
   {
-    EndDrag();
+    // Replacing the same composition with a sharper decode should not
+    // release capture underneath an ongoing framing gesture.
+    if (_drag is not null && (_mediaSize.Width <= 0 || size.Width <= 0 ||
+        Math.Abs(_mediaSize.Height / _mediaSize.Width - size.Height / size.Width) > .005f))
+      EndDrag();
     _mediaSize = size;
     UpdateCursor();
     LayoutMedia();

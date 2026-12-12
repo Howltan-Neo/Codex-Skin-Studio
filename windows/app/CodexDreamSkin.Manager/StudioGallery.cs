@@ -48,6 +48,7 @@ internal sealed partial class StudioGallery : Control
   }
 
   internal Func<WallpaperEngineGalleryItem, Size, Bitmap?> LoadThumbnail { get; set; } = WallpaperEngineDialog.LoadCover;
+  internal Func<WallpaperEngineGalleryItem, CancellationToken, Task<System.Windows.Media.Imaging.BitmapSource?>>? ResolveFrame { get; set; }
   internal Func<string, bool>? IsFavorite { get; set; }
   internal IReadOnlyDictionary<string, int>? DraftOrder { get; set; }
   internal bool ClickToApply { get; set; }
@@ -99,7 +100,7 @@ internal sealed partial class StudioGallery : Control
     int top = _grid.Bounds(first, _offset).Top;
     if (refresh) ClearCovers();
     StopMotion();
-    _completeRange = null;
+    StopGalleryFrame();
     _items = items;
     _byId.Clear();
     for (int i = 0; i < items.Count; i++) _byId.TryAdd(items[i].Id, i);
@@ -186,6 +187,7 @@ internal sealed partial class StudioGallery : Control
     if (!Visible)
     {
       StopMotion();
+      StopGalleryFrame();
       // Preserve a brief return trip from an expanded preview or another
       // tab. A real minimize/tray event releases the cache immediately.
       if (!_paused && _covers.Count > 0) _release.Start();
@@ -230,6 +232,7 @@ internal sealed partial class StudioGallery : Control
     if (_offset == _destination) return;
     _offset = _destination;
     ResetHover();
+    RequestCovers();
     Invalidate();
   }
 
@@ -300,6 +303,7 @@ internal sealed partial class StudioGallery : Control
       if (t >= 1 || y == _destination)
       {
         _scrollStart = 0;
+        RequestCovers();
         if (ClientRectangle.Contains(PointToClient(Cursor.Position))) UpdateHot(PointToClient(Cursor.Position));
       }
     }

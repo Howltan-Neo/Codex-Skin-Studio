@@ -121,7 +121,8 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     }
   }
 
-  internal async Task InspectAsync(string source, int previewEdge, Func<ScenePreviewFrame, Task> present, CancellationToken token)
+  internal async Task InspectAsync(string source, int previewEdge, Func<ScenePreviewFrame, Task> present, CancellationToken token,
+    bool firstOnly = false)
   {
     token.ThrowIfCancellationRequested();
     var (width, height) = Launch(source, previewEdge);
@@ -141,6 +142,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
       await reader.ReadAsync(stream, timeout.Token).ConfigureAwait(false);
       timeout.CancelAfter(TimeSpan.FromSeconds(5));
       await present(reader).ConfigureAwait(false);
+      if (firstOnly) return;
     }
   }
 

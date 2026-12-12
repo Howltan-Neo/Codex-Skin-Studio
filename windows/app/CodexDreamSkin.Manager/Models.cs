@@ -87,7 +87,7 @@ internal sealed record WallpaperEngineItem(
 internal sealed record WallpaperEngineGalleryItem(
   string Id, string Title, string Type, string ProjectDirectory,
   string? PreviewPath, string? ApplyPath, string? ApplyMode, string? ScenePath = null,
-  string? Source = null, string? Rating = null)
+  string? Source = null, string? Rating = null, string? PosterPath = null)
 {
   public bool CanApply => ApplyMode is not null || ScenePath is not null;
   public string TypeLabel => Type switch
@@ -163,6 +163,7 @@ internal sealed class AppSettings
   public int InterfaceTheme { get; set; }
   public int GalleryDensity { get; set; }
   public int GalleryView { get; set; }
+  public int GallerySort { get; set; }
   public bool ApplyOnClick { get; set; }
   public int PreviewWidth { get; set; }
   public bool CompactNavigation { get; set; }
@@ -213,6 +214,7 @@ internal sealed class SettingsStore
         settings.LibraryPath = string.Empty;
       }
       settings.AllRotationMinutes = Math.Clamp(settings.AllRotationMinutes, 1, 1440);
+      if (settings.GallerySort is < 0 or > 5) settings.GallerySort = 0;
       settings.WallpaperEngineImports ??= new List<WallpaperEngineReference>();
       settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
         .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&

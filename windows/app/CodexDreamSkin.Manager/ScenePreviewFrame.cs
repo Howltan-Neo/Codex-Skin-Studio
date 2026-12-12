@@ -13,6 +13,7 @@ internal sealed class ScenePreviewFrame
   private readonly byte[] _encoded = new byte[MaxCompressed];
   private readonly byte[] _pixels;
   private readonly int _width, _height;
+  private int _jpegLength;
 
   internal ScenePreviewFrame(int width, int height)
   {
@@ -25,6 +26,7 @@ internal sealed class ScenePreviewFrame
 
   internal async Task ReadAsync(Stream source, CancellationToken token)
   {
+    _jpegLength = 0;
     await source.ReadExactlyAsync(_prefix, token).ConfigureAwait(false);
     int size = BinaryPrimitives.ReadInt32LittleEndian(_prefix);
     if (size is < 16 or > MaxCompressed) throw new InvalidDataException("场景帧大小无效。");
@@ -38,7 +40,11 @@ internal sealed class ScenePreviewFrame
       throw new InvalidDataException("场景帧与请求的尺寸不符。");
     var converted = new FormatConvertedBitmap(frame, WpfMedia.PixelFormats.Bgr32, null, 0);
     converted.CopyPixels(_pixels, 4 * _width, 0);
+    _jpegLength = size;
   }
+
+  internal byte[] CopyJpeg() => _jpegLength > 0 ? _encoded.AsSpan(0, _jpegLength).ToArray()
+    : throw new InvalidOperationException("尚未收到完整场景帧。");
 
   internal WriteableBitmap Present(WriteableBitmap? target)
   {

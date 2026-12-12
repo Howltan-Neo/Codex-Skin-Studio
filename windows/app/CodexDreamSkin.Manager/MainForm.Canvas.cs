@@ -148,8 +148,6 @@ internal sealed partial class MainForm
 
   private void ArrangeFooter(bool insideCanvas)
   {
-    _previewFooter.Height = LogicalToDeviceUnits(43);
-    _previewFooter.Dock = insideCanvas ? DockStyle.None : DockStyle.Bottom;
     _previewSlot.Active = insideCanvas;
     _preview.UseSquareCorners(insideCanvas);
   }
@@ -162,10 +160,6 @@ internal sealed partial class MainForm
     if (show != _splitInspector)
     {
       _splitInspector = show;
-      _previewSlot.Dock = _previewActionsSlot.Dock = _appearanceControls[1].Dock =
-        show ? DockStyle.None : DockStyle.Top;
-      _appearanceControls[0].Dock = show ? DockStyle.None : DockStyle.Fill;
-      if (!show) _appearanceControls[1].Height = Px(44);
       ArrangeFooter(show);
     }
     if (!show) return;
@@ -186,9 +180,7 @@ internal sealed partial class MainForm
       _previewFooter.SetBounds(0, size.Height - footer, left, footer);
       _appearanceControls[1].SetBounds(left + gap, 0, right, tab);
       _appearanceControls[0].SetBounds(left + gap, tab, right, Math.Max(1, size.Height - tab));
-      var target = _pictureSelected && !_previewTarget.IsEmpty ? _previewTarget
-        : _preview.HasMedia ? _preview.SourceSize : new Size(16, 9);
-      FitStage(target, Px(8));
+      FitStage(InspectorAspect, Px(8));
     }
     finally { panel.ResumeLayout(true); }
   }
@@ -211,7 +203,6 @@ internal sealed partial class MainForm
     if (expanded != _expandedLayout)
     {
       _expandedLayout = expanded;
-      _previewSlot.Dock = _previewActionsSlot.Dock = expanded ? DockStyle.None : DockStyle.Top;
       ArrangeFooter(expanded);
       if (!expanded)
       {

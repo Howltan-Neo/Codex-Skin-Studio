@@ -119,14 +119,45 @@ internal sealed partial class StudioGallery
       }
       else
       {
-        int lift = pressed ? -Px(1) : (int)Math.Round(motion * Px(3));
-        // The bitmap is already cover-cropped off the UI thread. Draw the entire
-        // raster once, then mask just the antialiased corners.
-        if (lift <= 0) g.DrawImage(media, thumb);
-        else
+        var oldInterpolation = g.InterpolationMode;
+        var oldOffset = g.PixelOffsetMode;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        bool pending = media.Tag is GalleryImageKind.Pending;
+        // Rounding a column edge may leave a subpixel mismatch. Use the
+        // actual artwork rectangle otherwise, with a tiny, softened extension
+        // of its colours outside the image. The preview stays unmodified.
+        var dest = thumb;
+        if (_covers[item.Id].Surround is { } surround)
         {
-          float inset = lift * media.Width / (float)thumb.Width;
-          g.DrawImage(media, thumb, inset, inset * 9 / 16, media.Width - 2 * inset, media.Height - 2 * inset * 9 / 16, GraphicsUnit.Pixel);
+          g.InterpolationMode = InterpolationMode.Bilinear;
+          g.DrawImage(surround, thumb, 1, 1, surround.Width - 2, surround.Height - 2, GraphicsUnit.Pixel);
+          double fit = Math.Min(thumb.Width / (double)media.Width, thumb.Height / (double)media.Height);
+          int w = Math.Max(1, (int)Math.Round(media.Width * fit));
+          int h = Math.Max(1, (int)Math.Round(media.Height * fit));
+          if (thumb.Width - w > 1 || thumb.Height - h > 1)
+            dest = new Rectangle(thumb.X + (thumb.Width - w) / 2, thumb.Y + (thumb.Height - h) / 2, w, h);
+        }
+        if (!pending)
+        {
+          if (dest.Width >= media.Width * 2) g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+          g.DrawImage(media, dest, 0, 0, media.Width, media.Height, GraphicsUnit.Pixel);
+        }
+        g.InterpolationMode = oldInterpolation;
+        g.PixelOffsetMode = oldOffset;
+        if (pending)
+        {
+          var pill = new Rectangle(thumb.X + (thumb.Width - Px(36)) / 2, thumb.Y + (thumb.Height - Px(20)) / 2, Px(36), Px(20));
+          FillRound(g, pill, Px(10), Color.FromArgb(144, 20, 24, 36));
+          using var dot = new SolidBrush(Color.White);
+          for (int n = -1; n <= 1; n++)
+            g.FillEllipse(dot, thumb.X + thumb.Width / 2 + n * Px(7) - Px(2), thumb.Y + thumb.Height / 2 - Px(2), Px(4), Px(4));
+        }
+        else if (media.Tag is GalleryImageKind.Cover && !detailed && thumb.Width >= Px(82))
+        {
+          var label = new Rectangle(thumb.Right - Px(42), thumb.Bottom - Px(24), Px(37), Px(19));
+          FillRound(g, label, Px(7), Color.FromArgb(182, 19, 23, 32));
+          TextRenderer.DrawText(g, "封面", StudioTypography.For(8f, FontStyle.Regular), label, Color.White,
+            Line | TextFormatFlags.HorizontalCenter);
         }
         using var corners = new GraphicsPath(FillMode.Alternate);
         corners.AddRectangle(Rectangle.Inflate(thumb, 1, 1));

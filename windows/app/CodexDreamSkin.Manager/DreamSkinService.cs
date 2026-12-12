@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace CodexDreamSkin.Manager;
 
-internal sealed class DreamSkinService : IDisposable
+internal sealed partial class DreamSkinService : IDisposable
 {
   private readonly RuntimeProvisioner _runtime;
   private readonly PowerShellRunner _runner;
@@ -605,7 +605,7 @@ internal sealed class DreamSkinService : IDisposable
   internal async Task InspectSceneAsync(WallpaperEngineGalleryItem item, int edge,
     Func<ScenePreviewFrame, Task> present, CancellationToken token)
   {
-    await _inspectorSlot.WaitAsync(token).ConfigureAwait(false);
+    await TakeInspectorAsync(token).ConfigureAwait(false);
     try
     {
       await Task.Run(async () =>

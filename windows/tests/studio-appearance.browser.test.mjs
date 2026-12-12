@@ -139,7 +139,9 @@ try {
     ${root}.appendChild(tile);
   })()`);
   const imageMotion = `${root}.querySelector('.studio-tile img')`;
-  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.14s");
+  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.11s");
+  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionProperty`), "opacity");
+  assert.equal(await evaluate(`getComputedStyle(${imageMotion}).objectFit`), "contain");
   await setDisplayPreferences("light", "reduce");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0s");
   await evaluate(`${root}.querySelector('.studio-tile').remove()`);
@@ -171,7 +173,7 @@ try {
   })()`);
   assert.ok(panelInfo.visible && panelInfo.transparency && panelInfo.left >= 0 && panelInfo.right <= panelInfo.width);
   await checkPanelName("个性化设置");
-  assert.equal(panelInfo.fontSize, await evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize) * .75"));
+  assert.equal(panelInfo.fontSize, await evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize) * .8125"));
   assert.equal(await evaluate(`(() => {
     const fit = ${root}.querySelector('[data-setting="set-fit"]');
     fit.value = "1";
@@ -199,7 +201,7 @@ try {
     return { text: parseFloat(getComputedStyle(panel).fontSize), box: box.toJSON(),
       width: innerWidth, height: innerHeight, scrolls: panel.scrollHeight > panel.clientHeight };
   })()`);
-  assert.ok(narrow.text === 22.5 && narrow.box.left >= 0 && narrow.box.right <= narrow.width &&
+  assert.ok(narrow.text === 20 * .8125 * 1.5 && narrow.box.left >= 0 && narrow.box.right <= narrow.width &&
     narrow.box.top >= 0 && narrow.box.bottom <= narrow.height && narrow.scrolls, JSON.stringify(narrow));
   await screenshot("dark-panel-350-150.png");
   console.log(`Browser checks passed. Screenshots: ${evidence}`);
@@ -1832,6 +1834,7 @@ try {
   assert.equal(await evaluate(`${stopRotation}.disabled`), true);
   const manyItems = Array.from({ length: 100 }, (_, index) => ({
     id: `wallpaper-${index}`, type: "scene", title: `Wallpaper ${index}`, canApply: true, cover: false,
+    addedAt: index === 17 ? 0 : 1000 - index,
   }));
   await evaluate(`Array.from(${root}.querySelectorAll('.studio-bar button')).find(button => button.textContent === "刷新").click()`);
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
@@ -1839,6 +1842,19 @@ try {
     current: { id: "wallpaper-0", title: "Wallpaper 0", type: "场景" },
     items: manyItems, lists: [], imported: [],
   });
+  const browsing = await evaluate(`(() => {
+    const root = ${root}, menu = root.querySelector('[aria-label="壁纸排序"]');
+    const top = () => [...root.querySelectorAll(".studio-tile")].sort((a,b) => a.studioIndex - b.studioIndex)[0]?.dataset.id;
+    const results = [top()];
+    for (const value of ["oldest", "az", "za", "kind", "source", "newest"]) {
+      menu.value = value;
+      menu.dispatchEvent(new Event("change"));
+      results.push(top());
+    }
+    return [results, root.querySelector(".studio-current strong").textContent];
+  })()`);
+  assert.deepEqual(browsing, [["wallpaper-0", "wallpaper-99", "wallpaper-0", "wallpaper-99",
+    "wallpaper-0", "wallpaper-0", "wallpaper-0"], "Wallpaper 0"], "Sorting is independent of playback");
   const quickNext = `${root}.querySelector('.studio-bar [aria-label="下一张壁纸"]')`;
   await evaluate(`${quickNext}.click(); ${quickNext}.click()`);
   assert.equal(await evaluate(`${quickNext}.disabled`), true);

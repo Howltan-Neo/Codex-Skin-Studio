@@ -21,6 +21,8 @@ internal sealed class WallpaperRotation : IDisposable
   private HashSet<string>? _favoriteIds;
   private readonly CancellationTokenSource _lifetime = new();
   private WallpaperEngineGalleryItem[] _items = [];
+  private IReadOnlyDictionary<string, long> _addedAt = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+  private readonly Dictionary<GallerySort, WallpaperEngineGalleryItem[]> _sorted = new();
   private WallpaperEngineLibrary? _workshop;
   private IReadOnlyList<WallpaperItem>? _localFiles;
   private LocalRow[] _localRows = [];
@@ -68,6 +70,41 @@ internal sealed class WallpaperRotation : IDisposable
 
   public WallpaperPlaylist Favorites => _settings.FavoriteWallpapers ?? EmptyFavorites;
   public IReadOnlyList<WallpaperEngineGalleryItem> Inventory => _items;
+  internal GallerySort GallerySort => Enum.IsDefined(typeof(GallerySort), _settings.GallerySort)
+    ? (GallerySort)_settings.GallerySort : GallerySort.AddedNewest;
+  internal long TryGetAddedAt(string id) => _addedAt.TryGetValue(id, out var value) ? value : 0;
+  internal void SetGallerySort(GallerySort value)
+  {
+    if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+    if (GallerySort == value) return;
+    int previous = _settings.GallerySort;
+    _settings.GallerySort = (int)value;
+    try { _store.Save(_settings); }
+    catch { _settings.GallerySort = previous; throw; }
+  }
+  internal IReadOnlyList<WallpaperEngineGalleryItem>? SortedInventory(GallerySort sort) =>
+    sort == GallerySort.Original ? _items : _sorted.GetValueOrDefault(sort);
+
+  private async Task<(Dictionary<string, long>, WallpaperEngineGalleryItem[])> IndexGalleryAsync(
+    WallpaperEngineGalleryItem[] items, GallerySort sort, CancellationToken token) =>
+    await Task.Run(() =>
+    {
+      var times = GallerySorting.ReadAddedTimes(items, token);
+      return (times, sort == GallerySort.Original ? items : GallerySorting.Order(items, sort, times, token));
+    }, token);
+
+  internal async Task<IReadOnlyList<WallpaperEngineGalleryItem>> GetSortedInventoryAsync(GallerySort sort, CancellationToken token)
+  {
+    token.ThrowIfCancellationRequested();
+    var source = _items;
+    var times = _addedAt;
+    if (sort == GallerySort.Original) return source;
+    if (_sorted.TryGetValue(sort, out var existing)) return existing;
+    var ordered = await Task.Run(() => GallerySorting.Order(source, sort, times, token), token);
+    token.ThrowIfCancellationRequested();
+    if (ReferenceEquals(source, _items)) _sorted[sort] = ordered;
+    return ordered;
+  }
   public IReadOnlyList<WallpaperPlaylist> Lists => _settings.WallpaperPlaylists;
   public WallpaperPlaylist? SelectedPlaylist => Lists.FirstOrDefault(item => item.Id == _settings.ActiveWallpaperPlaylist);
   public int StandardMinutes => SelectedPlaylist?.IntervalMinutes ?? _settings.AllRotationMinutes;
@@ -93,8 +130,24 @@ internal sealed class WallpaperRotation : IDisposable
     var localRead = ReadLocalRowsAsync(token, refresh, announce: false);
     await Task.WhenAll(workshopRead, localRead);
     token.ThrowIfCancellationRequested();
-    _workshop = await workshopRead;
-    _items = [.. _workshop.Items, .. _localRows.Select(row => row.Entry)];
+    var workshop = await workshopRead;
+    WallpaperEngineGalleryItem[] items;
+    Dictionary<string, long> added;
+    WallpaperEngineGalleryItem[] ordered;
+    var sort = GallerySort;
+    LocalRow[] localRows;
+    do
+    {
+      localRows = _localRows;
+      items = [.. workshop.Items, .. localRows.Select(row => row.Entry)];
+      (added, ordered) = await IndexGalleryAsync(items, sort, token);
+      token.ThrowIfCancellationRequested();
+    } while (!ReferenceEquals(localRows, _localRows));
+    _workshop = workshop;
+    _items = items;
+    _addedAt = added;
+    _sorted.Clear();
+    _sorted[sort] = ordered;
     _loadedAt = DateTime.UtcNow;
     if (_current is null)
     {
@@ -128,13 +181,33 @@ internal sealed class WallpaperRotation : IDisposable
         return rows;
       }, token);
       token.ThrowIfCancellationRequested();
-      _localRows = next;
-      _localFiles = files;
       if (announce && !_disposed)
       {
-        _items = [.. (_workshop?.Items ?? []), .. next.Select(row => row.Entry)];
+        WallpaperEngineLibrary? workshop;
+        WallpaperEngineGalleryItem[] items;
+        Dictionary<string, long> added;
+        WallpaperEngineGalleryItem[] ordered;
+        var sort = GallerySort;
+        do
+        {
+          workshop = _workshop;
+          items = [.. (workshop?.Items ?? []), .. next.Select(row => row.Entry)];
+          (added, ordered) = await IndexGalleryAsync(items, sort, token);
+          token.ThrowIfCancellationRequested();
+        } while (!ReferenceEquals(workshop, _workshop));
+        _localRows = next;
+        _localFiles = files;
+        _items = items;
+        _addedAt = added;
+        _sorted.Clear();
+        _sorted[sort] = ordered;
         PrepareCandidate();
         InventoryChanged?.Invoke();
+      }
+      else
+      {
+        _localRows = next;
+        _localFiles = files;
       }
       return next;
     }
@@ -170,7 +243,11 @@ internal sealed class WallpaperRotation : IDisposable
   public void RegisterAppliedLocal(WallpaperItem item)
   {
     var gallery = LocalGalleryItem(item);
-    if (_items.All(entry => entry.Id != gallery.Id)) _items = [.. _items, gallery];
+    if (_items.All(entry => entry.Id != gallery.Id))
+    {
+      _items = [.. _items, gallery];
+      _sorted.Clear();
+    }
     SetCurrent(gallery);
   }
 
