@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.0.1
+
+[中文](../docs/releases/v2.0.1.md) · [English](../docs/releases/v2.0.1-en.md)
+
+- 修复 Codex 长对话里拖动全局雾化、透明度和高光时出现的停顿。预览只更新玻璃表面，减少消息内容的样式重算。
+- 取消拖动或关闭调整面板时，清除临时样式并还原参数。单独设置过的区域继续保留自己的效果。
+
 ## 2.0.0
 
 [完整更新说明](../docs/releases/v2.0.0.md) · [English](../docs/releases/v2.0.0-en.md)

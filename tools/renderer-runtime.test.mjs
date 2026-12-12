@@ -610,7 +610,7 @@ export async function runRendererRuntimeTest(assetRoot) {
     new RegExp(`html\\[data-dream-skin="active"\\]\\[data-dream-ui="wallpaper-only"\\] ${shellMain} ${composerChrome} \\{\\s*background: transparent !important;\\s*\\}`),
     new RegExp(`html\\[data-dream-skin="active"\\]\\[data-dream-ui="wallpaper-only"\\] ${shellMain} aside\\[class\\*="banner-"\\] \\{\\s*background-color: rgb\\(from var\\(--color-surface, #ffffff\\) r g b / var\\(--ds-user-surface-alpha, var\\(--ds-upload-panel-alpha, 0\\.92\\)\\)\\) !important;\\s*\\}`),
     // The composer has a separate material and inherits the native corner radius.
-    /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+(?:\[class\*="ComposerLayoutBody"\])+\s*\{\s*background-color: rgb\(from var\(--ds-wallpaper-paper\) r g b \/ var\(--ds-wallpaper-editor-opacity\)\) !important;/,
+    /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+(?:\[class\*="ComposerLayoutBody"\])+\s*\{\s*--ds-material-base: editor;\s*background-color: rgb\(from var\(--ds-wallpaper-paper\) r g b \/ var\(--ds-scrub-opacity, var\(--ds-wallpaper-editor-opacity\)\)\) !important;/,
     /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutBody"\] \{\s*border-radius: var\(--composer-surface-border-radius, var\(--composer-border-radius, 22px\)\) !important;/,
     /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutRoot"\]\[class\*="ComposerSurface"\] > \[class\*="ComposerLayoutBody"\] \{\s*border-radius: inherit !important;/,
     // Codex 26.1117's floating conversation dock paints an opaque native pane

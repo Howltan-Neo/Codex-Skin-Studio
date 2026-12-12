@@ -611,6 +611,61 @@ try {
   assert.deepEqual(materials.disabled, ["none", "none", "none"]);
   assert.ok(materials.restored[0].includes("blur(15px)") && materials.restored[1].includes("blur(12px)"));
   assert.equal(materials.restored[2], "none");
+  const materialPreview = await evaluate(`(() => {
+    const state = ${active}, root = document.documentElement;
+    const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
+    const savedAlpha = root.style.getPropertyValue("--ds-user-surface-alpha");
+    const restoreAlpha = savedAlpha ? Math.round(100 - Number(savedAlpha) * 100) : null;
+    const applyOpacity = transparency => state.setWallpaperPresentation({
+      opacity: state.config.wallpaperReveal, framing: ${JSON.stringify(reframed.theme.wallpaperFraming)}, transparency,
+    }, true);
+    const read = () => [getComputedStyle(document.querySelector('aside.app-shell-left-panel')),
+      getComputedStyle(document.getElementById("root"), "::before"), getComputedStyle(document.getElementById('composer'))]
+      .map(s => [s.backgroundColor, s.backdropFilter, s.boxShadow]);
+    const tests = [];
+    for (const dark of [false, true]) {
+      root.setAttribute("data-theme", dark ? "dark" : "light");
+      state.setStudioPlayback({focused:true});
+      state.setStudioPlayback({focused:false});
+      for (const custom of [false, true]) {
+        const regions = custom ? {sidebar: {transparency:32}, composer: {blur:7}, menu: {gloss:10}} : {};
+        state.setStudioGlass({ ...base, regions });
+        applyOpacity(78);
+        const initial = read(), previous = root.style.cssText;
+        const accepted = state.previewStudioGlass({ blur: 5, gloss: 20, transparency: 4 });
+        const sample = read();
+        const stableRoot = previous === root.style.cssText;
+        const refused = !state.previewStudioGlass({ blur: -10 }) &&
+          !state.previewStudioGlass({ transparency: "0; display:none" }) && !state.previewStudioGlass({gloss:NaN});
+        const validAfterRejection = read();
+        state.previewStudioGlass(null);
+        const restored = read();
+        state.setStudioGlass({ ...base, regions, blur: 5, gloss: 20 });
+        applyOpacity(4);
+        const committed = read();
+        state.previewStudioGlass({blur:0});
+        const zero = read().map(x => x[1]);
+        state.previewStudioGlass(null);
+        tests.push({custom,dark,accepted,stableRoot,initial,refused,sample,validAfterRejection,restored,committed,zero});
+      }
+    }
+    state.setStudioGlass({ ...base, enabled:false });
+    const blocked = !state.previewStudioGlass({ blur:15 });
+    state.setStudioGlass(base);
+    applyOpacity(restoreAlpha);
+    return { tests, blocked };
+  })()`);
+  assert.equal(materialPreview.blocked, true);
+  for (const row of materialPreview.tests) {
+    assert.ok(row.accepted && row.stableRoot && row.refused, JSON.stringify(row));
+    assert.notDeepEqual(row.initial, row.sample);
+    assert.deepEqual(row.validAfterRejection, row.sample);
+    assert.deepEqual(row.initial, row.restored, "Cancelled glass changes leave no temporary paint");
+    assert.deepEqual(row.sample, row.committed, "Dark, light and partially overridden surfaces match the final frame");
+    assert.equal(row.zero[0], "none");
+    assert.equal(row.zero[1], "none");
+    assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
+  }
   const composerRadii = await evaluate(`(() => {
     const composer = document.getElementById("composer");
     const wrapper = composer.parentElement;
@@ -1770,6 +1825,28 @@ try {
   assert.equal(material.readingSurface, true);
   assert.match(material.filter, /blur\(/);
   await screenshot("workspace-playback-glass.png");
+  const dragPreview = await evaluate(`(async () => {
+    const shadow = ${root};
+    const panel = shadow.querySelector(".settings");
+    const input = shadow.querySelector('[data-setting="glass-blur"]');
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const before = getComputedStyle(panel).backdropFilter;
+    const prior = document.documentElement.style.getPropertyValue("--ds-glass-blur");
+    for (const v of [7,18,10,9]) {
+      input.value = v;
+      input.dispatchEvent(new Event("input"));
+      await frame();
+    }
+    const current = getComputedStyle(panel).backdropFilter;
+    const after = document.documentElement.style.getPropertyValue("--ds-glass-blur");
+    input.dispatchEvent(new Event("pointercancel"));
+    await frame();
+    return {current, before, prior, after, restored:getComputedStyle(panel).backdropFilter, local:panel.style.backdropFilter};
+  })()`);
+  assert.match(dragPreview.current, /blur\(9px\)/);
+  assert.equal(dragPreview.after, dragPreview.prior);
+  assert.equal(dragPreview.restored, dragPreview.before);
+  assert.equal(dragPreview.local, "");
   await updateControls(session, { ...previewPreferences, glass: { ...previewPreferences.glass, enabled: false } }, true);
   assert.deepEqual(await evaluate(measureWorkspaceGlass), {
     layered: false, opaque: true, filter: "none", readingSurface: true,
@@ -2272,6 +2349,24 @@ try {
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 9);
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
     "The compact inspector restores the same four region controls after docking");
+  const closedPreview = await evaluate(`(async () => {
+    const shadow = ${settingsRoot};
+    const input = shadow.querySelector('[data-setting="glass-gloss"]'), before = input.value;
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    input.value = Number(before) > 40 ? 10 : 80;
+    input.dispatchEvent(new Event("input"));
+    await frame();
+    shadow.querySelector('.trigger').click();
+    await frame();
+    const after = input.value;
+    shadow.querySelector('.trigger').click();
+    shadow.querySelector('[aria-label="外观菜单"] button').click();
+    return {before, after, opened: input.value, editing: input.editing};
+  })()`);
+  assert.equal(closedPreview.before, closedPreview.after, "Closing the inspector drops uncommitted glass input");
+  assert.equal(closedPreview.before, closedPreview.opened);
+  assert.equal(closedPreview.editing, false);
+  assert.deepEqual(await readControlAction(session), { action: null });
   await controlChange("set-reveal", 41);
   assert.deepEqual(await readControlAction(session, 604), { action: { kind: "set-reveal", value: 41 } });
   await updateControls(session, { ...previewPreferences, reveal: 7 }, true, null, 603);

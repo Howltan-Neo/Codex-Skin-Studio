@@ -854,18 +854,29 @@
   // Scope custom properties to the matching surface. A composer drag must
   // never invalidate all descendants of the root (including a long transcript).
   let areaRules;
+  const previewRules = [];
   function glassRules() {
     if (areaRules) return areaRules;
     areaRules = new Map();
-    for (const rule of (styleSheet ?? styleNode?.sheet)?.cssRules ?? []) {
-      const area = rule.style?.getPropertyValue?.("--ds-material-target")?.trim();
-      if (!studioAreas.includes(area)) continue;
-      if (!areaRules.has(area)) areaRules.set(area, []);
-      areaRules.get(area).push(rule.style);
-    }
+    const collect = (rules) => {
+      for (const rule of rules ?? []) {
+        if (rule.cssRules?.length) collect(rule.cssRules);
+        const style = rule.style;
+        const base = style?.getPropertyValue?.("--ds-material-base")?.trim();
+        if (base) previewRules.push({ style, base,
+          filter: style.getPropertyValue("backdrop-filter").includes("--ds-scrub-filter"),
+          shine: style.getPropertyValue("box-shadow").includes("--ds-scrub-shine"),
+          opacity: style.getPropertyValue("background-color").includes("--ds-scrub-opacity") });
+        const area = style?.getPropertyValue?.("--ds-material-target")?.trim();
+        if (!studioAreas.includes(area)) continue;
+        if (!areaRules.has(area)) areaRules.set(area, []);
+        areaRules.get(area).push(style);
+      }
+    };
+    collect((styleSheet ?? styleNode?.sheet)?.cssRules);
     return areaRules;
   }
-  function paintStudioAreas(root, glass) {
+  function paintStudioAreas(root, glass, sample = null) {
     const areas = glass.enabled && UI_MODE === "wallpaper-only" ? glass.regions : {};
     const split = Boolean(areas.menu || areas.titlebar);
     const active = [];
@@ -879,9 +890,10 @@
       const blur = on ? row?.blur ?? glass.blur : 0;
       const gloss = on ? row?.gloss ?? glass.gloss : 0;
       // Unedited opacity follows palette, focus and the global panel setting.
-      const base = area === "composer" ? (on ? "var(--ds-wallpaper-editor-opacity)" : "1")
+      const editor = sample?.editor ?? "var(--ds-wallpaper-editor-opacity)";
+      const base = area === "composer" ? (on ? editor : "1")
         : area === "assistant" ? "var(--ds-wallpaper-reading-opacity)"
-        : area === "user" ? "var(--ds-wallpaper-editor-opacity)" : "var(--ds-wallpaper-chrome-opacity)";
+        : area === "user" ? editor : sample?.chrome ?? "var(--ds-wallpaper-chrome-opacity)";
       const opacity = !on || row?.transparency === undefined || studioFocused
         ? base : String((100 - row.transparency) / 100);
       for (const style of glassRules().get(area) ?? []) {
@@ -892,6 +904,52 @@
     }
     if (active.length) setAttribute(root, "data-dream-studio-areas", active.join(" "));
     else root.removeAttribute("data-dream-studio-areas");
+  }
+
+  // While the pointer is down, update only the paint on the matching surfaces.
+  // In particular, do not make a document-level custom property invalidation
+  // traverse the transcript. Commit and cancel still use the saved material.
+  let samplingGlass = false;
+  function previewStudioGlass(value) {
+    if (value === null && !samplingGlass) return true;
+    if (value !== null && (!value || !studioGlass ||
+        ((!studioGlass.enabled || studioFocused) && (value.blur !== undefined || value.gloss !== undefined)) ||
+        UI_MODE !== "wallpaper-only" || typeof window.CSS?.registerProperty !== "function" ||
+        !["blur", "gloss", "transparency"].every(key => value[key] === undefined ||
+          (Number.isInteger(value[key]) && value[key] >= 0 && value[key] <= (key === "blur" ? 24 : 100))))) return false;
+    glassRules();
+    if (!previewRules.length) return false;
+    const root = document.documentElement;
+    const dark = root.getAttribute("data-dream-shell") === "dark";
+    const { blur, gloss, transparency } = value ?? {};
+    // Keep the light/dark surface curves and focus contrast floor consistent
+    // with the committed wallpaper CSS. The browser suite compares both paints.
+    const strength = Math.max(studioFocused ? .93 : 0, (100 - (transparency ?? 0)) / 100);
+    const alpha = (base, gain) => transparency === undefined ? null
+      : `max(var(--ds-wallpaper-min-opacity, 0), ${base + gain * strength})`;
+    const sample = { chrome: dark ? alpha(.53, .35) : alpha(.40, .43),
+      editor: !studioGlass?.enabled ? null : dark ? alpha(.65, .29) : alpha(.52, .39) };
+    const highlight = gloss === undefined ? null : `rgb(255 255 255 / ${gloss / 500})`;
+    const write = (style, key, next) => {
+      if (next != null) setStylePropertyIfChanged(style, key, next);
+      else if (style.getPropertyValue(key)) style.removeProperty(key);
+    };
+    for (const { style, base, filter, shine, opacity } of previewRules) {
+      if (opacity) write(style, "--ds-scrub-opacity", sample[base]);
+      if (shine) write(style, "--ds-scrub-shine", highlight);
+      if (filter) {
+        const limit = base === "reading" ? 8 : base === "editing" || base === "chrome" ? 12 : 24;
+        const tint = base === "editor" || base === "sidebar" ? " saturate(1.18)" :
+          base === "chrome" || base === "sheet" ? " saturate(1.12)" : "";
+        write(style, "--ds-scrub-filter", blur === undefined ? null : !blur ? "none" :
+          `blur(${Math.min(limit, blur)}px)${tint}`);
+      }
+    }
+    samplingGlass = value !== null;
+    if (studioGlass && Object.keys(studioGlass.regions).length) {
+      paintStudioAreas(root, { ...studioGlass, gloss: gloss ?? studioGlass.gloss, blur: blur ?? studioGlass.blur }, sample);
+    }
+    return true;
   }
 
   const paintStudioGlass = (root) => {
@@ -2461,6 +2519,7 @@
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
     clearTitlebarGlass();
+    previewStudioGlass(null);
     cancelWallpaperPreview();
     window[DISABLED_KEY] = true;
     const root = document.documentElement;
@@ -2666,6 +2725,7 @@
     },
     clearStudioSceneFrame,
     previewStudioWallpaper,
+    previewStudioGlass,
     setStudioEffects(effects) {
       const frame = studioEffects(effects);
       if (!frame) return false;

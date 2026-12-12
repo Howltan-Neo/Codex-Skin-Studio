@@ -4,14 +4,14 @@
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0"><img alt="v2.0.0 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1"><img alt="v2.0.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-**[⬇ 下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe)**　·　[📖 安装指南](docs/install-windows.md)　·　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[English](README.en.md)
+**[⬇ 下载 Windows 安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe)**　·　[📖 安装指南](docs/install-windows.md)　·　[⚡ 交给 Agent 安装](#让-agent-帮你安装)　·　[English](README.en.md)
 
-Windows 桌面应用，持续维护中。需要 Microsoft Store 版 Codex。**2.0.0** 支持本地图片、视频和已下载的 Wallpaper Engine 场景，使用本地素材无需 Steam。 [MIT 许可](LICENSE)
+Windows 桌面应用，持续维护中。需要 Microsoft Store 版 Codex。**2.0.1** 支持本地图片、视频和已下载的 Wallpaper Engine 场景，使用本地素材无需 Steam。 [MIT 许可](LICENSE)
 
-[2.0 更新说明](docs/releases/v2.0.0.md)　·　[高清图册](docs/showcase/README.md)　·　[使用分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
+[2.0 新功能](docs/releases/v2.0.0.md)　·　[2.0.1 玻璃调节修复](docs/releases/v2.0.1.md)　·　[高清图册](docs/showcase/README.md)　·　[使用分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
 
 <a id="studio-gallery"></a>
 
@@ -51,11 +51,11 @@ Windows 桌面应用，持续维护中。需要 Microsoft Store 版 Codex。**2.
 
 ## ⚡ 安装与更新
 
-**1.9.5 安装版** 可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
+**1.9.5 和 2.0.0 安装版** 可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
 
 <a id="三步换一张壁纸"></a>
 
-1. 下载 [CodexSkinStudio-Setup-v2.0.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/SHA256SUMS.txt) 核对文件。
+1. 下载 [CodexSkinStudio-Setup-v2.0.1.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/SHA256SUMS.txt) 核对文件。
 2. 双击桌面 **Codex Skin Studio**，点 **启动 Codex**。若已打开普通 Codex，请先完成任务并保存草稿，再选 **重启并应用**。可尝试回到原会话，正在执行的任务无法保证自动续跑。
 3. 打开 **DreamSkin主题** 试用内置主题，或选一张自己的壁纸。单击看预览，双击或点 **应用到 Codex** 后切换。要恢复官方外观，用左下角 **更多设置** 或系统托盘。
 
@@ -82,7 +82,7 @@ https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 
 - 本地支持 PNG、JPEG、WebP、GIF 和兼容的 MP4、WebM。播放实时场景需要 Chrome 或 Edge。部分脚本、音频和特殊着色器无法在 Studio 里重现，可能只显示静态预览。原始 Wallpaper Engine 素材由各自作者提供，安装包不含截图中的壁纸库。
 - 管理器隐藏时会释放预览。运行中的场景和轮播按你的设置继续。顶栏内存是 Studio、已连接的壁纸服务和渲染进程的工作集之和，共享内存可能重复计算。它不包含 Codex 的客户端进程。
-- Studio 与官方 Codex 分开安装、分别更新。当前页面介绍 Windows 版管理器。macOS 用户可从[同版发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0)获取 DMG。
+- Studio 与官方 Codex 分开安装、分别更新。当前页面介绍 Windows 版管理器。macOS 用户可从[同版发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1)获取 DMG。
 
 <a id="从源码构建"></a>
 
@@ -120,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 
 ## 📊 项目统计
 
-**Stars** 是给仓库点星的人数。**Setup downloads** 只统计 v2.0.0 的 Windows 安装包下载次数，同一人可以下载多次。
+**Stars** 是给仓库点星的人数。**Setup downloads** 只统计 v2.0.1 的 Windows 安装包下载次数，同一人可以下载多次。
 
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">

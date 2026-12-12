@@ -1984,10 +1984,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 [class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-editor-opacity)) !important;
-  box-shadow: inset 0 1px 1px var(--ds-glass-highlight),
+  --ds-material-base: editor;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-editor-opacity))) !important;
+  box-shadow: inset 0 1px 1px var(--ds-scrub-shine, var(--ds-glass-highlight)),
     0 0 0 1px var(--ds-wallpaper-separator), 0 6px 22px rgb(0 0 0 / .17) !important;
-  backdrop-filter: var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18)) !important;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18))) !important;
 }
 
 /* The native surface can be the body on Home or its parent in a thread.
@@ -2467,7 +2468,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   --color-codex-description: var(--ds-wallpaper-ink);
   --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 86%, var(--ds-wallpaper-ink));
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
-  backdrop-filter: var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur))));
+  --ds-material-base: reading;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur)))));
   border-radius: 999px;
   padding-inline: .375rem .25rem;
   margin-block: .1875rem;
@@ -2477,7 +2479,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [class~="group/user-message"] form:has(> div > [data-codex-escape-boundary]) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
-  backdrop-filter: var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))));
+  --ds-material-base: editing;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur)))));
   color: var(--ds-wallpaper-ink);
 
   [data-codex-escape-boundary] [contenteditable="true"] {
@@ -2570,20 +2573,23 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] #root aside.app-s
 /* Leave the shared canvas clear. Give reading surfaces their own material so
    their contrast can be tuned without bleaching the wallpaper behind them. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] #root aside.app-shell-left-panel {
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-chrome-opacity)) !important;
+  --ds-material-base: chrome;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity))) !important;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-app-shell-titlebar="true"] {
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-chrome-opacity)) !important;
+  --ds-material-base: chrome;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity))) !important;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
   [data-app-shell-titlebar="true"],
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
   [data-app-shell-frame][data-app-shell-application-menu-bar] > :has(> [role="menubar"][data-orientation="horizontal"])::before {
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-chrome-opacity)) !important;
-  backdrop-filter: var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12));
-  box-shadow: inset 0 -1px var(--ds-glass-highlight);
+  --ds-material-base: chrome;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity))) !important;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12)));
+  box-shadow: inset 0 -1px var(--ds-scrub-shine, var(--ds-glass-highlight));
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
@@ -2638,14 +2644,16 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   clip-path: var(--ds-titlebar-pane-base-clip);
   z-index: 0;
   pointer-events: none;
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-chrome-opacity));
+  --ds-material-base: chrome;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity)));
 }
 
 /* When glass is enabled, composite the menu and workspace as one surface. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
   [data-dream-titlebar-pane]::before {
   clip-path: var(--ds-titlebar-pane-clip);
-  backdrop-filter: var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12));
+  --ds-material-base: chrome;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12)));
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
@@ -2685,7 +2693,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     z-index: -1;
     pointer-events: none;
     background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
-    backdrop-filter: var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.12));
+    --ds-material-base: sheet;
+    backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.12)));
   }
 }
 
@@ -2807,6 +2816,16 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 /* Regional material overrides are emitted only for the selected surfaces.
    Their scalar variables live on these rules, not the document. Don't change
    the turn geometry, scroll anchors, native hit targets or the app drag area. */
+/* A material only paints its own box (including the two titlebar pseudos).
+   Inheriting these values would restyle every descendant on each pointer move. */
+@property --ds-material-base { syntax: "*"; inherits: false; }
+@property --ds-material-target { syntax: "*"; inherits: false; }
+@property --ds-area-opacity { syntax: "*"; inherits: false; }
+@property --ds-area-filter { syntax: "*"; inherits: false; }
+@property --ds-area-shine { syntax: "*"; inherits: false; }
+@property --ds-scrub-opacity { syntax: "*"; inherits: false; }
+@property --ds-scrub-filter { syntax: "*"; inherits: false; }
+@property --ds-scrub-shine { syntax: "*"; inherits: false; }
 @property --ds-titlebar-split-clip { syntax: "*"; inherits: false; }
 @property --ds-titlebar-menu-height { syntax: "*"; inherits: false; }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="sidebar"]
@@ -2978,7 +2997,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   border-radius: .65rem;
   margin-inline-start: calc(0px - var(--ds-transcript-start-gutter));
   padding-inline-start: var(--ds-transcript-start-gutter);
-  backdrop-filter: var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur))));
+  --ds-material-base: reading;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur)))));
 }
 
 /* Touching top-level activity/history regions use a flush inside edge. */
@@ -3142,6 +3162,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]:not([data-dream-studio-areas~="sidebar"])
   #root aside.app-shell-left-panel {
-  backdrop-filter: var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18));
-  box-shadow: inset -1px 0 var(--ds-glass-highlight);
+  --ds-material-base: sidebar;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18)));
+  box-shadow: inset -1px 0 var(--ds-scrub-shine, var(--ds-glass-highlight));
 }

@@ -4,14 +4,14 @@
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0"><img alt="v2.0.0 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1"><img alt="v2.0.1 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe)**　·　[📖 Install guide (中文)](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
+**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe)**　·　[📖 Install guide (中文)](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
 
 An actively maintained [MIT-licensed](LICENSE) Windows app for the Microsoft Store version of Codex. Use local images and videos without Steam, or browse downloaded Wallpaper Engine projects. Studio’s controls are in Chinese.
 
-[What's new in 2.0](docs/releases/v2.0.0-en.md) · [Full-size screenshots](docs/showcase/README.md) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
+[What’s new in 2.0](docs/releases/v2.0.0-en.md) · [2.0.1 glass fix](docs/releases/v2.0.1-en.md) · [Full-size screenshots](docs/showcase/README.md) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
 
 [![Studio 2.0 with a sunset selected and the current video marked in the fourth row](docs/showcase/studio-light.png)](docs/showcase/studio-light.png)
 
@@ -47,9 +47,9 @@ Choose the **menu bar, sidebar, title bar, composer, your messages or assistant 
 
 ## ⚡ Install or update
 
-On Windows 10 or 11 x64 with an installed 1.9.5 build, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
+On Windows 10 or 11 x64 with an installed copy of 1.9.5 or 2.0.0, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
 
-1. Download [CodexSkinStudio-Setup-v2.0.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/SHA256SUMS.txt) and choose the destination.
+1. Download [CodexSkinStudio-Setup-v2.0.1.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/SHA256SUMS.txt) and choose the destination.
 2. Open **Codex Skin Studio** from the desktop and start Codex. If ordinary Codex is running, finish active tasks and save drafts before choosing Restart and apply. Studio can try to return to the current conversation. Running tasks may be interrupted.
 3. Try the bundled DreamSkin theme or select a wallpaper. Click to preview, then double-click or choose Apply. Restore the official appearance from More settings or the tray.
 
@@ -74,7 +74,7 @@ Launch the desktop shortcut, then report the version, path and result. Keep my a
 
 - Supported media include PNG, JPEG, WebP, GIF and compatible MP4 and WebM files. Live scenes require Chrome or Edge. Some effects, scripts and audio cannot be reproduced. Some projects offer only a static preview. The wallpapers shown belong to their respective creators and are not bundled.
 - Hiding Studio releases previews. Active wallpaper playback and rotation follow your settings. Memory combines the working sets of the manager, connected wallpaper service and scene processes. Shared pages may be counted more than once. The official Codex client is excluded.
-- Studio and the official Codex app update separately. This page describes the Windows manager. A macOS DMG is available on the [release page](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0).
+- Studio and the official Codex app update separately. This page describes the Windows manager. A macOS DMG is available on the [release page](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1).
 
 ## Build from source
 
@@ -102,7 +102,7 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 
 ## 📊 Project activity
 
-**Stars** count people who starred the repository. **Setup downloads** count downloads of the v2.0.0 Windows installer. A person can download it more than once.
+**Stars** count people who starred the repository. **Setup downloads** count downloads of the v2.0.1 Windows installer. A person can download it more than once.
 
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
