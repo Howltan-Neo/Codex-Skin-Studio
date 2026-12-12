@@ -2775,6 +2775,14 @@
     const writes = new Map();
     function publishPreview() {
       if (destroyed || !onPreview) return;
+      // The workspace lives in a shadow tree. Mirror its own backing without
+      // inheriting a new filter through the Codex document on every input.
+      const local = dockMode && host.getAttribute("data-studio-workspace-glass") === "on";
+      const radius = local ? livePreviews.get("glass-blur")?.value : undefined;
+      const gloss = local ? livePreviews.get("glass-gloss")?.value : undefined;
+      panel.style.backdropFilter = radius === undefined ? "" : !radius ? "none" :
+        `blur(${Math.min(18, Math.max(6, radius))}px) saturate(1.15)`;
+      panel.style.boxShadow = gloss === undefined ? "" : `inset 0 1px rgb(255 255 255 / ${gloss / 500})`;
       const layers = [...pendingSettings.values(), ...livePreviews.values()];
       onPreview(layers.at(-1) ?? null, layers, livePreviews.size > 0);
     }
@@ -2845,6 +2853,12 @@
 
     let floatingWorkspace = false;
     function setView(view) {
+      if (livePreviews.size) {
+        for (const control of panel.querySelectorAll?.('input[type="range"]') ?? []) control.editing = false;
+        livePreviews.clear();
+        publishPreview();
+        refresh();
+      }
       floatingWorkspace = topLayer && view === "workspace" && !dockTarget;
       dockMode = Boolean((view === "workspace" || (!onWorkspace && view === "panel")) && (dockTarget || floatingWorkspace));
       if (view === "workspace") view = "panel";

@@ -524,6 +524,7 @@ export async function mountControls(session, source, preferences) {
     const applyRegion = ${applyRegion.toString()};
     let dragging = false;
     let fastLayer = null;
+    let glassLayer = null;
     let lastPaint = -Infinity;
     let wasFraming = false;
     const readEffects = () => {
@@ -565,6 +566,18 @@ export async function mountControls(session, source, preferences) {
         transparency: preview.get('set-transparency') ?? selected.transparency ?? null,
       };
       const kinds = [...preview.keys()];
+      const material = dragging && kinds.length && kinds.every(kind =>
+        kind === 'glass-blur' || kind === 'glass-gloss' || kind === 'set-transparency');
+      if (material && renderer?.previewStudioGlass?.({
+        blur: preview.get('glass-blur'), gloss: preview.get('glass-gloss'),
+        transparency: preview.get('set-transparency'),
+      })) {
+        if (glassLayer && glassLayer !== renderer) glassLayer.previewStudioGlass(null);
+        glassLayer = renderer;
+        if (fastLayer) { fastLayer.previewStudioWallpaper(null); fastLayer = null; }
+        return;
+      }
+      if (glassLayer) { glassLayer.previewStudioGlass(null); glassLayer = null; }
       // During a drag only the visible wallpaper needs new pixels. Avoid
       // modifying inherited variables, retinting the shell or remeasuring it.
       if (dragging && Number.isFinite(selected.reveal) && kinds.length &&
@@ -680,7 +693,7 @@ export async function mountControls(session, source, preferences) {
       destroy() {
         if (previewFrame) cancelAnimationFrame(previewFrame);
         dragging = false;
-        if (preview.size || wasFraming || fastLayer) { preview.clear(); paint(); }
+        if (preview.size || wasFraming || fastLayer || glassLayer) { preview.clear(); paint(); }
         settle('外观服务已关闭');
         this.finishWorkspace(null, '壁纸工作区已关闭');
         this.finishWorkspace(null, '封面读取已停止', 'covers');
