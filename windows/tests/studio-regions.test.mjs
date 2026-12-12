@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,7 +8,9 @@ import { runInNewContext } from "node:vm";
 import { applyStudioAction, readStudioPreferences, restoreStudioSelection } from "../scripts/studio-session.mjs";
 
 test("Studio's six surfaces store bounded overrides and restore individual defaults", async () => {
-  const root = await mkdtemp(join(tmpdir(), "studio-materials-"));
+  // Hosted Windows can expose TEMP through its 8.3 name. Use the actual parent
+  // for the valid fixture and exercise redirected directories separately.
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-materials-"));
   try {
     const pause = join(root, "paused");
     const settings = join(root, "studio-appearance.json");
@@ -106,5 +108,37 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
   assert.deepEqual(await simulate({ selected: true }), { clicks: 0, result: true });
   for (const options of [{ duplicate: true }, { proof: "0".repeat(96) }, { proof: "not a digest" }, { interrupt: true }]) {
     assert.deepEqual(await simulate(options), { clicks: 0, result: false });
+  }
+});
+
+test("Glass settings never follow a redirected configuration directory", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-region-links-"));
+  try {
+    const actual = join(root, "actual");
+    const alias = join(root, "alias");
+    const settings = join(actual, "studio-appearance.json");
+    await mkdir(actual);
+    await writeFile(settings, "{}");
+    await symlink(actual, alias, process.platform === "win32" ? "junction" : "dir");
+    try {
+      assert.ok((await lstat(alias)).isSymbolicLink());
+      // Some Windows volumes refuse to resolve junctions at all. Require the
+      // same realpath failure in that case, never an unrelated write error.
+      const rejected = await realpath(alias).then(target => {
+        assert.equal(target, actual);
+        return /Studio settings directory cannot be a link/;
+      }, error => {
+        assert.equal(error.syscall, "realpath");
+        assert.equal(error.path, alias);
+        return { syscall: error.syscall, path: alias, code: error.code };
+      });
+      await assert.rejects(
+        applyStudioAction(join(alias, "paused"), { kind: "region-assistant-blur", value: 8 }),
+        rejected,
+      );
+      assert.equal(await readFile(settings, "utf8"), "{}");
+    } finally { await unlink(alias); }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
