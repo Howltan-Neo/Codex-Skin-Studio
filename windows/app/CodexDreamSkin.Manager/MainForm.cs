@@ -172,7 +172,7 @@ internal sealed partial class MainForm : Form
     Shown += (_, _) =>
     {
       _workspace ??= new WallpaperWorkspace(_service, _rotation,
-        SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex, TryExitForUninstall);
+        SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex, CanExitForUninstall, TryExitForUninstall);
       _rotation.ListsChanged += RefreshStatus;
       _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var autoStartEnabled);
       _autoStartItem.Checked = autoStartEnabled;
@@ -2396,6 +2396,8 @@ internal sealed partial class MainForm : Form
     }
     QueueThumbnails();
   }
+
+  private bool CanExitForUninstall() => !_busy && !_editingCrop;
 
   private bool TryExitForUninstall()
   {

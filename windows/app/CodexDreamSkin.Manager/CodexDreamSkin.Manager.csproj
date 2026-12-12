@@ -38,6 +38,7 @@
   <ItemGroup>
     <Compile Include="..\..\shared\ActionButton.cs" Link="ActionButton.cs" />
     <Compile Include="..\..\scripts\StudioTrayGlyph.cs" Link="StudioTrayGlyph.cs" />
+    <EmbeddedResource Include="../../../docs/releases/v$(Version).md" LogicalName="Studio.ReleaseNotes.md" Condition="Exists('../../../docs/releases/v$(Version).md')" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="CodexDreamSkin.Brand.ico" />
   </ItemGroup>
 

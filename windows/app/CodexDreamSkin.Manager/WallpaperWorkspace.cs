@@ -16,6 +16,7 @@ internal sealed class WallpaperWorkspace : IDisposable
   private readonly SynchronizationContext _dispatcher;
   private readonly Action _showManager;
   private readonly Action _openCodex;
+  private readonly Func<bool> _canExitForUninstall;
   private readonly Func<bool> _exitForUninstall;
   private readonly CancellationTokenSource _lifetime;
   private WallpaperEngineLibrary _library = new([], []);
@@ -25,13 +26,14 @@ internal sealed class WallpaperWorkspace : IDisposable
   private bool _busy;
 
   public WallpaperWorkspace(DreamSkinService service, WallpaperRotation rotation,
-    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex, Func<bool> exitForUninstall)
+    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex, Func<bool> canExitForUninstall, Func<bool> exitForUninstall)
   {
     _service = service;
     _rotation = rotation;
     _dispatcher = dispatcher;
     _showManager = showManager;
     _openCodex = openCodex;
+    _canExitForUninstall = canExitForUninstall;
     _exitForUninstall = exitForUninstall;
     _lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
     _ = ListenAsync(_lifetime.Token);
@@ -104,6 +106,11 @@ internal sealed class WallpaperWorkspace : IDisposable
     {
       using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 8 });
       operation = ReadString(document.RootElement, "operation", 20);
+      if (operation == "exit-for-uninstall")
+      {
+        await ReplyToExitAsync(pipe, document.RootElement, token).ConfigureAwait(false);
+        return;
+      }
       var ready = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
       _dispatcher.Post(async _ =>
       {
@@ -134,18 +141,38 @@ internal sealed class WallpaperWorkspace : IDisposable
     await pipe.WriteAsync(reply, token).ConfigureAwait(false);
   }
 
+  private async Task ReplyToExitAsync(NamedPipeServerStream pipe, JsonElement request, CancellationToken token)
+  {
+    var targetPid = request.GetProperty("targetPid").GetInt32();
+    var executable = request.GetProperty("executable").GetString();
+    var complete = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    _dispatcher.Post(_ =>
+    {
+      try
+      {
+        token.ThrowIfCancellationRequested();
+        var accepted = !_busy && targetPid == Environment.ProcessId &&
+          string.Equals(executable, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) &&
+          _canExitForUninstall();
+        var reply = JsonSerializer.SerializeToUtf8Bytes(new { success = accepted }, Json);
+        var prefix = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(prefix, reply.Length);
+        // Keep the UI state fixed until the acknowledgement reaches the pipe.
+        pipe.WriteAsync(prefix, token).AsTask().GetAwaiter().GetResult();
+        pipe.WriteAsync(reply, token).AsTask().GetAwaiter().GetResult();
+        pipe.FlushAsync(token).GetAwaiter().GetResult();
+        if (accepted) _exitForUninstall();
+        complete.TrySetResult(null);
+      }
+      catch (Exception error) { complete.TrySetException(error); }
+    }, null);
+    await complete.Task.ConfigureAwait(false);
+  }
+
   private async Task<object?> DispatchAsync(JsonElement request, CancellationToken token)
   {
     token.ThrowIfCancellationRequested();
     var operation = ReadString(request, "operation", 20);
-    if (operation == "exit-for-uninstall")
-    {
-      if (_busy || request.GetProperty("targetPid").GetInt32() != Environment.ProcessId ||
-          !string.Equals(request.GetProperty("executable").GetString(), Environment.ProcessPath,
-            StringComparison.OrdinalIgnoreCase) || !_exitForUninstall())
-        throw new WorkspaceError("请结束当前 Studio 操作，再重试卸载。");
-      return true;
-    }
     if (operation == "show" || operation == "open-codex")
     {
       if (operation == "show") _showManager();

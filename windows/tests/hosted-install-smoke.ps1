@@ -123,6 +123,11 @@ if (!$Fresh) {
   } until ($reopened -or [DateTime]::UtcNow -ge $deadline)
   if (!$reopened) { throw 'The in-app update did not reopen the new manager.' }
   Start-Sleep -Seconds 3
+  if ((Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$PID")) -eq 0) {
+    throw 'Maintenance request accepted an unrelated process ID.'
+  }
+  $reopened.Refresh()
+  if ($reopened.HasExited) { throw 'Maintenance request for an unrelated PID closed the manager.' }
   if ((Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$($reopened.Id)")) -ne 0 -or
       !$reopened.WaitForExit(15000)) { throw 'Updated manager did not respond to maintenance request.' }
   Write-Host 'PASS: silent Studio update reopened the installed manager and accepted a graceful exit.'

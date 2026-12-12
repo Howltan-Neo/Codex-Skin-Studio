@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace CodexDreamSkin.Manager;
 
@@ -10,15 +12,21 @@ internal sealed class StudioUpdateDialog : Form
   private readonly CancellationToken _lifetime;
   private CancellationTokenSource? _download;
   private StudioRelease? _release;
-  private bool _checking;
-  private readonly Label _title = new();
-  private readonly Label _detail = new();
-  private readonly Label _status = new();
-  private readonly TextBox _notes = new();
-  private readonly ProgressBar _progress = new();
+  private bool _checking, _cancelRequested;
+  private readonly StudioTheme _theme = StudioTheme.Current;
+  private readonly Label _title = new(), _detail = new(), _status = new();
+  private readonly ReleaseNotesPanel _notes = new();
   private readonly ActionButton _apply = new(ActionGlyph.Download);
   private readonly ActionButton _close = new(ActionGlyph.Close);
+  private readonly ActionButton _dismiss = new(ActionGlyph.Close);
+  private readonly Bitmap _brand;
+  private readonly Font _brandFont = new("Segoe UI Semibold", 10f);
+  private int _progress = -1;
   internal Process? Installer { get; private set; }
+  private int Px(int n) => (int)Math.Round(n * DeviceDpi / 96d);
+
+  [DllImport("dwmapi.dll")]
+  private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
   internal StudioUpdateDialog(StudioReleaseClient client, Func<Task<StudioRelease?>> check,
     StudioRelease? available, Func<bool> canInstall, CancellationToken lifetime)
@@ -28,81 +36,61 @@ internal sealed class StudioUpdateDialog : Form
     _release = available;
     _canInstall = canInstall;
     _lifetime = lifetime;
-    var theme = StudioTheme.Current;
     Text = "Studio 更新";
-    BackColor = theme.Canvas;
-    ForeColor = theme.Ink;
+    AccessibleName = "Codex Skin Studio 更新";
+    BackColor = _theme.Surface;
+    ForeColor = _theme.Ink;
     Font = StudioTypography.Body;
-    MaximizeBox = MinimizeBox = ShowInTaskbar = false;
     StartPosition = FormStartPosition.CenterParent;
-    FormBorderStyle = FormBorderStyle.Sizable;
-    MinimumSize = new Size(420, 350);
-    ClientSize = new Size(502, 366);
-    var pane = new TableLayoutPanel
+    FormBorderStyle = FormBorderStyle.None;
+    MaximizeBox = MinimizeBox = ShowInTaskbar = false;
+    DoubleBuffered = true;
+    AutoScaleMode = AutoScaleMode.None;
+    using var stream = GetType().Assembly.GetManifestResourceStream("CodexDreamSkin.Brand.ico")
+      ?? throw new InvalidOperationException("缺少 Studio 图标。");
+    using var icon = new Icon(stream, 64, 64);
+    _brand = icon.ToBitmap();
+    _title.Font = StudioTypography.For(17, FontStyle.Bold);
+    _detail.Font = _status.Font = StudioTypography.For(9.25f, FontStyle.Regular);
+    foreach (var label in new[] { _title, _detail, _status })
     {
-      ColumnCount = 1, RowCount = 6, Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 16),
-      BackColor = theme.Canvas
-    };
-    pane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-    foreach (var h in new[] { 38, 32, 0, 13, 49, 42 })
-      pane.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
-    void AddLabel(Label label, int row, Color ink, string name)
-    {
-      label.Dock = DockStyle.Fill;
       label.TextAlign = ContentAlignment.MiddleLeft;
-      label.ForeColor = ink;
-      label.AccessibleName = name;
-      label.Margin = Padding.Empty;
+      label.BackColor = BackColor;
       label.UseMnemonic = false;
-      pane.Controls.Add(label, 0, row);
+      label.ForeColor = label == _title ? _theme.Ink : _theme.Muted;
     }
-    AddLabel(_title, 0, theme.Ink, "版本状态");
-    _title.Font = StudioTypography.For(16, FontStyle.Bold);
-    AddLabel(_detail, 1, theme.Muted, "版本信息");
-    _notes.Dock = DockStyle.Fill;
-    _notes.Margin = new Padding(0, 6, 0, 6);
-    _notes.Multiline = _notes.ReadOnly = _notes.WordWrap = true;
-    _notes.BorderStyle = BorderStyle.None;
-    _notes.BackColor = theme.Canvas;
-    _notes.ForeColor = theme.Ink;
-    _notes.ScrollBars = ScrollBars.Vertical;
-    _notes.AccessibleName = "更新说明";
-    _notes.MaxLength = 65536;
-    pane.Controls.Add(_notes, 0, 2);
-    _progress.Dock = DockStyle.Fill;
-    _progress.Visible = false;
-    _progress.Margin = new Padding(0, 4, 0, 3);
-    _progress.AccessibleName = "更新包下载进度";
-    pane.Controls.Add(_progress, 0, 3);
-    AddLabel(_status, 4, theme.Muted, "更新状态");
-    var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 3, Margin = Padding.Empty };
-    buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-    buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 119));
-    buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
-    buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-    theme.StyleButton(_close, "关闭");
-    theme.StyleButton(_apply, "检查更新", true);
-    _close.Dock = _apply.Dock = DockStyle.Fill;
-    _close.Margin = _apply.Margin = new Padding(6, 1, 0, 1);
+    _theme.StyleButton(_apply, "检查更新", true);
+    _theme.StyleButton(_close, "取消下载");
+    _theme.StyleButton(_dismiss, "关闭");
+    _dismiss.StudioIconOnly = true;
+    _dismiss.FlatAppearance.BorderSize = 0;
+    _dismiss.BackColor = BackColor;
+    _dismiss.ForeColor = _theme.Muted;
+    _dismiss.AccessibleName = "关闭更新窗口";
+    _dismiss.Click += (_, _) => Close();
     _close.Click += (_, _) => Close();
+    _apply.TabIndex = 0;
+    _close.TabIndex = 1;
+    _notes.TabIndex = 2;
+    _dismiss.TabIndex = 3;
     _apply.Click += async (_, _) =>
     {
       if (_checking || _download != null) return;
       if (_release == null) await CheckAsync();
       else await InstallAsync(_release);
     };
-    buttons.Controls.Add(_close, 1, 0);
-    buttons.Controls.Add(_apply, 2, 0);
-    pane.Controls.Add(buttons, 0, 5);
-    Controls.Add(pane);
-    AutoScaleMode = AutoScaleMode.Dpi;
-    AutoScaleDimensions = new SizeF(96, 96);
-    CancelButton = _close;
-    _close.DialogResult = DialogResult.None;
+    _notes.ExpandedChanged += (_, _) => Arrange();
+    Controls.AddRange([_title, _detail, _notes, _status, _apply, _close, _dismiss]);
+    CancelButton = _dismiss;
+    _dismiss.DialogResult = DialogResult.None;
+    _title.Text = "正在检查更新…";
+    _detail.Text = $"当前版本  v{StudioUpdateInstaller.Current}";
+    _notes.SetContent(ReadCurrentNotes());
+    Arrange();
     Shown += async (_, _) =>
     {
-      theme.StyleCaption(Handle);
-      _close.Focus();
+      _theme.StyleCaption(Handle);
+      _dismiss.Focus();
       if (_release == null) await CheckAsync();
       else RenderRelease();
     };
@@ -116,49 +104,138 @@ internal sealed class StudioUpdateDialog : Form
     };
   }
 
-  private static string ReadNotes(string raw)
+  private static string ReadCurrentNotes()
   {
-    var lines = new List<string>();
-    foreach (var text in raw.Split('\n'))
+    using var stream = typeof(StudioUpdateDialog).Assembly.GetManifestResourceStream("Studio.ReleaseNotes.md");
+    if (stream == null) return "";
+    using var reader = new StreamReader(stream);
+    return reader.ReadToEnd();
+  }
+
+  protected override void OnHandleCreated(EventArgs e)
+  {
+    base.OnHandleCreated(e);
+    if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
     {
-      var line = text.Trim();
-      if (line.StartsWith("## 下载") || line.StartsWith("## 升级与使用") || line.StartsWith("## Downloads")) break;
-      if (line.Length == 0 || line.StartsWith("# ") || line.StartsWith('|') || line.Contains("https://") ||
-          line.StartsWith("<!--") || line.StartsWith("<")) continue;
-      if (line.StartsWith("## ")) line = "\r\n" + line.TrimStart('#', ' ');
-      if (line.StartsWith("- ")) line = "•  " + line[2..];
-      lines.Add(line.Replace("**", "").Replace("`", ""));
+      var round = 2;
+      _ = DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
     }
-    return lines.Count == 0 ? "新版本已发布。更新会保留安装位置和你的壁纸设置。" :
-      string.Join("\r\n\r\n", lines).Trim();
+    Arrange();
+  }
+
+  private void Arrange()
+  {
+    var area = Screen.FromControl(Owner ?? this).WorkingArea;
+    var width = Math.Min(Px(474), area.Width - Px(16));
+    var height = Math.Min(Px(_notes.Expanded ? 482 : 300), area.Height - Px(16));
+    int edge = Px(24), cta = Px(126), bottom = height - Px(62);
+    SuspendLayout();
+    ClientSize = new Size(width, height);
+    _title.SetBounds(edge, Px(51), width - edge * 2 - Px(118), Px(40));
+    _detail.SetBounds(edge, Px(91), width - edge * 2 - Px(118), Px(24));
+    _dismiss.SetBounds(width - Px(47), Px(9), Px(32), Px(32));
+    _notes.SetBounds(edge, Px(133), width - edge * 2, Math.Max(Px(56), bottom - Px(153)));
+    _status.SetBounds(edge, bottom - Px(3), width - edge * 2 - cta - Px(12), Px(46));
+    foreach (var item in new[] { _apply, _close })
+      item.SetBounds(width - edge - cta, bottom, cta, Px(40));
+    _close.Visible = _download != null;
+    _apply.Visible = _download == null;
+    if (Visible)
+      Location = new Point(Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)),
+        Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+    {
+      using var outline = ActionButton.Round(ClientRectangle, Px(24));
+      Region = new Region(outline);
+    }
+    ResumeLayout();
+    Invalidate();
+  }
+
+  protected override void WndProc(ref Message message)
+  {
+    base.WndProc(ref message);
+    if (message.Msg == 0x84 && message.Result == 1)
+    {
+      var pos = PointToClient(new Point((short)(long)message.LParam, (short)((long)message.LParam >> 16)));
+      if (pos.Y >= 0 && pos.Y < Px(48) && !_dismiss.Bounds.Contains(pos)) message.Result = 2;
+    }
+  }
+
+  protected override void OnPaint(PaintEventArgs e)
+  {
+    base.OnPaint(e);
+    var g = e.Graphics;
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+    g.DrawImage(_brand, new Rectangle(Px(24), Px(15), Px(21), Px(21)));
+    TextRenderer.DrawText(g, "Codex Skin Studio", _brandFont, new Rectangle(Px(53), Px(10), Px(194), Px(30)),
+      _theme.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    if (!SystemInformation.HighContrast)
+    {
+      // The two fine ribbons echo the Studio icon. They never run behind text.
+      var save = g.Save();
+      g.TranslateTransform(Width - Px(144), Px(50));
+      g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
+      var violet = _theme.IsDark ? Color.FromArgb(196, 160, 255) : Color.FromArgb(116, 89, 220);
+      var blue = _theme.IsDark ? Color.FromArgb(111, 215, 247) : Color.FromArgb(32, 153, 205);
+      for (var i = 0; i < 21; ++i)
+      {
+        float t = i / 20f;
+        using var pen = new Pen(Color.FromArgb(105 + i * 5, StudioTheme.Mix(violet, blue, t)), .85f);
+        g.DrawBezier(pen, 5, 45, 44, 101 - 79*t, 78, -52 + 80*t, 121, 19);
+      }
+      g.Restore(save);
+    }
+    if (_progress >= 0)
+    {
+      var bar = new Rectangle(_status.Left, _status.Bottom + Px(1), _status.Width, Px(4));
+      using var track = new SolidBrush(_theme.Edge);
+      using var progress = new SolidBrush(_theme.Primary);
+      using var clip = ActionButton.Round(bar, bar.Height);
+      g.FillPath(track, clip);
+      var saved = g.Save();
+      g.SetClip(clip);
+      g.FillRectangle(progress, bar.X, bar.Y, bar.Width * _progress / 100f, bar.Height);
+      g.Restore(saved);
+    }
+    using var border = new Pen(_theme.Edge);
+    using var shape = ActionButton.Round(new Rectangle(0, 0, Width - 1, Height - 1), Px(18));
+    g.DrawPath(border, shape);
+  }
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) { _brand?.Dispose(); _brandFont.Dispose(); }
+    base.Dispose(disposing);
   }
 
   private void RenderRelease()
   {
-    var current = StudioUpdateInstaller.Current;
-    _progress.Visible = false;
+    _progress = -1;
     _apply.Enabled = true;
-    _close.Text = "关闭";
-    _status.ForeColor = StudioTheme.Current.Muted;
-    _notes.Text = "";
-    _detail.Text = $"当前版本   v{current}";
+    _status.ForeColor = _theme.Muted;
+    var current = StudioUpdateInstaller.Current;
     if (_release is not { } release)
     {
       _title.Text = "已是最新版本";
-      _notes.Text = "Studio 会定期检查新版本。有更新时，顶栏会显示可升级的版本号。";
-      _status.Text = "仅检查 Skin Studio。官方 Codex 使用自己的更新入口。";
+      _detail.Text = $"v{current}    ·    刚刚检查";
+      _notes.SetContent(ReadCurrentNotes());
+      _status.Text = "每 6 小时自动检查更新。";
       _apply.Text = "重新检查";
       _apply.Glyph = ActionGlyph.Refresh;
-      return;
     }
-    _title.Text = $"可更新至 v{release.Version}";
-    _detail.Text += $"      下载大小   {release.Size / 1048576d:0.#} MB";
-    _notes.Text = ReadNotes(release.Notes);
-    _notes.SelectionStart = 0;
-    var installed = StudioUpdateInstaller.IsRegisteredInstallation();
-    _apply.Text = installed ? "一键更新" : "前往发布页";
-    _apply.Glyph = ActionGlyph.Download;
-    _status.Text = installed ? "安装后 Studio 会重新打开，当前 Codex 会话保持运行。" : "独立运行版请从项目发布页下载完整安装包。";
+    else
+    {
+      _title.Text = $"发现新版本  v{release.Version}";
+      _detail.Text = $"当前 v{current}    ·    {release.Size / 1048576d:0.#} MB";
+      _notes.SetContent(release.Notes);
+      var installed = StudioUpdateInstaller.IsRegisteredInstallation();
+      _apply.Text = installed ? "一键更新" : "前往发布页";
+      _apply.Glyph = ActionGlyph.Download;
+      _status.Text = installed ? "保留壁纸与设置，更新后自动重开。" : "独立运行版请下载完整安装包。";
+    }
+    Arrange();
   }
 
   private async Task CheckAsync()
@@ -167,7 +244,7 @@ internal sealed class StudioUpdateDialog : Form
     _title.Text = "正在检查更新…";
     _detail.Text = $"当前版本   v{StudioUpdateInstaller.Current}";
     _status.Text = "";
-    _notes.Text = "";
+    _status.ForeColor = _theme.Muted;
     _apply.Enabled = false;
     _apply.Glyph = ActionGlyph.Refresh;
     try
@@ -181,7 +258,7 @@ internal sealed class StudioUpdateDialog : Form
     {
       if (IsDisposed || !Visible) return;
       _title.Text = "暂时无法检查更新";
-      _status.Text = "请检查网络连接，稍后再试。当前版本可以继续使用。";
+      _status.Text = "请检查网络连接，稍后再试。";
       _status.ForeColor = StudioTheme.Current.Error;
       _apply.Text = "重试";
     }
@@ -190,7 +267,7 @@ internal sealed class StudioUpdateDialog : Form
 
   private async Task InstallAsync(StudioRelease release)
   {
-    if (!_canInstall()) { _status.Text = "请先完成当前操作，保存或取消画面编辑后再更新。"; return; }
+    if (!_canInstall()) { _status.Text = "请先保存画面编辑或等待当前操作完成。"; return; }
     if (!StudioUpdateInstaller.IsRegisteredInstallation())
     {
       try { Process.Start(new ProcessStartInfo(StudioUpdateInstaller.Releases) { UseShellExecute = true })?.Dispose(); }
@@ -203,8 +280,9 @@ internal sealed class StudioUpdateDialog : Form
     _download = cancel;
     _apply.Enabled = false;
     _close.Text = "取消下载";
-    _progress.Value = 0;
-    _progress.Visible = true;
+    _progress = 0;
+    Arrange();
+    _close.Focus();
     _status.ForeColor = StudioTheme.Current.Muted;
     _status.Text = "正在连接 GitHub…";
     string? file = null;
@@ -214,7 +292,8 @@ internal sealed class StudioUpdateDialog : Form
       var progress = new Progress<int>(percent =>
       {
         if (IsDisposed || _download != cancel || cancel.IsCancellationRequested) return;
-        _progress.Value = percent < 0 ? 100 : Math.Clamp(percent, 0, 100);
+        _progress = percent < 0 ? 100 : Math.Clamp(percent, 0, 100);
+        Invalidate(new Rectangle(_status.Left, _status.Bottom, _status.Width, Px(9)));
         _status.Text = percent is < 0 or 100 ? "正在校验安装包…" : $"正在下载   {percent}%";
       });
       await _client.DownloadAsync(release, file, progress, cancel.Token);
@@ -241,11 +320,11 @@ internal sealed class StudioUpdateDialog : Form
     finally
     {
       _download = null;
+      if (!IsDisposed && Installer == null) { Arrange(); _apply.Focus(); }
       _cancelRequested = false;
       if (Installer == null && file != null) StudioUpdateInstaller.Discard(file);
     }
     if (Installer != null && !IsDisposed) Close();
   }
 
-  private bool _cancelRequested;
 }
