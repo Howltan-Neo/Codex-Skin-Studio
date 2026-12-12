@@ -1,4 +1,6 @@
-# Codex Skin Studio 功能对照
+# Codex Skin Studio 初版功能对照
+
+> 这份表格记录最初整合两套项目时的取舍与测试进度。2.0 已经支持实时场景、独立取景、分区玻璃与安装版更新。当前范围和限制见[使用指南](../install-windows.md)与[更新说明](../releases/v2.0.0.md)。
 
 | 功能 | Codex-Dynamic-Skin | DSH Wallpaper Engine | 复用或适配方式 | 优先级 | 验证与当前进展 |
 | --- | --- | --- | --- | --- | --- |

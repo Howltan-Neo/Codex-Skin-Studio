@@ -32,9 +32,11 @@ internal sealed partial class MainForm
     }
   }
 
-  private void InstallStudioCaption()
+  private void InstallStudioCaption(Control commands, Control status)
   {
-    _caption = new StudioCaption(this) { Dock = DockStyle.Top, Height = 40 };
+    _usage.BackColor = Canvas;
+    ConnectUsage();
+    _caption = new StudioCaption(this, commands, status, _usage) { Dock = DockStyle.Top, Height = 51 };
     Controls.Add(_caption);
   }
 
@@ -109,12 +111,18 @@ internal sealed partial class MainForm
     private readonly CaptionButton _minimize;
     private readonly CaptionButton _maximize;
     private readonly CaptionButton _close;
-    private readonly Font _wordmark = new("Segoe UI Semibold", 13f, FontStyle.Regular);
+    private readonly Font _wordmark = new("Segoe UI Semibold", 11.5f, FontStyle.Regular);
+    private readonly Control _commands, _status, _usageIndicator;
     private bool _maximized;
 
-    internal StudioCaption(Form form)
+    internal StudioCaption(Form form, Control commands, Control status, Control usageIndicator)
     {
       _form = form;
+      _commands = commands;
+      _status = status;
+      _usageIndicator = usageIndicator;
+      _commands.Dock = _status.Dock = DockStyle.None;
+      Controls.AddRange([_status, _commands, _usageIndicator]);
       using var master = LoadBrandIcon(256);
       _logo = master.ToBitmap();
       AccessibleName = form.Text;
@@ -151,15 +159,28 @@ internal sealed partial class MainForm
       if (_close is null) return;
       int w = LogicalToDeviceUnits(46);
       _close.SetBounds(Width - w, 0, w, Height);
-      _maximize.SetBounds(Width - 2*w, 0, w, Height);
-      _minimize.SetBounds(Width - 3*w, 0, w, Height);
+      _maximize.SetBounds(Width - 2 * w, 0, w, Height);
+      _minimize.SetBounds(Width - 3 * w, 0, w, Height);
+      int Px(int n) => LogicalToDeviceUnits(n);
+      int limit = _minimize.Left - Px(12);
+      bool compact = Width < Px(805);
+      int controlsWidth = Px(compact ? 137 : 355);
+      _commands.SetBounds(limit - controlsWidth, (Height - Px(36)) / 2, controlsWidth, Px(36));
+      _status.Visible = Width >= Px(945);
+      int space = Math.Max(0, _commands.Left - Px(205));
+      int statusWidth = Math.Min(space, Px(201));
+      int meterWidth = Math.Clamp(space - statusWidth, 0, Px(206));
+      _usageIndicator.Visible = meterWidth >= Px(156);
+      int y = (Height - Px(30)) / 2;
+      _status.SetBounds(Px(191), y, _usageIndicator.Visible ? statusWidth : Math.Min(space, Px(302)), Px(30));
+      _usageIndicator.SetBounds(_status.Right, y, meterWidth, Px(30));
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
       base.OnPaint(e);
       var g = e.Graphics;
-      int size = LogicalToDeviceUnits(28), left = LogicalToDeviceUnits(10);
+      int size = LogicalToDeviceUnits(24), left = LogicalToDeviceUnits(15);
       if (_scaledLogo?.Width != size)
       {
         _scaledLogo?.Dispose();
@@ -172,13 +193,14 @@ internal sealed partial class MainForm
       g.DrawImageUnscaled(_scaledLogo, left, (Height - size) / 2);
       int textLeft = left + size + LogicalToDeviceUnits(9);
       TextRenderer.DrawText(g, _form.Text, _wordmark,
-        new Rectangle(textLeft, 0, Math.Max(1, _minimize.Left - textLeft - 4), Height), ForeColor,
+        new Rectangle(textLeft, 0, Math.Max(1, Math.Min(_commands.Left, _status.Visible ? _status.Left : _commands.Left) - textLeft - 4), Height), ForeColor,
         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
         TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
     }
 
     internal int HitTest(Point p)
     {
+      if (_commands.Bounds.Contains(p)) return 1;
       if (_maximize.Bounds.Contains(p)) return 9; // HTMAXBUTTON, also exposes Windows 11 Snap layouts
       if (_close.Bounds.Contains(p) || _minimize.Bounds.Contains(p)) return 1;
       return p.X < LogicalToDeviceUnits(42) ? 3 : 2; // HTSYSMENU, HTCAPTION
@@ -268,10 +290,9 @@ internal sealed partial class MainForm
       g.SmoothingMode = SmoothingMode.AntiAlias;
       using var pen = new Pen(ink, 1.1f);
       if (_command == 0) g.DrawLine(pen, -5, 0, 5, 0);
-      else if (_command == 2) { g.DrawLine(pen, -4.5f,-4.5f,4.5f,4.5f); g.DrawLine(pen,-4.5f,4.5f,4.5f,-4.5f); }
-      else if (Restore) { g.DrawLines(pen, [new PointF(-2,-3),new(-2,-5),new(5,-5),new(5,2),new(3,2)]); g.DrawRectangle(pen,-5,-2,7.5f,7.5f); }
-      else g.DrawRectangle(pen,-4.5f,-4.5f,9,9);
+      else if (_command == 2) { g.DrawLine(pen, -4.5f, -4.5f, 4.5f, 4.5f); g.DrawLine(pen, -4.5f, 4.5f, 4.5f, -4.5f); }
+      else if (Restore) { g.DrawLines(pen, [new PointF(-2, -3), new(-2, -5), new(5, -5), new(5, 2), new(3, 2)]); g.DrawRectangle(pen, -5, -2, 7.5f, 7.5f); }
+      else g.DrawRectangle(pen, -4.5f, -4.5f, 9, 9);
     }
   }
 }
-

@@ -239,6 +239,9 @@
     return URL.createObjectURL(new Blob([bytes], { type: mime }));
   })();
 
+  // The blob URL owns the bytes now. Do not close over the encoded image
+  // in the document's long-lived observers and playback callbacks.
+  artDataUrl = null;
   const rawMedia = THEME.media && typeof THEME.media === "object" ? THEME.media : {};
   const numberIn = (value, min, max, fallback) => {
     const numeric = Number(value);
@@ -743,7 +746,8 @@
     observer.disconnect();
     zoomObserver?.disconnect();
     frame.removeAttribute("data-dream-titlebar-pane");
-    for (const name of ["--ds-titlebar-pane-top", "--ds-titlebar-pane-height", "--ds-titlebar-pane-clip", "--ds-titlebar-pane-base-clip"]) {
+    for (const name of ["--ds-titlebar-pane-top", "--ds-titlebar-pane-height", "--ds-titlebar-pane-clip", "--ds-titlebar-pane-base-clip",
+      "--ds-titlebar-menu-height", "--ds-titlebar-split-clip"]) {
       frame.style.removeProperty(name);
     }
     titlebarGlass = null;
@@ -792,6 +796,8 @@
       const sidebarRect = docked && sidebar?.getBoundingClientRect();
       const join = sidebarRect?.height ? Math.max(rect.top, sidebarRect.top) : rect.top;
       const seam = cssLength(snapEnd(Math.min(join, rect.bottom)) - menuRect.top);
+      setStyleProperty(frame, "--ds-titlebar-menu-height", seam);
+      setStyleProperty(frame, "--ds-titlebar-split-clip", `inset(${seam} ${cssLength(frameRect.width - rightOffset)} 0 ${left})`);
       setStyleProperty(frame, "--ds-titlebar-pane-top", cssLength(menuRect.top - frameRect.top));
       setStyleProperty(frame, "--ds-titlebar-pane-height", cssLength(snapEnd(rect.bottom) - menuRect.top));
       setStyleProperty(frame, "--ds-titlebar-pane-base-clip", `inset(${cssLength(menuRect.height)} ${cssLength(frameRect.width - rightOffset)} 0 ${left})`);
@@ -821,13 +827,82 @@
     paint();
   };
 
+  const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+  const readGlassAreas = (source) => {
+    const rows = {};
+    if (source === undefined) return rows;
+    if (!source || Array.isArray(source) || typeof source !== "object") return null;
+    for (const area of studioAreas) {
+      if (!Object.hasOwn(source, area)) continue;
+      const row = source[area];
+      if (!row || Array.isArray(row) || typeof row !== "object") return null;
+      const clean = {};
+      if (Object.hasOwn(row, "enabled")) {
+        if (typeof row.enabled !== "boolean") return null;
+        clean.enabled = row.enabled;
+      }
+      for (const field of ["blur", "gloss", "transparency"]) {
+        if (!Object.hasOwn(row, field)) continue;
+        const value = row[field];
+        if (!Number.isInteger(value) || value < 0 || value > (field === "blur" ? 24 : 100)) return null;
+        clean[field] = value;
+      }
+      if (Object.keys(clean).length) rows[area] = clean;
+    }
+    return rows;
+  };
+  // Scope custom properties to the matching surface. A composer drag must
+  // never invalidate all descendants of the root (including a long transcript).
+  let areaRules;
+  function glassRules() {
+    if (areaRules) return areaRules;
+    areaRules = new Map();
+    for (const rule of (styleSheet ?? styleNode?.sheet)?.cssRules ?? []) {
+      const area = rule.style?.getPropertyValue?.("--ds-material-target")?.trim();
+      if (!studioAreas.includes(area)) continue;
+      if (!areaRules.has(area)) areaRules.set(area, []);
+      areaRules.get(area).push(rule.style);
+    }
+    return areaRules;
+  }
+  function paintStudioAreas(root, glass) {
+    const areas = glass.enabled && UI_MODE === "wallpaper-only" ? glass.regions : {};
+    const split = Boolean(areas.menu || areas.titlebar);
+    const active = [];
+    for (const area of studioAreas) {
+      const row = areas[area];
+      const top = area === "menu" || area === "titlebar";
+      if (!row && !(top && split)) continue;
+      const on = row?.enabled ?? (area === "sidebar" ? glass.sidebar : top ? glass.titlebar : area === "composer" || area === "assistant");
+      if (!on && (area === "user" || (area === "sidebar" && row?.enabled !== false))) continue;
+      active.push(area);
+      const blur = on ? row?.blur ?? glass.blur : 0;
+      const gloss = on ? row?.gloss ?? glass.gloss : 0;
+      // Unedited opacity follows palette, focus and the global panel setting.
+      const base = area === "composer" ? (on ? "var(--ds-wallpaper-editor-opacity)" : "1")
+        : area === "assistant" ? "var(--ds-wallpaper-reading-opacity)"
+        : area === "user" ? "var(--ds-wallpaper-editor-opacity)" : "var(--ds-wallpaper-chrome-opacity)";
+      const opacity = !on || row?.transparency === undefined || studioFocused
+        ? base : String((100 - row.transparency) / 100);
+      for (const style of glassRules().get(area) ?? []) {
+        setStylePropertyIfChanged(style, "--ds-area-opacity", opacity);
+        setStylePropertyIfChanged(style, "--ds-area-filter", blur ? `blur(${blur}px) saturate(1.12)` : "none");
+        setStylePropertyIfChanged(style, "--ds-area-shine", `rgb(255 255 255 / ${gloss / 500})`);
+      }
+    }
+    if (active.length) setAttribute(root, "data-dream-studio-areas", active.join(" "));
+    else root.removeAttribute("data-dream-studio-areas");
+  }
+
   const paintStudioGlass = (root) => {
     if (!studioGlass) return;
     const { enabled, blur, gloss, sidebar, titlebar } = studioGlass;
     setAttribute(root, "data-dream-studio-glass", enabled ? "on" : "off");
-    if (enabled && sidebar) setAttribute(root, "data-dream-studio-sidebar-glass", "");
+    const areas = studioGlass.regions;
+    paintStudioAreas(root, studioGlass);
+    if (enabled && (areas.sidebar?.enabled ?? sidebar)) setAttribute(root, "data-dream-studio-sidebar-glass", "");
     else root.removeAttribute("data-dream-studio-sidebar-glass");
-    if (enabled && titlebar) setAttribute(root, "data-dream-studio-titlebar-glass", "");
+    if (enabled && (areas.titlebar || areas.menu || titlebar)) setAttribute(root, "data-dream-studio-titlebar-glass", "");
     else root.removeAttribute("data-dream-studio-titlebar-glass");
     setStyleProperty(root, "--ds-glass-blur", `${blur}px`);
     setStyleProperty(root, "--ds-glass-gloss", String(gloss / 500));
@@ -873,7 +948,8 @@
     onDisplayScaleChange();
     // A monitor handoff already invalidates the device-scale raster. Keep
     // the glass layers stable instead of disabling and recreating them.
-    if (displaySettle !== null || !studioGlass?.enabled || !studioGlass.blur) return;
+    if (displaySettle !== null || !studioGlass?.enabled) return;
+    if (!studioGlass.blur && !Object.values(studioGlass.regions).some(area => area.enabled !== false && area.blur)) return;
     // Maximize, restore and snap usually send only a discrete resize. Wait
     // for a stream of sizes before trading blur for live-resize performance.
     viewportResizeCount += 1;
@@ -2043,14 +2119,26 @@
       if (stream.decoder.state !== "closed") stream.decoder.close();
     }
 
+    // At QHD only nine decoded frames fit in the memory budget. At 60 fps
+    // the old fixed 280 ms preroll exceeded the whole queue. If the decoder
+    // evicted a frame before its deadline, each new deadline moved *away*
+    // from the clock. Keep headroom for a packet and recover on overflow.
+    function lead(stream) {
+      return Math.min(leadTime, Math.max(0, (stream.capacity - 3) * 1000 / 60));
+    }
+
     // Worker animation frames can wait for the owning window's compositor tick.
     // Schedule decoded worker frames by media time even while the UI thread is busy.
     function scheduleFrame(stream) {
       if (!prepareImage) return requestAnimationFrame(time => renderSceneBatch(stream, time));
-      const due = stream.start
+      const now = performance.now();
+      const due = stream.start && !stream.rebase
         ? stream.start.at + (stream.frames[0].timestamp - stream.start.timestamp) / 1000
-        : performance.now();
-      return setTimeout(() => renderSceneBatch(stream, performance.now()), Math.min(250, Math.max(0, Math.ceil(due - performance.now()))));
+        : now;
+      // A resumed source can have advanced by seconds while this clock was
+      // stopped. Wake promptly instead of waiting on an obsolete timeline.
+      if (due > now + lead(stream) + 150) stream.rebase = true;
+      return setTimeout(() => renderSceneBatch(stream, performance.now()), stream.rebase ? 0 : Math.min(250, Math.max(0, Math.ceil(due - now))));
     }
 
     function renderSceneBatch(stream, now) {
@@ -2062,8 +2150,18 @@
       }
       if (stream.frames.length === 0) return;
       const next = stream.frames[0].timestamp;
-      if (!stream.start) {
-        stream.start = { at: now + (stream.resuming ? 0 : leadTime), timestamp: next };
+      if (stream.rebase) {
+        // Anchor to an actual queued frame. Leave a small amount of future
+        // video ready for normal cadence, and never queue another preroll.
+        const floor = stream.frames.at(-1).timestamp - lead(stream) * 1000;
+        while (stream.frames.length > 1 && stream.frames[0].timestamp < floor) {
+          stream.frames.shift().image.close();
+          stream.dropped++;
+        }
+        stream.rebase = false;
+        stream.start = { at: now, timestamp: stream.frames[0].timestamp };
+      } else if (!stream.start) {
+        stream.start = { at: now + (stream.resuming ? 0 : lead(stream)), timestamp: next };
       } else if (now > stream.start.at + (next - stream.start.timestamp) / 1000 + 150) {
         // After a blocked animation frame, present the freshest decoded image
         // now. Rebuffering the old queue would extend the visible stall.
@@ -2109,7 +2207,7 @@
           frames = frames.slice(firstKey);
           const next = keepFrames ? stream : { ticket, format, width, height, frames: [], rendered: 0, dropped: 0, raf: null,
             capacity: prepareImage ? Math.min(capacity, Math.max(1, Math.floor(128 * 1024 * 1024 / (width * height * 4)))) : capacity,
-            start: null, resuming, lastFrameAt: null, maxFrameGap: 0 };
+            start: null, resuming, rebase: false, lastFrameAt: null, maxFrameGap: 0 };
           if (keepFrames && stream.decoder.state !== "closed") stream.decoder.close();
           const decoder = new VideoDecoder({
             output(frame) {
@@ -2117,6 +2215,11 @@
               if (next.frames.length >= next.capacity) {
                 next.frames.shift().image.close();
                 next.dropped++;
+                if (!next.rebase && prepareImage && next.raf != null) {
+                  clearTimeout(next.raf);
+                  next.raf = null;
+                }
+                next.rebase = true;
               }
               const timestamp = frame.timestamp;
               const image = prepareImage ? prepareImage(frame, width, height) : frame;
@@ -2286,6 +2389,70 @@
     else stopSceneWorker();
   }
 
+  function studioEffects(effects) {
+    const { blur, brightness, contrast, saturation, dim, flip } = effects || {};
+    if (![[blur, 0, 24], [brightness, 25, 175], [contrast, 50, 150], [saturation, 0, 200], [dim, 0, 80], [flip, 0, 1]]
+      .every(([n, min, max]) => Number.isInteger(n) && n >= min && n <= max)) return null;
+    const filters = [];
+    if (brightness !== 100 || dim) filters.push(`brightness(${brightness / 100 * (1 - dim / 100)})`);
+    if (contrast !== 100) filters.push(`contrast(${contrast}%)`);
+    if (saturation !== 100) filters.push(`saturate(${saturation}%)`);
+    if (blur) filters.push(`blur(${blur}px)`);
+    const scale = 1 + blur / 200;
+    return {
+      filter: filters.join(" ") || "none",
+      transform: `scale(${flip ? -scale : scale}, ${scale})`,
+    };
+  }
+
+  const validFraming = (framing) => !framing || (["cover", "contain"].includes(framing.mode) &&
+    Number.isFinite(framing.zoom) && framing.zoom >= 1 && framing.zoom <= 3 &&
+    [framing.x, framing.y].every((value) => Number.isFinite(value) && value >= 0 && value <= 1));
+
+  // A paused, replaceable frame participates in the normal CSS cascade.
+  // Avoid promoting the entire shell or copying the image / live decoder.
+  let wallpaperPreview = null;
+  function cancelWallpaperPreview() {
+    wallpaperPreview?.animation.cancel();
+    wallpaperPreview = null;
+  }
+
+  function previewStudioWallpaper(value) {
+    if (value === null) { cancelWallpaperPreview(); return true; }
+    if (!value || UI_MODE !== "wallpaper-only" || !document.body || studioFocused ||
+        typeof KeyframeEffect !== "function" || typeof Animation !== "function") return false;
+    const { framing, opacity } = value;
+    const effects = studioEffects(value.effects);
+    if (!effects || !validFraming(framing) || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) return false;
+    const canvas = document.getElementById(STUDIO_SCENE_ID);
+    const layer = canvas?.hasAttribute("data-ready") ? canvas : document.getElementById(MEDIA_ID) ?? document.body;
+    const still = layer === document.body;
+    const frame = { opacity, filter: effects.filter };
+    if (framing) {
+      const { mode, zoom, x, y } = framing;
+      frame[still ? "backgroundSize" : "objectFit"] = mode;
+      frame[still ? "backgroundPosition" : "objectPosition"] = `${x * 100}% ${y * 100}%`;
+      const dx = 100 * (1 - zoom) * (x - .5);
+      const dy = 100 * (1 - zoom) * (y - .5);
+      frame.transform = `${effects.transform} translate(${dx}%, ${dy}%) scale(${zoom})`;
+    } else frame.transform = effects.transform;
+    try {
+      if (wallpaperPreview?.layer !== layer) {
+        cancelWallpaperPreview();
+        const effect = new KeyframeEffect(layer, [frame, frame],
+          { duration: 1, fill: "both", ...(still ? { pseudoElement: "::before" } : {}) });
+        if (still && effect.pseudoElement !== "::before") return false;
+        const animation = new Animation(effect, document.timeline);
+        wallpaperPreview = { layer, animation };
+        animation.currentTime = 0;
+      } else wallpaperPreview.animation.effect.setKeyframes([frame, frame]);
+      return true;
+    } catch {
+      cancelWallpaperPreview();
+      return false;
+    }
+  }
+
   const cleanup = () => {
     const state = window[STATE_KEY];
     if (state?.installToken !== installToken) return false;
@@ -2294,6 +2461,7 @@
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
     clearTitlebarGlass();
+    cancelWallpaperPreview();
     window[DISABLED_KEY] = true;
     const root = document.documentElement;
     clearStudioSceneFrame();
@@ -2340,8 +2508,8 @@
       document.removeEventListener?.("visibilitychange", state.visibilityHandler);
     }
     stopStream();
-    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-    mediaUrl = null;
+    mediaTransfer = null;
+    stagedVideo = null;
     document.getElementById(MEDIA_ID)?.remove();
     delete window[STATE_KEY];
     return true;
@@ -2497,20 +2665,13 @@
       } catch { return false; }
     },
     clearStudioSceneFrame,
+    previewStudioWallpaper,
     setStudioEffects(effects) {
-      const { blur, brightness, contrast, saturation, dim, flip } = effects || {};
-      if (![[blur, 0, 24], [brightness, 25, 175], [contrast, 50, 150], [saturation, 0, 200], [dim, 0, 80], [flip, 0, 1]]
-        .every(([n, min, max]) => Number.isInteger(n) && n >= min && n <= max)) return false;
-      const root = document.documentElement;
-      const filters = [];
-      if (brightness !== 100 || dim) filters.push(`brightness(${brightness / 100 * (1 - dim / 100)})`);
-      if (contrast !== 100) filters.push(`contrast(${contrast}%)`);
-      if (saturation !== 100) filters.push(`saturate(${saturation}%)`);
-      if (blur) filters.push(`blur(${blur}px)`);
-      setStylePropertyIfChanged(root.style, "--ds-wallpaper-filter", filters.join(" ") || "none");
-      const scale = 1 + blur / 200;
-      setStylePropertyIfChanged(root.style, "--ds-wallpaper-transform",
-        `scale(${flip ? -scale : scale}, ${scale})`);
+      const frame = studioEffects(effects);
+      if (!frame) return false;
+      const style = document.documentElement.style;
+      setStylePropertyIfChanged(style, "--ds-wallpaper-filter", frame.filter);
+      setStylePropertyIfChanged(style, "--ds-wallpaper-transform", frame.transform);
       return true;
     },
     setStudioGlass(value) {
@@ -2518,12 +2679,21 @@
           (value.titlebar !== undefined && typeof value.titlebar !== "boolean") ||
           !Number.isFinite(value.blur) || value.blur < 0 || value.blur > 24 ||
           !Number.isFinite(value.gloss) || value.gloss < 0 || value.gloss > 100) return false;
-      const next = { ...value, titlebar: value.titlebar === true };
-      if (studioGlass && Object.keys(next).every((key) => next[key] === studioGlass[key])) return true;
+      const regions = readGlassAreas(value.regions);
+      if (!regions) return false;
+      const next = { enabled: value.enabled, sidebar: value.sidebar, blur: value.blur, gloss: value.gloss,
+        titlebar: value.titlebar === true, regions };
+      if (studioGlass && JSON.stringify(studioGlass) === JSON.stringify(next)) return true;
+      const root = document.documentElement;
+      const before = root.getAttribute("data-dream-studio-titlebar-glass");
       studioGlass = next;
-      paintStudioGlass(document.documentElement);
-      syncTitlebarGlass();
-      titlebarGlass?.paint();
+      paintStudioGlass(root);
+      // Blur, highlight and opacity never move the join. Geometry is otherwise
+      // maintained by the existing resize and application zoom observers.
+      if (root.getAttribute("data-dream-studio-titlebar-glass") !== before) {
+        if (titlebarGlass) titlebarGlass.paint();
+        else syncTitlebarGlass();
+      }
       return true;
     },
     setStudioPaletteMode(mode) {
@@ -2539,20 +2709,19 @@
           (transparency !== null && (!Number.isFinite(transparency) || transparency < 0 || transparency > 100))) {
         return false;
       }
-      if (framing && (!["cover", "contain"].includes(framing.mode) ||
-          !Number.isFinite(framing.zoom) || framing.zoom < 1 || framing.zoom > 3 ||
-          ![framing.x, framing.y].every((value) => Number.isFinite(value) && value >= 0 && value <= 1))) {
-        return false;
-      }
+      if (!validFraming(framing)) return false;
+      const alphaChanged = panelTransparency !== transparency;
+      const frameChanged = JSON.stringify(wallpaperFraming) !== JSON.stringify(framing);
+      const revealChanged = videoConfig.wallpaperReveal !== opacity;
       wallpaperFraming = framing;
       panelTransparency = transparency;
       videoConfig.wallpaperReveal = opacity;
       pauseSceneIfHidden();
       const root = document.documentElement;
       if (preview) {
-        paintWallpaperReveal(root);
-        applyTheme(root, resolvedShell());
-        applyArtMetadata(root);
+        if (revealChanged) paintWallpaperReveal(root);
+        if (alphaChanged) applyTheme(root, resolvedShell());
+        if (frameChanged) applyArtMetadata(root);
       } else {
         window[STATE_KEY].config.wallpaperReveal = opacity;
         applyRootState(root);

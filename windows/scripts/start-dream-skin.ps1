@@ -11,6 +11,11 @@ param(
   [int]$TaskbarWatcherFor,
   [guid]$UpdateAttempt,
   [guid]$UpdateFromBrowser,
+  [int]$ReplaceCodexPid,
+  [long]$ReplaceCodexStartedTicks,
+  [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
+  [string]$ResumeThreadId,
+  [ValidatePattern('^[A-F0-9]{96}$')][string]$ResumeSelection,
   [string]$SavedThemeDirectory,
   [ValidatePattern('^[a-f0-9]{32}$')][string]$ResultToken
 )
@@ -18,6 +23,21 @@ param(
 $ErrorActionPreference = 'Stop'
 $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 $ProfilePathExplicit = $PSBoundParameters.ContainsKey('ProfilePath') -and [bool]$ProfilePath
+$replacementRequested = $PSBoundParameters.ContainsKey('ReplaceCodexPid') -or $PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks')
+if ($replacementRequested -and (!$PSBoundParameters.ContainsKey('ReplaceCodexPid') -or
+    !$PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks') -or $ReplaceCodexPid -le 0 -or $ReplaceCodexStartedTicks -le 0)) {
+  throw 'Authorized replacement requires both a process ID and its creation time.'
+}
+if ($ResumeSelection -and (!$replacementRequested -or $ResumeThreadId)) {
+  throw 'Automatic selection requires a confirmed replacement without a manual link.'
+}
+if ($ResumeThreadId -and (!$replacementRequested -or [guid]$ResumeThreadId -eq [guid]::Empty)) {
+  throw 'A thread link requires an authorized replacement and a nonempty GUID.'
+}
+if ($replacementRequested -and ($RestartExisting -or $PromptRestart -or $ExistingManagedSessionOnly -or
+    $ForegroundInjector -or $UpdateAttempt -or $UpdateFromBrowser -or $TaskbarWatcherFor -or $SavedThemeDirectory)) {
+  throw 'Authorized replacement cannot be combined with another startup operation.'
+}
 $Injector = Join-Path $PSScriptRoot 'injector.mjs'
 . (Join-Path $PSScriptRoot 'common-windows.ps1')
 . (Join-Path $PSScriptRoot 'theme-windows.ps1')
@@ -220,6 +240,13 @@ try {
   if ($RestartExisting -and $debugReady) {
     throw 'A managed Codex session is already active. Stop it explicitly before requesting a new session.'
   }
+  if ($replacementRequested) {
+    if ($debugReady) { throw 'An existing managed Codex session cannot be replaced.' }
+    if ($PortExplicit -and -not (Test-DreamSkinPortAvailable -Port $Port)) {
+      throw 'The requested debugging port is unavailable. Codex was not closed.'
+    }
+    Request-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
+  }
   if (-not $debugReady) {
     foreach ($registeredCodex in @(Get-DreamSkinRegisteredCodexInstalls)) {
       $running = @(Get-DreamSkinCodexProcesses -Codex $registeredCodex)
@@ -285,6 +312,12 @@ try {
       }
       $arguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$Port")
       $arguments += "--user-data-dir=$ProfilePath"
+      if ($ResumeThreadId) { $arguments += "codex://threads/$($ResumeThreadId.ToLowerInvariant())" }
+      if ($replacementRequested) {
+        if (@(Get-DreamSkinReplacementProcesses -Registered @(Get-DreamSkinRegisteredCodexInstalls)).Count -gt 0) {
+          throw 'Another Codex process appeared before launch. The replacement was not started.'
+        }
+      }
       $debugLaunchAttempted = $true
       $startFailureCategory = 'cdp-launch-failed'
       $debugProcessId = Start-DreamSkinCodexDirect -Codex $codex -Arguments $arguments
@@ -583,6 +616,16 @@ try {
       }
     }
     throw $startupError
+  }
+
+  if ($replacementRequested -and $ResumeSelection) {
+    # Navigation is best-effort. Failure must not roll back a good startup.
+    try {
+      $resume = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
+        (Join-Path (Split-Path -Parent $Injector) 'studio-session.mjs'), 'resume-selection', "$Port",
+        $cdpIdentity.BrowserId, $ResumeSelection) -DiscardStderr
+      if ($resume.ExitCode -eq 0 -and $resume.Output -contains 'selected') { Write-Output 'studio-selection-restored' }
+    } catch { Write-Verbose 'Selection could not be restored.' }
   }
 
   Write-Host "Codex 动态壁纸已激活，验证回环端口 $Port。"

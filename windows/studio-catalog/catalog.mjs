@@ -110,12 +110,13 @@ async function projectRecord(directory, source) {
       }
     }
     const type = project.type === 'image' ? (slides.length > 1 ? 'slideshow' : 'picture') : project.type;
-    const id = stableId(source, await realpath(directory));
+    const resolved = await realpath(directory);
+    const id = stableId(source, resolved);
     return {
       public: { id, title: project.title, type, source,
         rating: typeof metadata.contentrating === 'string' ? metadata.contentrating.toLowerCase().slice(0, 20) : null,
         candidates: candidates(type, Boolean(main), Boolean(preview), Boolean(embeddedVideo)), slideCount: slides.length, slideIntervalMs: project.slideIntervalMs },
-      private: { directory: await realpath(directory), main, preview, slides, embeddedVideo },
+      private: { directory: resolved, main, preview, slides, embeddedVideo },
     };
   } catch { return null; }
 }
@@ -149,14 +150,31 @@ async function hiddenNames(root) {
   } catch { return new Set(); }
 }
 
+// Overlap independent filesystem requests without creating a task or opening
+// handles for every wallpaper. Preserve discovery order for ties and playlists.
+export async function mapCatalogItems(rows, read) {
+  const output = new Array(rows.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < rows.length) {
+      const index = cursor++;
+      output[index] = await read(rows[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker));
+  return output;
+}
+
 async function enumerateRoot(root, source, records) {
   let entries;
   try { entries = await readdir(root, { withFileTypes: true }); } catch { return; }
   const hidden = await hiddenNames(root);
-  for (const entry of entries) {
-    if (hidden.has(entry.name) || entry.isSymbolicLink()) continue;
+  const found = await mapCatalogItems(entries, (entry) => {
+    if (hidden.has(entry.name) || entry.isSymbolicLink()) return null;
     const path = join(root, entry.name);
-    const record = entry.isDirectory() ? await projectRecord(path, source) : source === 'custom' ? await fileRecord(path, source) : null;
+    return entry.isDirectory() ? projectRecord(path, source) : source === 'custom' ? fileRecord(path, source) : null;
+  });
+  for (const record of found) {
     if (record) records.set(record.public.id, record);
   }
 }

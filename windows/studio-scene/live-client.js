@@ -96,6 +96,31 @@ async function encoderChoices(width, height) {
   return choices;
 }
 
+// A scene can finish loading before its first video texture arrives. A
+// tiny JPEG can be a clear color. Probe just those frames, once per host,
+// and bound the wait so intentional flat backgrounds still open.
+async function firstSceneFrame(source, quality) {
+  const first = await canvasBlob(source, quality);
+  if (!first || first.size > 1200 + source.width * source.height / 56 || abort.signal.aborted) return first;
+  try {
+    const probe = new OffscreenCanvas(24, 14).getContext("2d", { willReadFrequently: true });
+    if (!probe) return first;
+    const start = performance.now();
+    for (let attempt = 0; attempt < 12 && !abort.signal.aborted; attempt++) {
+      probe.drawImage(source, 0, 0, 24, 14);
+      const pixels = probe.getImageData(0, 0, 24, 14).data;
+      for (let p = 4; p < pixels.length; p += 4) {
+        if (Math.abs(pixels[p] - pixels[0]) > 3 || Math.abs(pixels[p + 1] - pixels[1]) > 3 ||
+            Math.abs(pixels[p + 2] - pixels[2]) > 3) return (await canvasBlob(source, quality)) ?? first;
+      }
+      if (performance.now() - start >= 760) break;
+      await sleep(60);
+      await new Promise(requestAnimationFrame);
+    }
+  } catch { /* A browser without a readable probe can still display its JPEG. */ }
+  return first;
+}
+
 async function run() {
   const width = Number(root.dataset.width);
   const height = Number(root.dataset.height);
@@ -105,8 +130,24 @@ async function run() {
   await new Promise(requestAnimationFrame);
   const source = scene.canvas;
   if (!source?.width || !source.height) return;
+  if (root.dataset.inspector === "1") {
+    // Studio alone requests this small, muted preview. One frame may be
+    // in flight. The wallpaper's encoder and playback settings stay separate.
+    scene.setFps(15);
+    let initial = true;
+    try {
+      while (!abort.signal.aborted) {
+        const start = performance.now();
+        const frame = await (initial ? firstSceneFrame(source, .88) : canvasBlob(source, .88));
+        initial = false;
+        if (!frame || frame.size > 1_500_000 || !(await submit("./poster", frame, "image/jpeg")).ok) break;
+        await sleep(Math.max(0, 1000 / 15 - (performance.now() - start)));
+      }
+    } finally { scene.pause(); }
+    return;
+  }
   for (const quality of [.93, .82, .7]) {
-    const poster = await canvasBlob(source, quality);
+    const poster = await (quality === .93 ? firstSceneFrame(source, quality) : canvasBlob(source, quality));
     if (poster && poster.size <= 1_500_000) {
       if (!(await submit("./poster", poster, "image/jpeg")).ok) return;
       break;

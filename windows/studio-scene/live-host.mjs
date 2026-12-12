@@ -11,12 +11,17 @@ import { readScenePatch } from "./scene-audio-templates.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [sceneFile, output, renderWidth = "2560", renderHeight = "1440"] = process.argv.slice(2);
+// Inspector mode is opt-in for an owned child process. Frames travel on
+// its bounded stdout pipe. It never publishes a wallpaper, file or ticket.
+const inspector = process.argv[6] === "--inspect-scene" && process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1";
 const width = Number(renderWidth);
 const height = Number(renderHeight);
 if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2 ||
     width < 2 || width > 2560 || height < 2 || height > 2560 || width * height > 2560 * 1440) {
   throw Error("Invalid scene resolution");
 }
+if (inspector && (width > 1280 || height > 1280 || width * height > 1280 * 720))
+  throw Error("Invalid inspector resolution");
 if (!sceneFile || !output || !path.isAbsolute(sceneFile) || !path.isAbsolute(output) ||
     path.extname(sceneFile).toLowerCase() !== ".pkg" || path.relative(output, await realpath(output))) {
   throw Error("Invalid scene session paths");
@@ -33,19 +38,25 @@ if (!sceneInfo.isFile() || sceneInfo.dev !== pkg.dev || sceneInfo.ino !== pkg.in
   throw Error("Scene package changed during opening");
 }
 const scenePatch = await readScenePatch(sceneHandle).catch(() => null);
-const engineInfo = await lstat(engine);
-if (!engineInfo.isFile() || engineInfo.size !== 1122847) throw Error("Scene engine integrity check failed");
-const engineBytes = await readFile(engine);
-if (createHash("sha256").update(engineBytes).digest("hex") !==
+// Keep a single verified bundle. Patching the ASCII hook in bytes avoids
+// keeping both the original and a UTF-16 copy alive for the whole session.
+async function readEngineWithClock() {
+  const info = await lstat(engine);
+  if (!info.isFile() || info.size !== 1122847) throw Error("Scene engine integrity check failed");
+  const bytes = await readFile(engine);
+  if (createHash("sha256").update(bytes).digest("hex") !==
       "469e79fb50ba2991ce1e26af967ccffb797c8937fa927fce148e9340dae85d43") throw Error("Scene engine integrity check failed");
-// WebWallGL 3.1.1's verified bundle has one text sandbox factory. The hook
-// supplies a host-owned clock in scripts-off mode and retains that mode's
-// existing rejection for every other author script.
-const textFactory = "Be=>ln(Be,Q.textScriptProps,pe())";
-const engineSource = engineBytes.toString("utf8");
-if (engineSource.split(textFactory).length !== 2) throw Error("Scene engine text hook changed");
-const engineWithClock = engineSource.replace(textFactory,
-  "Be=>(cn&&globalThis.createStudioClock?.(Be,Q,Ke))||ln(Be,Q.textScriptProps,pe())");
+  // The verified 3.1.1 hook retains scripts-off rejection for every other author script.
+  const factory = "Be=>ln(Be,Q.textScriptProps,pe())";
+  const index = bytes.indexOf(factory);
+  if (index < 0 || bytes.indexOf(factory, index + 1) >= 0) throw Error("Scene engine text hook changed");
+  return Buffer.concat([
+    bytes.subarray(0, index),
+    Buffer.from("Be=>(cn&&globalThis.createStudioClock?.(Be,Q,Ke))||ln(Be,Q.textScriptProps,pe())"),
+    bytes.subarray(index + factory.length),
+  ]);
+}
+const engineWithClock = await readEngineWithClock();
 
 const browsers = [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"]].filter(Boolean)
   .flatMap((root) => ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"].map(name => path.join(root, name)));
@@ -90,8 +101,24 @@ async function publish(request, response, isPoster) {
       if (size > limit) { response.writeHead(413).end(); return; }
       chunks.push(chunk);
     }
-    const body = Buffer.concat(chunks);
-    if (isPoster) {
+    // Ordinary packets fit in one read. Forward that buffer directly and
+    // release any split chunks before waiting on a pipe or the filesystem.
+    const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
+    chunks.length = 0;
+    if (inspector) {
+      if (!isPoster || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
+          body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
+        response.writeHead(400).end(); return;
+      }
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(size);
+      // Waiting for the consumer prevents queuing old frames during a drag.
+      await new Promise((resolve, reject) => {
+        process.stdout.write(header);
+        process.stdout.write(body, error => error ? reject(error) : resolve());
+      });
+      first = false;
+    } else if (isPoster) {
       if (!first || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
           body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
         response.writeHead(400).end(); return;
@@ -147,6 +174,12 @@ function validPacket(packet) {
   return true;
 }
 
+const routes = new Map([
+  [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
+  [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
+  [token + "/engine.js", ["text/javascript", engineWithClock]],
+]);
+
 const server = createServer(async (request, response) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -173,11 +206,6 @@ const server = createServer(async (request, response) => {
       } else response.writeHead(202).end();
       return;
     }
-    const routes = new Map([
-      [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
-      [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
-      [token + "/engine.js", ["text/javascript", engineWithClock]],
-    ]);
     if (routes.has(url.pathname)) {
       const [type, body] = routes.get(url.pathname);
       response.writeHead(200, { "Content-Type": type }).end(body); return;
@@ -219,13 +247,15 @@ server.requestTimeout = 5000;
 await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const child = spawn(browser, [
-  "--headless=new",
+  // One local document per disposable profile. Avoid the extra browser
+  // window and spare renderers. Chromium still isolates sites and workers.
+  "--headless=new", "--disable-default-apps", "--no-default-browser-check", "--renderer-process-limit=2",
   "--no-first-run", "--disable-background-networking", "--disable-sync", "--disable-component-update",
   "--disable-extensions", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   `--proxy-server=${origin}`, "--proxy-bypass-list=<-loopback>",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
   `--user-data-dir=${path.join(output, "profile")}`, `--window-size=${width},${height}`,
-  "--enable-gpu", "--enable-unsafe-swiftshader", origin + token + "/",
+  "--enable-gpu", "--enable-unsafe-swiftshader", "--app=" + origin + token + "/",
 ], { windowsHide: true, stdio: "ignore" });
 let closed = false;
 function close() {
@@ -241,6 +271,7 @@ function close() {
 const watch = setInterval(() => {
   if (Date.now() - lastContact > (first ? 18000 : 6000)) close();
 }, 1000);
+if (inspector) process.stdout.once("error", close);
 child.once("error", close);
 child.once("exit", close);
 if (process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1") {

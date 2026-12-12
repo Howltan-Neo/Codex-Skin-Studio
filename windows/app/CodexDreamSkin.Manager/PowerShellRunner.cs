@@ -116,6 +116,10 @@ internal sealed class PowerShellRunner
       startInfo.ArgumentList.Add(argument);
     }
 
+    // A manager launched from PowerShell 7 can inherit a path containing an
+    // incompatible Utility module. All commands here run in inbox Windows
+    // PowerShell 5.1 and only require its own modules (including Get-FileHash).
+    startInfo.Environment["PSModulePath"] = Path.Combine(Path.GetDirectoryName(_powershellPath)!, "Modules");
     var nodeDirectory = Path.GetDirectoryName(_runtime.NodePath)!;
     startInfo.Environment["PATH"] = nodeDirectory + Path.PathSeparator +
       (startInfo.Environment.TryGetValue("PATH", out var path) ? path : Environment.GetEnvironmentVariable("PATH"));
@@ -154,7 +158,14 @@ internal sealed class PowerShellRunner
         await commitWait.ConfigureAwait(false);
         timeoutCts.Token.ThrowIfCancellationRequested();
         timeoutCts.CancelAfter(timeoutMilliseconds);
-        await process.StandardInput.WriteLineAsync("studio-scene-ready").ConfigureAwait(false);
+        var signal = "studio-scene-ready";
+        if (readyToCommit is Task<WallpaperFraming?> framed && framed.Result is { } requested)
+        {
+          var crop = requested.Normalize();
+          signal = FormattableString.Invariant(
+            $"studio-scene-ready|{crop.Mode}|{crop.Zoom:0.#################}|{crop.X:0.#################}|{crop.Y:0.#################}");
+        }
+        await process.StandardInput.WriteLineAsync(signal).ConfigureAwait(false);
         process.StandardInput.Close();
       }
       await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);

@@ -50,6 +50,12 @@ internal sealed class SingleInstance : IDisposable
 
     public bool TakeActivationRequest() => activation.WaitOne(0);
 
+    // Waiting on the existing auto-reset event costs no timer wakeups. A
+    // launch that precedes window creation is remembered by the event.
+    internal RegisteredWaitHandle Listen(Action activate) =>
+        ThreadPool.RegisterWaitForSingleObject(activation, static (state, _) => ((Action)state!)(),
+            activate, Timeout.Infinite, executeOnlyOnce: false);
+
     public void Dispose()
     {
         if (IsPrimary) mutex.ReleaseMutex();

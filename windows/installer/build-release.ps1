@@ -312,7 +312,19 @@ try {
       }
     } finally { $managerCheck.Dispose() }
   } finally {
-    [IO.Directory]::Move($testEngine, $payloadRoot)
+    # Windows can retain the executable image very briefly after WaitForExit.
+    # Retry only the same rename while the source still exists and the target
+    # is absent. Never replace an unexpected directory or skip the self-test.
+    for ($attempt = 0; ; $attempt++) {
+      try {
+        [IO.Directory]::Move($testEngine, $payloadRoot)
+        break
+      } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+        if ($attempt -ge 20 -or -not [IO.Directory]::Exists($testEngine) -or
+            (Test-Path -LiteralPath $payloadRoot)) { throw }
+        Start-Sleep -Milliseconds 150
+      }
+    }
   }
 
   $expectedPayloadFiles = @(

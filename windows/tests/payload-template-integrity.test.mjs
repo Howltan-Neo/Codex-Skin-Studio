@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { loadPayload } from "../scripts/injector.mjs";
+import { loadPayload, loadTheme } from "../scripts/injector.mjs";
 
 // Regression for the payload template substitution bug.
 //
@@ -250,4 +250,32 @@ test("the payload build refuses to emit a corrupted script", async () => {
     /not parseable JavaScript/,
     "A $'-corrupted payload must be caught by the parse assertion.",
   );
+});
+
+
+test("a detached wallpaper literal round-trips without keeping source buffers or splicing user text", async () => {
+  const themeDir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-art-literal-"));
+  try {
+    const bytes = await fs.readFile(path.join(assetsDir, "blank.png"));
+    await fs.writeFile(path.join(themeDir, "wall.png"), bytes);
+    await fs.writeFile(path.join(themeDir, "theme.json"), JSON.stringify({
+      schemaVersion: 1, id: "image-literal", image: "wall.png", name: "图像 $& · $1", appearance: "auto",
+    }));
+    const input = await loadTheme(themeDir);
+    const loaded = await loadPayload(themeDir, input);
+    input.imageBytes.fill(0);
+    const first = loaded.payload;
+    assert.equal(first, loaded.payload);
+    assertIntactPayload(first, "image literal");
+    const restored = extractPayloadArguments(first);
+    assert.equal(restored.artDataUrl, "data:image/png;base64," + bytes.toString("base64"));
+    assert.equal(restored.artDataUrl, loaded.artDataUrl);
+    assert.equal(restored.themeConfig.name, "图像 $& · $1");
+    assert.equal("imageBytes" in loaded || "mediaBytes" in loaded, false);
+    await assert.rejects(loadPayload(themeDir, { ...input, artMime: 'image/png";throw 1;//' }), /Invalid wallpaper/);
+    input.theme.name = "__DREAM_SKIN_ART_JSON__";
+    await assert.rejects(loadPayload(themeDir, input), /placeholder/i);
+  } finally {
+    await fs.rm(themeDir, { recursive: true, force: true });
+  }
 });

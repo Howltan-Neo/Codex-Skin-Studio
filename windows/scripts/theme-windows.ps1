@@ -1360,10 +1360,6 @@ function New-DreamSkinPerformanceProxy {
     [Parameter(Mandatory = $true)][object]$Reference,
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio')
   )
-  $dimensions = Get-DreamSkinVideoDimensions -Path $Reference.MediaPath
-  if ($null -eq $dimensions -or ($dimensions.Width -le 1920 -and $dimensions.Height -le 1080)) {
-    return $null
-  }
   $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $paths.Root -Root $paths.Root
   Ensure-DreamSkinManagedDirectory -Path $paths.MediaCache -Root $paths.Root
@@ -1377,6 +1373,13 @@ function New-DreamSkinPerformanceProxy {
       }
     } catch {}
     Remove-Item -LiteralPath $proxyPath -Force -ErrorAction SilentlyContinue
+  }
+
+  # An existing, verified proxy is keyed by Workshop ID, size and modification
+  # time. Only ask the Windows shell for dimensions on a cache miss.
+  $dimensions = Get-DreamSkinVideoDimensions -Path $Reference.MediaPath
+  if ($null -eq $dimensions -or ($dimensions.Width -le 1920 -and $dimensions.Height -le 1080)) {
+    return $null
   }
 
   $partialPath = Join-Path $paths.MediaCache ('.' + $cacheName + '.' + [guid]::NewGuid().ToString('N') + '.partial.mp4')
@@ -1414,6 +1417,7 @@ function New-DreamSkinPerformanceProxy {
 
 function Set-DreamSkinActiveWallpaperEngineTheme {
   param(
+    [switch]$SynchronizeCommit,
     [string]$ProjectDirectory,
     [string]$MediaPath,
     [AllowNull()][object]$Theme,
@@ -1438,8 +1442,6 @@ function Set-DreamSkinActiveWallpaperEngineTheme {
   $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $paths.Root -Root $paths.Root
   Ensure-DreamSkinManagedDirectory -Path $paths.Active -Root $paths.Root
-  $oldImage = $null
-  try { $oldImage = (Read-DreamSkinTheme -ThemeDirectory $paths.Active).ImagePath } catch {}
   if ($null -eq $Theme) {
     $Theme = [pscustomobject]@{
       schemaVersion = 1
@@ -1454,11 +1456,18 @@ function Set-DreamSkinActiveWallpaperEngineTheme {
   if (-not (Test-DreamSkinThemeSchemaV1 -Theme $Theme)) {
     throw 'Theme schemaVersion must equal 1.'
   }
+  $source = Get-Item -LiteralPath $reference.MediaPath -Force -ErrorAction Stop
+  $originalLength = $source.Length
+  $originalTime = $source.LastWriteTimeUtc.Ticks
+  $expectedProxy = '{0}-{1}-{2}-1080p.mp4' -f $reference.WorkshopId, $originalLength, $originalTime
   $performanceProxy = $null
   try {
     $existingProxy = Resolve-DreamSkinPerformanceProxy -ThemeDirectory $paths.Active -Theme $Theme
-    if ($existingProxy -and [System.IO.Path]::GetFileName($existingProxy).StartsWith(
-      "$($reference.WorkshopId)-", [System.StringComparison]::OrdinalIgnoreCase)) {
+    # Saved themes may point at a verified, explicitly named proxy. Enforce
+    # source stamps on generated cache names, retaining named legacy copies.
+    $proxyName = [IO.Path]::GetFileName($existingProxy)
+    if ($existingProxy -and $proxyName.StartsWith("$($reference.WorkshopId)-", [StringComparison]::OrdinalIgnoreCase) -and
+        ($proxyName -notmatch '^\d+-\d+-\d+-1080p\.mp4$' -or $proxyName -ieq $expectedProxy)) {
       $performanceProxy = [pscustomobject]@{
         Path = $existingProxy
         RelativePath = "$($Theme.media.proxy)"
@@ -1466,7 +1475,7 @@ function Set-DreamSkinActiveWallpaperEngineTheme {
     }
   } catch {}
   try {
-    if ($null -eq $performanceProxy -and (Get-Item -LiteralPath $reference.MediaPath).Length -le $script:DreamSkinMaxVideoBytes) {
+    if ($null -eq $performanceProxy -and $originalLength -le $script:DreamSkinMaxVideoBytes) {
       $performanceProxy = New-DreamSkinPerformanceProxy -Reference $reference -StateRoot $StateRoot
     }
   } catch {
@@ -1496,16 +1505,41 @@ function Set-DreamSkinActiveWallpaperEngineTheme {
   if (-not $Theme.palette) {
     $Theme | Add-Member -NotePropertyName palette -NotePropertyValue ([pscustomobject]@{}) -Force
   }
-  $useSavedFraming = [bool]$FramingIdentity
-  if (-not $FramingIdentity) { $FramingIdentity = Get-DreamSkinWallpaperFramingIdentity -MediaPath $reference.MediaPath }
-  Set-DreamSkinWallpaperSelectionFraming -Theme $Theme -Paths $paths -Identity $FramingIdentity `
-    -Framing $WallpaperFraming -KeepThemeFraming:$useSavedFraming
-  Save-DreamSkinPreviousWallpaperFraming -Paths $paths -Theme $Theme
-  Write-DreamSkinSelectedTheme -Paths $paths -Theme $Theme
-  if ($oldImage -and (Test-DreamSkinThemePathWithin -Path $oldImage -Root $paths.Active)) {
-    Remove-Item -LiteralPath $oldImage -Force -ErrorAction SilentlyContinue
+  # Never hold the cross-process selection lock during video transcoding.
+  # A concurrent setting must commit entirely before or after the switch.
+  $readLease = $null
+  $operationLock = if ($SynchronizeCommit) { Enter-DreamSkinOperationLock -TimeoutMilliseconds 3000 }
+  try {
+    # Steam can update or unsubscribe while the proxy is being prepared.
+    # Re-validate the reference and keep the original stable through commit.
+    try {
+      Assert-DreamSkinNoReparseComponents -Path $reference.MediaPath
+      $readLease = [IO.File]::Open($reference.MediaPath, 'Open', 'Read', 'Read')
+      $currentReference = Get-DreamSkinWallpaperEngineReference -Theme $Theme
+      if ($null -eq $currentReference -or $currentReference.MediaPath -ine $reference.MediaPath -or
+          $readLease.Length -ne $originalLength -or
+          [IO.File]::GetLastWriteTimeUtc($reference.MediaPath).Ticks -ne $originalTime) {
+        throw 'Workshop source changed.'
+      }
+    } catch {
+      throw '工坊视频已更改或暂时不可用，已保留当前壁纸。请刷新后重试。'
+    }
+    $oldImage = $null
+    try { $oldImage = (Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata).ImagePath } catch {}
+    $useSavedFraming = [bool]$FramingIdentity
+    if (-not $FramingIdentity) { $FramingIdentity = Get-DreamSkinWallpaperFramingIdentity -MediaPath $reference.MediaPath }
+    Set-DreamSkinWallpaperSelectionFraming -Theme $Theme -Paths $paths -Identity $FramingIdentity `
+      -Framing $WallpaperFraming -KeepThemeFraming:$useSavedFraming
+    Save-DreamSkinPreviousWallpaperFraming -Paths $paths -Theme $Theme
+    Write-DreamSkinSelectedTheme -Paths $paths -Theme $Theme
+    if ($oldImage -and (Test-DreamSkinThemePathWithin -Path $oldImage -Root $paths.Active)) {
+      Remove-Item -LiteralPath $oldImage -Force -ErrorAction SilentlyContinue
+    }
+    return Read-DreamSkinTheme -ThemeDirectory $paths.Active
+  } finally {
+    try { if ($null -ne $readLease) { $readLease.Dispose() } }
+    finally { if ($null -ne $operationLock) { Exit-DreamSkinOperationLock $operationLock } }
   }
-  return Read-DreamSkinTheme -ThemeDirectory $paths.Active
 }
 
 function Get-DreamSkinSceneProjectFromPath {
@@ -1563,6 +1597,8 @@ function Set-DreamSkinActiveSceneStreamTheme {
     [string]$Name,
     [object]$LoadedTheme,
     [string]$SafeCssPath,
+    [switch]$SynchronizeCommit,
+    [switch]$RefreshActiveScene,
     [string]$FramingIdentity,
     [AllowNull()][object]$WallpaperFraming,
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio')
@@ -1589,6 +1625,11 @@ function Set-DreamSkinActiveSceneStreamTheme {
   }
   $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $paths.Active -Root $paths.Root
+  $expectedImage = $null
+  if ($RefreshActiveScene) {
+    if (-not $LoadedTheme.ImagePath) { throw 'Scene refresh requires the active image identity.' }
+    $expectedImage = $LoadedTheme.ImagePath
+  }
   if ($null -ne $LoadedTheme) {
     $theme = $LoadedTheme.Theme | ConvertTo-Json -Depth 8 | ConvertFrom-Json
     $opacity = Get-DreamSkinThemeMediaOpacity -Theme $theme
@@ -1603,12 +1644,6 @@ function Set-DreamSkinActiveSceneStreamTheme {
       media = [pscustomobject]@{ playbackRate = 1 }
     }
     $opacity = 1
-    try {
-      $current = Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata
-      if ($current.MediaType -ceq 'scene') {
-        $opacity = Get-DreamSkinThemeMediaOpacity -Theme $current.Theme
-      }
-    } catch {}
   }
   $theme.media = [pscustomobject]@{
     type = 'scene'
@@ -1622,6 +1657,7 @@ function Set-DreamSkinActiveSceneStreamTheme {
   if ($null -ne $LoadedTheme -and (Get-DreamSkinMediaType -Path $LoadedTheme.ImagePath) -ceq 'image') {
     $previewPath = $LoadedTheme.ImagePath
     return Set-DreamSkinActiveTheme -ImagePath $previewPath -Theme $theme -SceneStream `
+      -SynchronizeCommit:$SynchronizeCommit -ExpectedActiveImage $expectedImage `
       -SafeCssPath $SafeCssPath -StateRoot $StateRoot -FramingIdentity $FramingIdentity `
       -WallpaperFraming $WallpaperFraming -KeepThemeFraming:($null -ne $LoadedTheme)
   }
@@ -1654,6 +1690,7 @@ function Set-DreamSkinActiveSceneStreamTheme {
   }
   try {
     return Set-DreamSkinActiveTheme -ImagePath $previewPath -Theme $theme -SceneStream `
+      -SynchronizeCommit:$SynchronizeCommit -ExpectedActiveImage $expectedImage `
       -SafeCssPath $SafeCssPath -StateRoot $StateRoot -FramingIdentity $FramingIdentity `
       -WallpaperFraming $WallpaperFraming -KeepThemeFraming:($null -ne $LoadedTheme)
   } finally {
@@ -1668,6 +1705,9 @@ function Set-DreamSkinActiveTheme {
     [string]$Name,
     [AllowNull()][string]$SafeCssPath,
     [switch]$SceneStream,
+    [switch]$SynchronizeCommit,
+    [switch]$InheritActiveTheme,
+    [string]$ExpectedActiveImage,
     [string]$FramingIdentity,
     [AllowNull()][object]$WallpaperFraming,
     [switch]$KeepThemeFraming,
@@ -1685,30 +1725,13 @@ function Set-DreamSkinActiveTheme {
     throw 'An active Scene requires a preview and a fresh loopback H.264 stream.'
   }
   $extension = [System.IO.Path]::GetExtension($source).ToLowerInvariant()
-  $oldImage = $null
-  try { $oldImage = (Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata).ImagePath } catch {}
-  if ($null -eq $Theme) {
-    $Theme = [pscustomobject]@{
-      schemaVersion = 1
-      id = 'custom'
-      name = '自定义主题'
-      appearance = 'none'
-      art = [pscustomobject]@{ focusX = $null; focusY = $null; safeArea = 'auto'; taskMode = 'auto' }
-      media = [pscustomobject]@{ type = $mediaType; playbackRate = 1; opacity = 1 }
-    }
-  }
-  if (-not (Test-DreamSkinThemeSchemaV1 -Theme $Theme)) {
-    throw 'Theme schemaVersion must equal 1.'
-  }
-  if ($FramingIdentity) {
-    Set-DreamSkinWallpaperSelectionFraming -Theme $Theme -Paths $paths -Identity $FramingIdentity `
-      -Framing $WallpaperFraming -KeepThemeFraming:$KeepThemeFraming
-  }
-  Save-DreamSkinPreviousWallpaperFraming -Paths $paths -Theme $Theme
   $imageName = New-DreamSkinThemeImageName -Extension $extension
   $target = Join-Path $paths.Active $imageName
   $temporary = Join-Path $paths.Active ('.dream-tmp-' + [guid]::NewGuid().ToString('N') + $extension)
-  $temporaryCss = $null
+  $temporaryCss = $temporaryArchive = $operationLock = $null
+  $installedImage = $installedArchive = $committed = $false
+  $installedCss = $false
+  $backupCss = $null
   try {
     if ($SafeCssPath) {
       $safeCssSource = [System.IO.Path]::GetFullPath($SafeCssPath)
@@ -1730,7 +1753,55 @@ function Set-DreamSkinActiveTheme {
     } else {
       $null = Assert-DreamSkinMediaFile -Path $temporary
     }
-    Move-Item -LiteralPath $temporary -Destination $target -Force
+    if (-not $SceneStream) {
+      $imageArchive = Join-Path $paths.Images $imageName
+      $temporaryArchive = Join-Path $paths.Images ('.dream-tmp-' + [guid]::NewGuid().ToString('N') + $extension)
+      Assert-DreamSkinNoReparseComponents -Path $temporaryArchive
+      Copy-Item -LiteralPath $temporary -Destination $temporaryArchive -ErrorAction Stop
+      Assert-DreamSkinNoReparseComponents -Path $temporaryArchive
+    }
+
+    # No media copy, codec, or stream probe holds the manager operation mutex.
+    # Only now read the latest selected theme and its saved appearance.
+    if ($SynchronizeCommit) { $operationLock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 3000 }
+    $current = $null
+    try { $current = Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata } catch {}
+    $oldImage = $current.ImagePath
+    if ($InheritActiveTheme) { $Theme = $current.Theme }
+    if ($ExpectedActiveImage) {
+      if (-not $current -or $oldImage -ine $ExpectedActiveImage -or $current.Theme.id -cne $Theme.id -or
+          (Get-DreamSkinSceneThemeProject -LoadedTheme $current).MediaPath -ine $Theme.media.scenePath) {
+        throw '壁纸已切换，已取消旧场景的重新连接。'
+      }
+      # A stream renewal changes its endpoint, never current user settings.
+      $live = $Theme.media
+      $Theme = $current.Theme
+      $live.opacity = Get-DreamSkinThemeMediaOpacity -Theme $Theme
+      if ($Theme.media.playbackRate) { $live.playbackRate = $Theme.media.playbackRate }
+      $Theme | Add-Member -NotePropertyName media -NotePropertyValue $live -Force
+    } elseif ($SceneStream -and -not $KeepThemeFraming -and $current.MediaType -ceq 'scene') {
+      $Theme.media.opacity = Get-DreamSkinThemeMediaOpacity -Theme $current.Theme
+    }
+    if ($null -eq $Theme) {
+      $Theme = [pscustomobject]@{
+        schemaVersion = 1
+        id = 'custom'
+        name = '自定义主题'
+        appearance = 'none'
+        art = [pscustomobject]@{ focusX = $null; focusY = $null; safeArea = 'auto'; taskMode = 'auto' }
+        media = [pscustomobject]@{ type = $mediaType; playbackRate = 1; opacity = 1 }
+      }
+    }
+    if (-not (Test-DreamSkinThemeSchemaV1 -Theme $Theme)) {
+      throw 'Theme schemaVersion must equal 1.'
+    }
+    if ($FramingIdentity) {
+      Set-DreamSkinWallpaperSelectionFraming -Theme $Theme -Paths $paths -Identity $FramingIdentity `
+        -Framing $WallpaperFraming -KeepThemeFraming:$KeepThemeFraming
+    }
+    Save-DreamSkinPreviousWallpaperFraming -Paths $paths -Theme $Theme
+    Move-Item -LiteralPath $temporary -Destination $target -ErrorAction Stop
+    $installedImage = $true
     Assert-DreamSkinNoReparseComponents -Path $target
     if ($validatedImageHash) {
       if ((Get-DreamSkinImageDigest -Path $target) -cne $validatedImageHash) {
@@ -1752,37 +1823,53 @@ function Set-DreamSkinActiveTheme {
     $Theme = Normalize-DreamSkinThemeContract -Theme $Theme
     $activeCss = Join-Path $paths.Active 'theme.css'
     Assert-DreamSkinNoReparseComponents -Path $activeCss
+    if ($temporaryArchive) {
+      Assert-DreamSkinNoReparseComponents -Path $imageArchive
+      Move-Item -LiteralPath $temporaryArchive -Destination $imageArchive -ErrorAction Stop
+      $installedArchive = $true
+      Assert-DreamSkinNoReparseComponents -Path $imageArchive
+      if ($validatedImageHash) {
+        if ((Get-DreamSkinImageDigest -Path $imageArchive) -cne $validatedImageHash) {
+          throw 'The wallpaper library copy did not match the validated image.'
+        }
+      } else {
+        $null = Assert-DreamSkinMediaFile -Path $imageArchive
+      }
+    }
+    if (Test-Path -LiteralPath $activeCss -PathType Leaf) {
+      $backup = Join-Path $paths.Active ('.dream-tmp-' + [guid]::NewGuid().ToString('N') + '.css')
+      Move-Item -LiteralPath $activeCss -Destination $backup -ErrorAction Stop
+      $backupCss = $backup
+    }
     if ($temporaryCss) {
-      Move-Item -LiteralPath $temporaryCss -Destination $activeCss -Force
-      $temporaryCss = $null
+      Move-Item -LiteralPath $temporaryCss -Destination $activeCss -ErrorAction Stop
+      $installedCss = $true
       Assert-DreamSkinSafeCssFile -Path $activeCss
-    } else {
-      Remove-Item -LiteralPath $activeCss -Force -ErrorAction SilentlyContinue
     }
     Write-DreamSkinSelectedTheme -Paths $paths -Theme $Theme
+    $committed = $true
+    if ($oldImage -and $oldImage -ine $target -and
+        (Test-DreamSkinThemePathWithin -Path $oldImage -Root $paths.Active)) {
+      Remove-Item -LiteralPath $oldImage -Force -ErrorAction SilentlyContinue
+    }
+    return Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata
   } finally {
-    Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
-    if ($temporaryCss) { Remove-Item -LiteralPath $temporaryCss -Force -ErrorAction SilentlyContinue }
-  }
-  $sameImage = $oldImage -and ([System.IO.Path]::GetFullPath($oldImage) -ieq [System.IO.Path]::GetFullPath($target))
-  if ($oldImage -and -not $sameImage -and
-    (Test-DreamSkinThemePathWithin -Path $oldImage -Root $paths.Active)) {
-    Remove-Item -LiteralPath $oldImage -Force -ErrorAction SilentlyContinue
-  }
-  if (-not $SceneStream) {
-    $imageArchive = Join-Path $paths.Images $imageName
-    Assert-DreamSkinNoReparseComponents -Path $imageArchive
-    Copy-Item -LiteralPath $target -Destination $imageArchive -Force
-    Assert-DreamSkinNoReparseComponents -Path $imageArchive
-    if ($validatedImageHash) {
-      if ((Get-DreamSkinImageDigest -Path $imageArchive) -cne $validatedImageHash) {
-        throw 'The wallpaper library copy did not match the validated image.'
+    try {
+      if (-not $committed) {
+        if ($installedImage) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
+        if ($installedArchive) { Remove-Item -LiteralPath $imageArchive -Force -ErrorAction SilentlyContinue }
+        if ($installedCss) { Remove-Item -LiteralPath $activeCss -Force -ErrorAction SilentlyContinue }
+        if ($backupCss) { Move-Item -LiteralPath $backupCss -Destination $activeCss -ErrorAction Stop }
+      } elseif ($backupCss) {
+        Remove-Item -LiteralPath $backupCss -Force -ErrorAction SilentlyContinue
       }
-    } else {
-      $null = Assert-DreamSkinMediaFile -Path $imageArchive
+    } finally {
+      if ($null -ne $operationLock) { Exit-DreamSkinOperationLock $operationLock }
+      foreach ($staged in @($temporary, $temporaryArchive, $temporaryCss)) {
+        if ($staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue }
+      }
     }
   }
-  return Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata
 }
 
 function Set-DreamSkinActiveThemeMediaOpacity {
@@ -3365,6 +3452,7 @@ function Read-DreamSkinSavedTheme {
 function Use-DreamSkinSavedTheme {
   param(
     [Parameter(Mandatory = $true)][string]$ThemeDirectory,
+    [switch]$SynchronizeCommit,
     [string]$ScenePath,
     [string]$StreamUrl,
     [AllowNull()][object]$WallpaperFraming,
@@ -3378,7 +3466,7 @@ function Use-DreamSkinSavedTheme {
     if (-not $ScenePath -or -not $StreamUrl) {
       throw 'Open the Windows wallpaper manager to apply this saved Scene with a live stream.'
     }
-    return Set-DreamSkinActiveSceneStreamTheme -ScenePath $ScenePath -StreamUrl $StreamUrl `
+    return Set-DreamSkinActiveSceneStreamTheme -ScenePath $ScenePath -StreamUrl $StreamUrl -SynchronizeCommit:$SynchronizeCommit `
       -LoadedTheme $saved -SafeCssPath $safeCssPath -StateRoot $StateRoot `
       -FramingIdentity $framingIdentity -WallpaperFraming $WallpaperFraming
   }
@@ -3387,11 +3475,11 @@ function Use-DreamSkinSavedTheme {
   }
   $theme = $saved.Theme | ConvertTo-Json -Depth 8 | ConvertFrom-Json
   if ($null -ne (Get-DreamSkinWallpaperEngineReference -Theme $theme)) {
-    return Set-DreamSkinActiveWallpaperEngineTheme -ProjectDirectory `
+    return Set-DreamSkinActiveWallpaperEngineTheme -SynchronizeCommit:$SynchronizeCommit -ProjectDirectory `
       (Split-Path -Parent $saved.ImagePath) -Theme $theme -StateRoot $StateRoot `
       -FramingIdentity $framingIdentity -WallpaperFraming $WallpaperFraming
   }
-  return Set-DreamSkinActiveTheme -ImagePath $saved.ImagePath -Theme $theme `
+  return Set-DreamSkinActiveTheme -ImagePath $saved.ImagePath -Theme $theme -SynchronizeCommit:$SynchronizeCommit `
     -SafeCssPath $safeCssPath -StateRoot $StateRoot -FramingIdentity $framingIdentity `
     -WallpaperFraming $WallpaperFraming -KeepThemeFraming
 }

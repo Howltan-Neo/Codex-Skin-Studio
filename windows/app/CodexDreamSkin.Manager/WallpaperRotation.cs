@@ -5,31 +5,107 @@ internal sealed class WallpaperRotation : IDisposable
   private readonly DreamSkinService _service;
   private readonly SettingsStore _store;
   private readonly AppSettings _settings;
-  private readonly WallpaperCatalog _catalog = new();
+  private readonly WallpaperCatalog _catalog;
+  private readonly bool _ownsCatalog;
+  private readonly InventoryLoadCoordinator<WallpaperEngineLibrary> _inventoryLoads;
   private static readonly WallpaperPlaylist EmptyFavorites = new(WallpaperPlaylist.FavoritesId, "收藏", [], 5, false);
   private readonly System.Windows.Forms.Timer _timer = new();
+  private readonly System.Windows.Forms.Timer _prepareTimer = new();
+  private readonly System.Windows.Forms.Timer _nextHover = new() { Interval = 240 };
+  private readonly System.Windows.Forms.Timer _hintExpiry = new() { Interval = 15_000 };
+  private const int PrepareLeadMs = 12_000;
+  private bool? _nextHint;
+  private bool _prepareDue, _scenePreviewActive;
+  private int _candidateRevision, _retryDelay;
+  private string[]? _favoriteSource;
+  private HashSet<string>? _favoriteIds;
   private readonly CancellationTokenSource _lifetime = new();
   private WallpaperEngineGalleryItem[] _items = [];
+  private IReadOnlyDictionary<string, long> _addedAt = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+  private readonly Dictionary<GallerySort, WallpaperEngineGalleryItem[]> _sorted = new();
+  private WallpaperEngineLibrary? _workshop;
+  private IReadOnlyList<WallpaperItem>? _localFiles;
+  private LocalRow[] _localRows = [];
+  private readonly SemaphoreSlim _localScan = new(1, 1);
+  internal sealed record LocalRow(WallpaperItem File, WallpaperEngineGalleryItem Entry);
+  internal event Action? InventoryChanged;
+  internal WallpaperEngineLibrary? RecentLibrary =>
+    _workshop is not null && DateTime.UtcNow - _loadedAt < TimeSpan.FromMinutes(3)
+      ? _workshop with { Items = _items } : null;
   private DateTime _loadedAt;
   private Task? _backgroundRefresh;
   private readonly Queue<string> _shuffle = new();
   private readonly Queue<string> _favoriteShuffle = new();
   private string? _current;
   private string? _currentMode;
+  private string? _recoveryPoster;
   private string? _hintId;
   private bool _busy;
   private bool _disposed;
+  private int _playbackRevision;
+  private readonly SemaphoreSlim _switchGate = new(1, 1);
 
-  public WallpaperRotation(DreamSkinService service, SettingsStore store, AppSettings settings)
+  public WallpaperRotation(DreamSkinService service, SettingsStore store, AppSettings settings, WallpaperCatalog? catalog = null)
   {
     _service = service;
     _store = store;
     _settings = settings;
+    _catalog = catalog ?? new WallpaperCatalog();
+    _ownsCatalog = catalog is null;
+    _inventoryLoads = new InventoryLoadCoordinator<WallpaperEngineLibrary>(LoadLibraryCoreAsync, _lifetime.Token);
     _timer.Tick += async (_, _) => await NextAsync(automatic: true);
+    _prepareTimer.Tick += (_, _) =>
+    {
+      _prepareTimer.Stop();
+      _prepareDue = true;
+      PrepareCandidate();
+    };
+    _nextHover.Tick += (_, _) =>
+    {
+      _nextHover.Stop();
+      _hintExpiry.Start();
+      PrepareCandidate();
+    };
+    _hintExpiry.Tick += (_, _) => ClearHints();
   }
 
   public WallpaperPlaylist Favorites => _settings.FavoriteWallpapers ?? EmptyFavorites;
   public IReadOnlyList<WallpaperEngineGalleryItem> Inventory => _items;
+  internal GallerySort GallerySort => Enum.IsDefined(typeof(GallerySort), _settings.GallerySort)
+    ? (GallerySort)_settings.GallerySort : GallerySort.AddedNewest;
+  internal long TryGetAddedAt(string id) => _addedAt.TryGetValue(id, out var value) ? value : 0;
+  internal void SetGallerySort(GallerySort value)
+  {
+    if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+    if (GallerySort == value) return;
+    int previous = _settings.GallerySort;
+    _settings.GallerySort = (int)value;
+    try { _store.Save(_settings); }
+    catch { _settings.GallerySort = previous; throw; }
+  }
+  internal IReadOnlyList<WallpaperEngineGalleryItem>? SortedInventory(GallerySort sort) =>
+    sort == GallerySort.Original ? _items : _sorted.GetValueOrDefault(sort);
+
+  private async Task<(Dictionary<string, long>, WallpaperEngineGalleryItem[])> IndexGalleryAsync(
+    WallpaperEngineGalleryItem[] items, GallerySort sort, CancellationToken token) =>
+    await Task.Run(() =>
+    {
+      var times = GallerySorting.ReadAddedTimes(items, token);
+      return (times, sort == GallerySort.Original ? items : GallerySorting.Order(items, sort, times, token));
+    }, token);
+
+  internal async Task<IReadOnlyList<WallpaperEngineGalleryItem>> GetSortedInventoryAsync(GallerySort sort, CancellationToken token)
+  {
+    token.ThrowIfCancellationRequested();
+    var source = _items;
+    var times = _addedAt;
+    if (sort == GallerySort.Original) return source;
+    if (_sorted.TryGetValue(sort, out var existing)) return existing;
+    var ordered = await Task.Run(() => GallerySorting.Order(source, sort, times, token), token);
+    token.ThrowIfCancellationRequested();
+    if (ReferenceEquals(source, _items)) _sorted[sort] = ordered;
+    return ordered;
+  }
   public IReadOnlyList<WallpaperPlaylist> Lists => _settings.WallpaperPlaylists;
   public WallpaperPlaylist? SelectedPlaylist => Lists.FirstOrDefault(item => item.Id == _settings.ActiveWallpaperPlaylist);
   public int StandardMinutes => SelectedPlaylist?.IntervalMinutes ?? _settings.AllRotationMinutes;
@@ -46,21 +122,112 @@ internal sealed class WallpaperRotation : IDisposable
   public event Action<WallpaperEngineGalleryItem>? WallpaperChanged;
   public event Action? ListsChanged;
 
-  public async Task<WallpaperEngineLibrary> LoadLibraryAsync(CancellationToken token)
+  public Task<WallpaperEngineLibrary> LoadLibraryAsync(CancellationToken token, bool refresh = false) =>
+    _inventoryLoads.LoadAsync(refresh, token);
+
+  private async Task<WallpaperEngineLibrary> LoadLibraryCoreAsync(bool refresh, CancellationToken token)
   {
-    var wallpaperEngine = await _service.ListWallpaperEngineGalleryAsync(token);
-    var local = await _catalog.LoadSourcesAsync(_settings, null, token);
+    var workshopRead = _service.ListWallpaperEngineGalleryAsync(token);
+    var localRead = ReadLocalRowsAsync(token, refresh, announce: false);
+    await Task.WhenAll(workshopRead, localRead);
     token.ThrowIfCancellationRequested();
-    _items = [..wallpaperEngine.Items, ..local.Select(LocalGalleryItem)];
+    var workshop = await workshopRead;
+    WallpaperEngineGalleryItem[] items;
+    Dictionary<string, long> added;
+    WallpaperEngineGalleryItem[] ordered;
+    var sort = GallerySort;
+    LocalRow[] localRows;
+    do
+    {
+      localRows = _localRows;
+      items = [.. workshop.Items, .. localRows.Select(row => row.Entry)];
+      (added, ordered) = await IndexGalleryAsync(items, sort, token);
+      token.ThrowIfCancellationRequested();
+    } while (!ReferenceEquals(localRows, _localRows));
+    _workshop = workshop;
+    _items = items;
+    _addedAt = added;
+    _sorted.Clear();
+    _sorted[sort] = ordered;
     _loadedAt = DateTime.UtcNow;
-    if (_current is null) _current = ResolveActive(_service.GetStatus(), _items)?.Id;
+    if (_current is null)
+    {
+      var status = await Task.Run(_service.GetStatus, token);
+      token.ThrowIfCancellationRequested();
+      _current ??= ResolveActive(status, _items)?.Id;
+    }
     PrepareCandidate();
-    return wallpaperEngine with { Items = _items };
+    InventoryChanged?.Invoke();
+    return _workshop with { Items = _items };
+  }
+
+  // Keep the identity map and full local index in one place. Search filters
+  // the view only, so it can never remove an item from a running playlist.
+  internal async Task<IReadOnlyList<LocalRow>> ReadLocalRowsAsync(CancellationToken token,
+    bool refresh = false, bool announce = true)
+  {
+    await _localScan.WaitAsync(token);
+    try
+    {
+      var files = await _catalog.LoadSourcesAsync(_settings, null, token, refresh, maxResults: int.MaxValue);
+      if (ReferenceEquals(_localFiles, files)) return _localRows;
+      var next = await Task.Run(() =>
+      {
+        var rows = new LocalRow[files.Count];
+        for (int i = 0; i < files.Count; i++)
+        {
+          token.ThrowIfCancellationRequested();
+          rows[i] = new LocalRow(files[i], LocalGalleryItem(files[i]));
+        }
+        return rows;
+      }, token);
+      token.ThrowIfCancellationRequested();
+      if (announce && !_disposed)
+      {
+        WallpaperEngineLibrary? workshop;
+        WallpaperEngineGalleryItem[] items;
+        Dictionary<string, long> added;
+        WallpaperEngineGalleryItem[] ordered;
+        var sort = GallerySort;
+        do
+        {
+          workshop = _workshop;
+          items = [.. (workshop?.Items ?? []), .. next.Select(row => row.Entry)];
+          (added, ordered) = await IndexGalleryAsync(items, sort, token);
+          token.ThrowIfCancellationRequested();
+        } while (!ReferenceEquals(workshop, _workshop));
+        _localRows = next;
+        _localFiles = files;
+        _items = items;
+        _addedAt = added;
+        _sorted.Clear();
+        _sorted[sort] = ordered;
+        PrepareCandidate();
+        InventoryChanged?.Invoke();
+      }
+      else
+      {
+        _localRows = next;
+        _localFiles = files;
+      }
+      return next;
+    }
+    finally { _localScan.Release(); }
   }
 
   public WallpaperEngineGalleryItem? ResolveCurrent(DreamSkinStatus status) => ResolveActive(status, _items);
 
-  public bool IsFavorite(string? id) => id is not null && Favorites.WallpaperIds.Contains(id, StringComparer.Ordinal);
+  public bool IsFavorite(string? id)
+  {
+    if (id is null) return false;
+    var source = Favorites.WallpaperIds;
+    if (!ReferenceEquals(source, _favoriteSource))
+    {
+      _favoriteSource = source;
+      _favoriteIds = source.ToHashSet(StringComparer.Ordinal);
+    }
+    return _favoriteIds!.Contains(id);
+  }
 
   public void SetFavorite(string id, bool enabled)
   {
@@ -70,18 +237,22 @@ internal sealed class WallpaperRotation : IDisposable
       throw new InvalidOperationException("这张壁纸暂时无法加入收藏，或收藏已满。");
     SaveFavorites(favorites with
     {
-      WallpaperIds = enabled ? [..favorites.WallpaperIds, id] : favorites.WallpaperIds.Where(value => value != id).ToArray(),
+      WallpaperIds = enabled ? [.. favorites.WallpaperIds, id] : favorites.WallpaperIds.Where(value => value != id).ToArray(),
     });
   }
 
   public void RegisterAppliedLocal(WallpaperItem item)
   {
     var gallery = LocalGalleryItem(item);
-    if (_items.All(entry => entry.Id != gallery.Id)) _items = [.._items, gallery];
+    if (_items.All(entry => entry.Id != gallery.Id))
+    {
+      _items = [.. _items, gallery];
+      _sorted.Clear();
+    }
     SetCurrent(gallery);
   }
 
-  private WallpaperEngineGalleryItem LocalGalleryItem(WallpaperItem item)
+  internal static WallpaperEngineGalleryItem LocalGalleryItem(WallpaperItem item)
   {
     var id = MediaIdentity(item.Path).ToLowerInvariant();
     var video = item.Kind == WallpaperKind.Video;
@@ -90,15 +261,52 @@ internal sealed class WallpaperRotation : IDisposable
       item.Path, item.Path, mode, Source: "manager-local");
   }
 
-  internal static string MediaIdentity(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-    System.Text.Encoding.UTF8.GetBytes("media:" + Path.GetFullPath(path).ToUpperInvariant())));
+  internal static string MediaIdentity(string path) => WallpaperEngineGalleryItem.MediaIdentity(path);
 
   public void ClearCurrent() { _current = null; _currentMode = null; PrepareCandidate(); }
 
   public void HintWallpaper(string? id)
   {
+    // An applied card has no pending switch. Hovering it should not
+    // allocate another browser and a PowerShell process for the same scene.
+    if (id == _current) id = null;
+    if (_disposed || _scenePreviewActive || _hintId == id) return;
+    _hintExpiry.Stop();
+    _nextHover.Stop();
+    _nextHint = null;
     _hintId = id;
+    if (id is not null) _hintExpiry.Start();
     PrepareCandidate();
+  }
+
+  internal void HintNext(bool? favorites)
+  {
+    if (_disposed || _scenePreviewActive || _nextHint == favorites) return;
+    _nextHover.Stop();
+    _hintExpiry.Stop();
+    _hintId = null;
+    _nextHint = favorites;
+    if (favorites is not null) _nextHover.Start();
+    else PrepareCandidate();
+  }
+
+  internal void SetScenePreviewActive(bool active)
+  {
+    if (_disposed || _scenePreviewActive == active) return;
+    _scenePreviewActive = active;
+    if (active) ClearHints();
+    PrepareCandidate();
+  }
+
+  internal void ClearHints()
+  {
+    if (_disposed) return;
+    _nextHover.Stop();
+    _hintExpiry.Stop();
+    bool changed = _hintId is not null || _nextHint is not null;
+    _hintId = null;
+    _nextHint = null;
+    if (changed) PrepareCandidate();
   }
 
   internal WallpaperEngineGalleryItem? ResolveActive(DreamSkinStatus status, IEnumerable<WallpaperEngineGalleryItem> items)
@@ -119,6 +327,24 @@ internal sealed class WallpaperRotation : IDisposable
     if (matching.SingleOrDefault(item => item.Id == _current) is { } current)
       return current with { ApplyMode = _currentMode ?? current.ApplyMode };
     return matching.Length == 1 ? matching[0] : null;
+  }
+
+  internal void RecoverSceneIfNeeded(DreamSkinStatus status, WallpaperEngineGalleryItem? active)
+  {
+    if (_disposed || _busy || _currentMode is not null || active is null || active.Id != _current ||
+        status.MediaPath == _recoveryPoster || !status.MatchesScenePoster(active)) return;
+    _recoveryPoster = status.MediaPath;
+    _ = RecoverAsync();
+
+    async Task RecoverAsync()
+    {
+      // Reconnect only the producer. Do not rewrite the theme, change the
+      // selection, advance a playlist, or restart its timer on a UI restart.
+      var joined = await _service.TryResumePublishedSceneAsync(active, status, _lifetime.Token);
+      if (_disposed || _current != active.Id || _currentMode is not null) return;
+      if (joined == true) _currentMode = "scene-live";
+      else if (joined is null && _recoveryPoster == status.MediaPath) _recoveryPoster = null;
+    }
   }
 
   public void Select(string? id)
@@ -215,8 +441,9 @@ internal sealed class WallpaperRotation : IDisposable
   private void Save(bool restart = true)
   {
     _store.Save(_settings);
+    if (restart) _playbackRevision++;
     if (restart) Restart();
-    PrepareCandidate();
+    else PrepareCandidate();
     ListsChanged?.Invoke();
   }
 
@@ -234,42 +461,96 @@ internal sealed class WallpaperRotation : IDisposable
       throw;
     }
     _favoriteShuffle.Clear();
+    if (enabled) _playbackRevision++;
     if (enabled) Restart();
-    PrepareCandidate();
+    else PrepareCandidate();
     ListsChanged?.Invoke();
   }
 
   public void Restart(int? delay = null)
   {
     if (_disposed || _busy) return;
-    if (_items.Length == 0 && (_backgroundRefresh is null || _backgroundRefresh.IsCompleted))
-      _backgroundRefresh = RefreshLibraryInBackgroundAsync(_lifetime.Token);
     _timer.Stop();
+    _prepareTimer.Stop();
+    _prepareDue = false;
+    if (delay is null) _retryDelay = 0;
     if (Enabled)
     {
       _timer.Interval = delay ?? (FavoriteEnabled ? Favorites.IntervalMinutes : StandardMinutes) * 60_000;
       _timer.Start();
+      // A warm candidate holds an interpreter and sometimes a scene host.
+      // Open that window near the deadline, never for the whole interval.
+      if (delay is null)
+      {
+        _prepareTimer.Interval = Math.Max(1, _timer.Interval - PrepareLeadMs);
+        _prepareTimer.Start();
+      }
     }
     PrepareCandidate();
   }
 
-  public async Task<WallpaperEngineGalleryItem?> ApplyAsync(WallpaperEngineGalleryItem wallpaper, CancellationToken cancellationToken)
+  // Calls from the desktop and Codex share the same commit lane. Interactive
+  // commands wait asynchronously. A redundant scheduled tick can be skipped.
+  private async Task<bool> BeginSwitchAsync(bool automatic, CancellationToken token)
   {
-    if (_busy) return null;
+    if (_disposed) return false;
+    if (automatic)
+    {
+      if (!Enabled || !_switchGate.Wait(0)) return false;
+    }
+    else await _switchGate.WaitAsync(token);
+    if (_disposed || token.IsCancellationRequested)
+    {
+      _switchGate.Release();
+      token.ThrowIfCancellationRequested();
+      return false;
+    }
     _busy = true;
     _timer.Stop();
+    _prepareTimer.Stop();
+    _candidateRevision++;
+    return true;
+  }
+
+  private void EndSwitch(bool retry = false)
+  {
+    // Discard hints before opening the lane. Restart alone schedules the
+    // next preload, using the latest playlist and the new interval.
+    if (!_disposed) ClearHints();
+    _busy = false;
+    _switchGate.Release();
+    if (_disposed) return;
+    if (retry) _retryDelay = Math.Clamp(_retryDelay * 2, 5000, 30_000);
+    Restart(retry ? _retryDelay : null);
+  }
+
+  public async Task ClearWallpaperAsync(CancellationToken token, bool onlyIfActive = false)
+  {
+    int requestedAt = _playbackRevision;
+    if (!await BeginSwitchAsync(false, token)) return;
     try
     {
-      wallpaper = wallpaper with { ApplyMode = await _service.ApplyGalleryWallpaperAsync(wallpaper, cancellationToken) };
+      var name = onlyIfActive ? (await Task.Run(_service.GetStatus, token)).ActiveTheme : null;
+      if (!onlyIfActive || (!string.IsNullOrWhiteSpace(name) && name != "无壁纸"))
+        await _service.ClearWallpaperAsync(token);
+      ClearCurrent();
+      // Preserve a more recent rotation decision from the other window.
+      if (requestedAt == _playbackRevision) StopRotation();
+    }
+    finally { EndSwitch(); }
+  }
+
+  public async Task<WallpaperEngineGalleryItem?> ApplyAsync(WallpaperEngineGalleryItem wallpaper,
+    CancellationToken cancellationToken, WallpaperFraming? framing = null)
+  {
+    if (!await BeginSwitchAsync(false, cancellationToken)) return null;
+    try
+    {
+      wallpaper = wallpaper with { ApplyMode = await _service.ApplyGalleryWallpaperAsync(wallpaper, cancellationToken, framing) };
       SetCurrent(wallpaper);
       return wallpaper;
     }
-    finally
-    {
-      _busy = false;
-      _hintId = null;
-      Restart();
-    }
+    finally { EndSwitch(); }
   }
 
   private void SetCurrent(WallpaperEngineGalleryItem wallpaper)
@@ -281,18 +562,24 @@ internal sealed class WallpaperRotation : IDisposable
     WallpaperChanged?.Invoke(wallpaper);
   }
 
-  public async Task<WallpaperEngineGalleryItem?> NextAsync(bool automatic = false, bool favorites = false)
+  public async Task<WallpaperEngineGalleryItem?> NextAsync(bool automatic = false, bool favorites = false,
+    bool active = false, CancellationToken cancellationToken = default)
   {
-    if (_busy || _disposed) return null;
-    _timer.Stop();
+    if (_disposed) return null;
+    using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+    var token = request.Token;
+    if (!await BeginSwitchAsync(automatic, token)) return null;
+    var playback = _playbackRevision;
     var retry = false;
-    _busy = true;
     try
     {
-      var token = _lifetime.Token;
-      var status = _service.GetStatus();
-      var playback = _service.GetPlaybackPreferences();
-      if (automatic && (!status.WatcherRunning || status.Paused || playback.Paused || playback.Focused))
+      var status = await Task.Run(() =>
+      {
+        if (automatic && PlaybackSuspended()) return null;
+        return _service.GetStatus();
+      }, token);
+      token.ThrowIfCancellationRequested();
+      if (status is null || automatic && (!status.WatcherRunning || status.Paused))
       {
         retry = true;
         return null;
@@ -306,14 +593,18 @@ internal sealed class WallpaperRotation : IDisposable
                (_backgroundRefresh is null || _backgroundRefresh.IsCompleted))
         _backgroundRefresh = RefreshLibraryInBackgroundAsync(token);
       var available = _items.Where(item => item.CanApply).DistinctBy(item => item.Id).ToDictionary(item => item.Id);
-      var selected = automatic ? Current : favorites ? Favorites : SelectedPlaylist;
+      WallpaperPlaylist? PickList() => automatic || active ? Current : favorites ? Favorites : SelectedPlaylist;
+      var selected = PickList();
       if (selected is { WallpaperIds.Length: > 0 } &&
           !selected.WallpaperIds.Any(available.ContainsKey) && _backgroundRefresh is { IsCompleted: false })
       {
         await _backgroundRefresh;
         token.ThrowIfCancellationRequested();
+        selected = PickList();
         available = _items.Where(item => item.CanApply).DistinctBy(item => item.Id).ToDictionary(item => item.Id);
       }
+      if (automatic && (!Enabled || playback != _playbackRevision)) return null;
+      playback = _playbackRevision;
       if (_current is null || !available.TryGetValue(_current, out var playing) || playing.Title != status.ActiveTheme)
       {
         _current = ResolveActive(status, available.Values)?.Id;
@@ -326,6 +617,7 @@ internal sealed class WallpaperRotation : IDisposable
       foreach (var id in order)
       {
         token.ThrowIfCancellationRequested();
+        if (_playbackRevision != playback) return null;
         if ((selected?.Shuffle ?? _settings.AllRotationShuffle) && shuffle.Count > 0 && shuffle.Peek() == id) shuffle.Dequeue();
         try
         {
@@ -342,14 +634,9 @@ internal sealed class WallpaperRotation : IDisposable
       }
       StatusChanged?.Invoke("没有找到可播放的下一张壁纸。");
     }
-    catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     catch (Exception) { if (!_disposed) StatusChanged?.Invoke("读取壁纸库失败。"); }
-    finally
-    {
-      _busy = false;
-      _hintId = null;
-      Restart(retry ? 5000 : null);
-    }
+    finally { EndSwitch(retry && playback == _playbackRevision); }
     return null;
   }
 
@@ -366,16 +653,73 @@ internal sealed class WallpaperRotation : IDisposable
     }
   }
 
-  private void PrepareCandidate()
+  private bool PlaybackSuspended()
+  {
+    var playback = _service.GetPlaybackPreferences();
+    return playback.Paused || playback.Focused;
+  }
+
+  internal void ObservePlayback(bool running)
+  {
+    if (_disposed || _busy || !Enabled) return;
+    if (running && _retryDelay != 0)
+    {
+      // Resume a deferred tick promptly without resetting a normal interval.
+      _retryDelay = 0;
+      Restart(250);
+    }
+    else if (!running && _prepareDue && _hintId is null && _nextHint is null)
+    {
+      _candidateRevision++;
+      _service.PreloadGalleryWallpaper(null);
+    }
+  }
+
+  private async void PrepareCandidate()
   {
     if (_disposed || _busy) return;
-    if (_hintId is not null)
+    int revision = ++_candidateRevision;
+    if (_scenePreviewActive)
+    {
+      // A visible, interactive scene takes priority over speculative hosts.
+      _service.PreloadGalleryWallpaper(null);
+      return;
+    }
+    if (_hintId is not null && _hintId != _current)
     {
       _service.PreloadGalleryWallpaper(_items.FirstOrDefault(item => item.Id == _hintId && item.CanApply));
       return;
     }
+    if (_nextHint is null)
+    {
+      if (!Enabled || !_prepareDue)
+      {
+        _service.PreloadGalleryWallpaper(null);
+        return;
+      }
+      try
+      {
+        var ready = await Task.Run(() => !PlaybackSuspended() &&
+          _service.GetStatus() is { WatcherRunning: true, Paused: false }, _lifetime.Token);
+        if (_disposed || _busy || revision != _candidateRevision) return;
+        if (!ready) { _service.PreloadGalleryWallpaper(null); return; }
+        if (_items.Length == 0)
+        {
+          // A hidden sign-in launch should not scan Steam while playback is
+          // paused. The normal deadline still loads on demand if not ready.
+          if (_backgroundRefresh is null || _backgroundRefresh.IsCompleted)
+            _backgroundRefresh = RefreshLibraryInBackgroundAsync(_lifetime.Token);
+          return;
+        }
+      }
+      catch (OperationCanceledException) when (_disposed) { return; }
+      catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+      {
+        return; // Preloading is optional. The live switch will verify again.
+      }
+    }
     var available = _items.Where(item => item.CanApply).DistinctBy(item => item.Id).ToDictionary(item => item.Id);
-    var selected = Current ?? SelectedPlaylist;
+    var selected = _nextHint is bool favorites ? favorites ? Favorites : SelectedPlaylist : Current;
     var ids = selected?.WallpaperIds ?? available.Keys.ToArray();
     var candidates = ids.Where(available.ContainsKey).Distinct().ToArray();
     var shuffle = selected?.Id == WallpaperPlaylist.FavoritesId ? _favoriteShuffle : _shuffle;
@@ -415,10 +759,16 @@ internal sealed class WallpaperRotation : IDisposable
 
   public void Dispose()
   {
+    if (_disposed) return;
     _disposed = true;
+    _lifetime.Cancel();
+    _inventoryLoads.Dispose();
     _service.PreloadGalleryWallpaper(null);
     _timer.Dispose();
-    _lifetime.Cancel();
+    _prepareTimer.Dispose();
+    _nextHover.Dispose();
+    _hintExpiry.Dispose();
+    if (_ownsCatalog) _catalog.Dispose();
     _lifetime.Dispose();
   }
 }

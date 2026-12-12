@@ -28,6 +28,19 @@ internal static class Program
                 if (!duplicate || !primary.TakeActivationRequest() || primary.TakeActivationRequest())
                     throw new Exception("Repeated launch did not signal exactly one activation.");
             }
+            using var signal = new AutoResetEvent(false);
+            var listener = primary.Listen(() => signal.Set());
+            try
+            {
+                var duplicate = Task.Run(() =>
+                {
+                    using var secondary = new SingleInstance(instanceSuffix);
+                    return !secondary.IsPrimary;
+                }).GetAwaiter().GetResult();
+                if (!duplicate || !signal.WaitOne(TimeSpan.FromSeconds(5)) || primary.TakeActivationRequest())
+                    throw new Exception("A duplicate launch must notify the window without a polling timer.");
+            }
+            finally { listener.Unregister(null); }
         }
         using (var reopened = new SingleInstance(instanceSuffix))
             if (!reopened.IsPrimary) throw new Exception("Closed manager could not reopen.");

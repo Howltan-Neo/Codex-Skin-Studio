@@ -11,6 +11,32 @@ internal static class CodexClientViewport
   private const string PackageName = "OpenAI.Codex";
   private const string PublisherId = "2p2nqsd0c76g0";
 
+  // Only offer a normal restart when there is exactly one registered app
+  // window in our session. The startup script revalidates before closing.
+  internal static CodexWindowIdentity? SingleWindow()
+  {
+    using var current = Process.GetCurrentProcess();
+    CodexWindowIdentity? identity = null;
+    var candidates = Process.GetProcessesByName("ChatGPT");
+    try
+    {
+      foreach (var candidate in candidates)
+      {
+        try
+        {
+          var handle = candidate.MainWindowHandle;
+          if (handle == 0 || candidate.SessionId != current.SessionId || !IsCodexProcess(candidate.Id)) continue;
+          if (identity is not null) return null;
+          identity = new CodexWindowIdentity(candidate.Id, candidate.StartTime.ToUniversalTime().Ticks, handle);
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or NotSupportedException)
+        { /* Process exited during enumeration. */ }
+      }
+      return identity;
+    }
+    finally { foreach (var candidate in candidates) candidate.Dispose(); }
+  }
+
   public static Size Find()
   {
     var largest = Size.Empty;

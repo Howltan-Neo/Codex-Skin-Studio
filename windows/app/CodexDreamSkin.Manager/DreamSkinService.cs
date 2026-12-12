@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace CodexDreamSkin.Manager;
 
-internal sealed class DreamSkinService : IDisposable
+internal sealed partial class DreamSkinService : IDisposable
 {
   private readonly RuntimeProvisioner _runtime;
   private readonly PowerShellRunner _runner;
@@ -12,6 +12,7 @@ internal sealed class DreamSkinService : IDisposable
   private SceneStreamHost? _sceneStream;
   private SceneStreamHost? _pendingSceneStream;
   private StudioSceneHost? _studioScene;
+  private readonly StudioSceneHost.Lifetime _sceneLifetime = new();
   private readonly object _preloadLock = new();
   private PreloadedScene? _preload;
   private WallpaperEngineGalleryItem? _preloadRequested;
@@ -26,7 +27,7 @@ internal sealed class DreamSkinService : IDisposable
     public required DateTime Modified { get; init; }
     public StudioSceneHost? Host { get; init; }
     public CancellationTokenSource Cancellation { get; } = new();
-    public TaskCompletionSource Commit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<WallpaperFraming?> Commit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task Ready { get; set; } = Task.CompletedTask;
     public Task<ProcessResult>? Command { get; set; }
   }
@@ -48,13 +49,44 @@ internal sealed class DreamSkinService : IDisposable
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
 
+  internal async Task<bool> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
+  {
+    if (await Task.Run(() => CodexClientViewport.SingleWindow() != expected || WatcherIsRunning() ||
+          IsManagedWindow(expected), token))
+      throw new InvalidOperationException("Codex 窗口状态已变化，请重新检查后再试。");
+    var arguments = new List<string>
+    {
+      "-ReplaceCodexPid", expected.Pid.ToString(CultureInfo.InvariantCulture),
+      "-ReplaceCodexStartedTicks", expected.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
+    };
+    if (resume && thread is { } id && id != Guid.Empty) arguments.AddRange(["-ResumeThreadId", id.ToString("D")]);
+    else if (resume)
+    {
+      try
+      {
+        var selected = await Task.Run(() => StudioCurrentThread.Capture(expected), token).WaitAsync(TimeSpan.FromSeconds(2), token);
+        if (selected is not null) arguments.AddRange(["-ResumeSelection", selected]);
+      }
+      catch (TimeoutException) { /* Accessibility is optional. Don't hold a restart on another app's UI. */ }
+    }
+    var result = await _runner.RunScriptAsync(_runtime.StartScript, arguments, token, captureOutput: true,
+      timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds);
+    if (result.ExitCode != 0)
+    {
+      var stillOpen = await Task.Run(() => CodexClientViewport.SingleWindow() == expected, token);
+      throw new InvalidOperationException(stillOpen
+        ? "原窗口仍在运行。请保存草稿并从 Codex 菜单退出，然后点击启动。"
+        : "带皮肤的 Codex 未能启动。请确认原窗口已退出，再点击启动。");
+    }
+    return result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal);
+  }
+
   public (bool Paused, bool Focused) GetPlaybackPreferences()
   {
     try
     {
-      using var file = File.OpenRead(Path.Combine(_runtime.StateRoot, "studio-appearance.json"));
-      if (file.Length > 1024) return default;
-      using var document = JsonDocument.Parse(file);
+      using var document = ReadStateFile(Path.Combine(_runtime.StateRoot, "studio-appearance.json"), 1024, optional: true);
+      if (document is null) return default;
       var settings = document.RootElement;
       if (settings.ValueKind != JsonValueKind.Object || !settings.TryGetProperty("version", out var version) ||
           version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1)
@@ -77,9 +109,10 @@ internal sealed class DreamSkinService : IDisposable
     result.ThrowIfFailed("更新外观播放设置");
   }
 
-  public Dictionary<string, int> ReadStudioSettings()
+  public Dictionary<string, int> ReadStudioSettings() => ReadStudioSettings(GetActiveWallpaperFraming());
+
+  private Dictionary<string, int> ReadStudioSettings(WallpaperFraming framing)
   {
-    var framing = GetActiveWallpaperFraming();
     var values = new Dictionary<string, int>(StringComparer.Ordinal)
     {
       ["set-fit"] = framing.Mode == "contain" ? 1 : 0,
@@ -89,9 +122,8 @@ internal sealed class DreamSkinService : IDisposable
     };
     try
     {
-      var file = new FileInfo(Path.Combine(_runtime.StateRoot, "studio-appearance.json"));
-      if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > 1024) return values;
-      using var document = JsonDocument.Parse(File.ReadAllText(file.FullName));
+      using var document = ReadStateFile(Path.Combine(_runtime.StateRoot, "studio-appearance.json"), 1024, optional: true);
+      if (document is null) return values;
       var root = document.RootElement;
       if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var v) || v != 1) return values;
       void Read(JsonElement source, string property, string action)
@@ -106,7 +138,20 @@ internal sealed class DreamSkinService : IDisposable
       Read(root, "sceneFps", "scene-fps");
       Read(root, "panelScale", "set-panel-scale");
       if (root.TryGetProperty("glass", out var glass) && glass.ValueKind == JsonValueKind.Object)
+      {
         foreach (var field in new[] { "enabled", "blur", "gloss", "sidebar", "titlebar" }) Read(glass, field, "glass-" + field);
+        if (glass.TryGetProperty("regions", out var regions) && regions.ValueKind == JsonValueKind.Object)
+          foreach (var name in new[] { "sidebar", "menu", "titlebar", "composer", "assistant", "user" })
+          {
+            if (!regions.TryGetProperty(name, out var region) || region.ValueKind != JsonValueKind.Object) continue;
+            if (region.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+              values[$"region-{name}-enabled"] = enabled.GetBoolean() ? 1 : 0;
+            foreach (var field in new[] { "blur", "gloss", "transparency" })
+              if (region.TryGetProperty(field, out var number) && number.ValueKind == JsonValueKind.Number &&
+                  number.TryGetInt32(out var value) && value >= 0 && value <= (field == "blur" ? 24 : 100))
+                values[$"region-{name}-{field}"] = value;
+          }
+      }
       if (root.TryGetProperty("effects", out var effects) && effects.ValueKind == JsonValueKind.Object)
         foreach (var field in new[] { "blur", "brightness", "contrast", "saturation", "dim", "flip" }) Read(effects, field, "effect-" + field);
     }
@@ -168,10 +213,7 @@ internal sealed class DreamSkinService : IDisposable
       }
       var result = await ApplyNonSceneCommandAsync(
         WithFraming(arguments, framing), "切换壁纸", cancellationToken);
-      if (!GetStatus().WatcherRunning)
-      {
-        await StartAsync(cancellationToken);
-      }
+      await EnsureWatcherAsync(cancellationToken);
       return result;
     }, cancellationToken);
   }
@@ -196,7 +238,9 @@ internal sealed class DreamSkinService : IDisposable
 
   public async Task<WallpaperEngineLibrary> ListWallpaperEngineGalleryAsync(CancellationToken cancellationToken)
   {
-    var result = await RunManagerCommandAsync(new[] { "-Action", "ListStudioGallery" }, cancellationToken);
+    var result = await RunManagerCommandAsync(new[] { "-Action", "ListStudioGallery" }, cancellationToken)
+      .ConfigureAwait(false);
+    cancellationToken.ThrowIfCancellationRequested();
     if (result.ExitCode != 0)
     {
       throw new InvalidOperationException(GalleryUnavailable);
@@ -204,6 +248,14 @@ internal sealed class DreamSkinService : IDisposable
     return JsonSerializer.Deserialize<WallpaperEngineLibrary>(result.StandardOutput,
       new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
       ?? new WallpaperEngineLibrary([], []);
+  }
+
+  internal (string? Original, string? Proxy) GetVideoPreview(WallpaperEngineGalleryItem item)
+  {
+    var original = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath,
+      item.ApplyMode == "reference" ? WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes : 128 * 1024 * 1024);
+    return (original, original is null ? null :
+      WallpaperEngineReferenceCatalog.FindPreviewProxy(_runtime.StateRoot, item, original));
   }
 
   public void PreloadGalleryWallpaper(WallpaperEngineGalleryItem? item)
@@ -253,8 +305,11 @@ internal sealed class DreamSkinService : IDisposable
     }
     var candidate = new PreloadedScene
     {
-      Item = item, Path = path, Length = file.Length, Modified = file.LastWriteTimeUtc,
-      Host = scene ? new StudioSceneHost(_runtime) : null,
+      Item = item,
+      Path = path,
+      Length = file.Length,
+      Modified = file.LastWriteTimeUtc,
+      Host = scene ? new StudioSceneHost(_runtime, _sceneLifetime) : null,
     };
     lock (_preloadLock)
     {
@@ -342,7 +397,7 @@ internal sealed class DreamSkinService : IDisposable
   }
 
   private async Task<bool> TryApplyPreloadedMediaAsync(
-    WallpaperEngineGalleryItem item, string path, CancellationToken cancellationToken)
+    WallpaperEngineGalleryItem item, string path, WallpaperFraming? framing, CancellationToken cancellationToken)
   {
     var warm = TakePreloadedScene(item, path);
     if (warm is null) return false;
@@ -365,11 +420,11 @@ internal sealed class DreamSkinService : IDisposable
               item.ApplyMode == "video" ? 128 * 1024 * 1024 : 10 * 1024 * 1024) is null)
           return false;
         committed = true;
-        warm.Commit.TrySetResult();
+        warm.Commit.TrySetResult(framing);
         var result = await warm.Command;
         result.ThrowIfFailed("切换壁纸");
         await StopSceneStreamAsync();
-        if (!GetStatus().WatcherRunning) await StartAsync(cancellationToken);
+        await EnsureWatcherAsync(cancellationToken);
         return true;
       }, cancellationToken);
     }
@@ -382,9 +437,32 @@ internal sealed class DreamSkinService : IDisposable
     }
   }
 
-  public async Task<string> ApplyGalleryWallpaperAsync(WallpaperEngineGalleryItem item, CancellationToken cancellationToken)
+  private static int GalleryMediaLimit(WallpaperEngineGalleryItem item) => item.ApplyMode switch
   {
-    var scenePath = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024);
+    "reference" => WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes,
+    "video" => 128 * 1024 * 1024,
+    _ => 10 * 1024 * 1024,
+  };
+
+  // Resolve framing with the same validated source identity used at commit. A
+  // scene poster and an animated cover are not the wallpaper's persistent id.
+  internal Task<WallpaperFraming?> GetGalleryFramingAsync(WallpaperEngineGalleryItem item, CancellationToken token) =>
+    Task.Run<WallpaperFraming?>(() =>
+    {
+      if (!item.CanApply) return null;
+      var path = File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js"))
+        ? WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024) : null;
+      path ??= WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, GalleryMediaLimit(item));
+      return path is null ? null : ReadMediaFraming(path, token);
+    }, token);
+
+  public async Task<string> ApplyGalleryWallpaperAsync(
+    WallpaperEngineGalleryItem item, CancellationToken cancellationToken, WallpaperFraming? framing = null)
+  {
+    // Preparation depends on the source, not the crop. Send the final crop only
+    // after the prepared media is matched and revalidated at commit.
+    var scenePath = item.ScenePath is null ? null : await Task.Run(() =>
+      WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024), cancellationToken);
     if (scenePath is not null && File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js")))
     {
       var applied = await RunWallpaperChangeAsync(async () =>
@@ -411,17 +489,17 @@ internal sealed class DreamSkinService : IDisposable
             warm = null;
           }
         }
-        var candidate = warm?.Host ?? new StudioSceneHost(_runtime);
+        var candidate = warm?.Host ?? new StudioSceneHost(_runtime, _sceneLifetime);
         var kept = false;
         try
         {
           using var cancelWarm = cancellationToken.Register(() => warm?.Cancellation.Cancel());
           var preparation = warm?.Ready ?? candidate.StartAsync(scenePath, cancellationToken);
           var command = warm?.Command;
-          if (warm is null) command = _runner.RunScriptAsync(_runtime.ManagerCommandScript, new[] {
+          if (warm is null) command = _runner.RunScriptAsync(_runtime.ManagerCommandScript, WithFraming(new[] {
             "-Action", "SetWallpaper", "-Path", candidate.FirstFrame, "-FramingSourcePath", scenePath,
             "-Name", item.Title, "-WaitForSceneReady", "-PrepareGeneratedPoster",
-          }, cancellationToken, readyToCommit: preparation);
+          }, framing), cancellationToken, readyToCommit: preparation);
           try { await preparation; }
           catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
           {
@@ -438,7 +516,7 @@ internal sealed class DreamSkinService : IDisposable
           {
             command = warm.Command;
             if (!candidate.IsReady) throw new InvalidOperationException("预加载场景已结束。");
-            warm.Commit.TrySetResult();
+            warm.Commit.TrySetResult(framing);
           }
           var result = await (command ?? throw new InvalidOperationException("场景应用服务不可用。"));
           result.ThrowIfFailed("应用实时场景首帧");
@@ -446,7 +524,7 @@ internal sealed class DreamSkinService : IDisposable
           await StopSceneStreamAsync();
           _studioScene = candidate;
           kept = true;
-          if (!GetStatus().WatcherRunning) await StartAsync(cancellationToken);
+          await EnsureWatcherAsync(cancellationToken);
           return true;
         }
         finally
@@ -461,19 +539,14 @@ internal sealed class DreamSkinService : IDisposable
       }, cancellationToken);
       if (applied) return "scene-live";
     }
-    var sizeLimit = item.ApplyMode switch
-    {
-      "reference" => WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes,
-      "video" => 128 * 1024 * 1024,
-      _ => 10 * 1024 * 1024,
-    };
-    var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, sizeLimit)
-      ?? throw new InvalidOperationException("壁纸文件已移动或不可用。请刷新壁纸库。");
-    if (await TryApplyPreloadedMediaAsync(item, path, cancellationToken))
+    var path = await Task.Run(() => WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, GalleryMediaLimit(item)),
+      cancellationToken) ?? throw new InvalidOperationException("壁纸文件已移动或不可用。请刷新壁纸库。");
+    if (await TryApplyPreloadedMediaAsync(item, path, framing, cancellationToken))
       return item.ApplyMode ?? "image";
     if (item.ApplyMode == "reference")
     {
-      await ApplyWallpaperEngineAsync(path, cancellationToken);
+      if (framing is { } crop) await ApplyWallpaperEngineAsync(path, crop, cancellationToken);
+      else await ApplyWallpaperEngineAsync(path, cancellationToken);
     }
     else if (item.ApplyMode == "preview" && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
     {
@@ -482,7 +555,7 @@ internal sealed class DreamSkinService : IDisposable
       try
       {
         await Task.Run(() => SaveGifPreviewFrame(path, still), cancellationToken);
-        await ApplyWallpaperCoreAsync(still, null, cancellationToken, path, item.Title);
+        await ApplyWallpaperCoreAsync(still, framing, cancellationToken, path, item.Title);
       }
       finally
       {
@@ -496,7 +569,7 @@ internal sealed class DreamSkinService : IDisposable
     }
     else
     {
-      await ApplyWallpaperCoreAsync(path, null, cancellationToken, displayName: item.Title);
+      await ApplyWallpaperCoreAsync(path, framing, cancellationToken, displayName: item.Title);
     }
     return item.ApplyMode ?? "image";
   }
@@ -549,10 +622,7 @@ internal sealed class DreamSkinService : IDisposable
           WithFraming(new[] { "-Action", "UseWallpaperEngine", "-Path", mediaPath }, framing), operation, cancellationToken);
       }
       var theme = ParseThemeResult(result.StandardOutput);
-      if (!GetStatus().WatcherRunning)
-      {
-        await StartAsync(cancellationToken);
-      }
+      await EnsureWatcherAsync(cancellationToken);
       return theme;
     }, cancellationToken);
   }
@@ -573,6 +643,25 @@ internal sealed class DreamSkinService : IDisposable
     var previewPath = FindWallpaperEngineScenePreview(mediaPath)
       ?? throw new InvalidOperationException($"{origin.Message}；也未找到可回退的静态预览图。", origin);
     return ApplyWallpaperCoreAsync(previewPath, framing, cancellationToken, mediaPath);
+  }
+
+  private readonly SemaphoreSlim _inspectorSlot = new(1, 1);
+
+  internal async Task InspectSceneAsync(WallpaperEngineGalleryItem item, int edge,
+    Func<ScenePreviewFrame, Task> present, CancellationToken token)
+  {
+    await TakeInspectorAsync(token).ConfigureAwait(false);
+    try
+    {
+      await Task.Run(async () =>
+      {
+        var source = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024)
+          ?? throw new InvalidDataException("无法读取场景素材。");
+        await using var host = new StudioSceneHost(_runtime, _sceneLifetime);
+        await host.InspectAsync(source, Math.Clamp(edge, 480, 1280), present, token).ConfigureAwait(false);
+      }, token).ConfigureAwait(false);
+    }
+    finally { _inspectorSlot.Release(); }
   }
 
   public Task<Bitmap> CaptureScenePreviewAsync(string scenePath, CancellationToken cancellationToken) =>
@@ -605,6 +694,19 @@ internal sealed class DreamSkinService : IDisposable
     }
   }
 
+  // Reuse the installed helper and its existing per-user activation event.
+  // Never use the selected theme directory or shell associations as a launch path.
+  internal Process StartThemeManager()
+  {
+    var path = WallpaperEngineReferenceCatalog.GetBoundedFile(_runtime.PayloadRoot,
+      Path.Combine(_runtime.PayloadRoot, "assets", "theme-manager", "DreamSkin.ThemeManager.exe"), 150 * 1024 * 1024);
+    if (path is null || FileVersionInfo.GetVersionInfo(path).OriginalFilename != "DreamSkin.ThemeManager.dll")
+      throw new InvalidOperationException("未找到已安装的主题管理器。");
+    var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
+    start.Environment["DREAMSKIN_LANG"] = "zh";
+    return Process.Start(start) ?? throw new InvalidOperationException("主题管理器没有启动。");
+  }
+
   public async Task<IReadOnlyList<SavedTheme>> ListSavedThemesAsync(
     CancellationToken cancellationToken = default)
   {
@@ -617,6 +719,65 @@ internal sealed class DreamSkinService : IDisposable
       throw new InvalidOperationException("主题列表响应无效。");
     }
     return themes.EnumerateArray().Select(ParseSavedTheme).ToArray();
+  }
+
+  // Only create previews for themes returned by ListThemes. Keep validation
+  // and application in the existing theme manager, including its CSS policy.
+  internal (WallpaperEngineGalleryItem Item, WallpaperFraming Framing) SavedThemePreview(SavedTheme theme)
+  {
+    string? image = null;
+    var framing = WallpaperFraming.Default;
+    bool blank = false;
+    string directory = string.Empty;
+    try
+    {
+      if (theme.Id.Length is > 0 and <= 128 && !theme.Id.StartsWith('.') && !theme.Id.EndsWith('.') &&
+          !theme.Id.EndsWith(' ') && theme.Id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+      {
+        directory = Path.Combine(_runtime.StateRoot, "themes", theme.Id);
+        var manifest = WallpaperEngineReferenceCatalog.GetBoundedFile(directory, Path.Combine(directory, "theme.json"), 1024 * 1024);
+        if (manifest is not null)
+        {
+          using var doc = ReadStateFile(manifest, 1024 * 1024);
+          if (doc?.RootElement is { ValueKind: JsonValueKind.Object } root &&
+              root.TryGetProperty("id", out var id) && id.GetString() == theme.Id &&
+              root.TryGetProperty("image", out var file) && file.GetString() is { Length: > 0 and <= 1024 } relative &&
+              !Path.IsPathRooted(relative) && WallpaperCatalog.IsSupported(relative))
+          {
+            bool video = WallpaperCatalog.GetKind(relative) == WallpaperKind.Video;
+            image = WallpaperEngineReferenceCatalog.GetBoundedFile(directory, Path.Combine(directory, relative),
+              video ? 128 * 1024 * 1024 : 10 * 1024 * 1024);
+            framing = WallpaperFraming.Read(root);
+            // A plain black image may be intentional. Only the bundled transparent
+            // placeholder gets a distinct tile and no composition controls.
+            if (image is not null && string.Equals(relative, "blank.png", StringComparison.OrdinalIgnoreCase))
+              blank = IsEmptyBackdrop(image);
+          }
+        }
+      }
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+      NotSupportedException or InvalidOperationException or JsonException or InvalidDataException)
+    {
+      // The directory may have changed since the validated list was produced.
+    }
+    var type = blank ? "empty" : theme.Kind == WallpaperKind.Video ? "video" : theme.Kind == WallpaperKind.Scene ? "scene" : "picture";
+    var mode = image is not null && WallpaperCatalog.GetKind(image) == WallpaperKind.Video ? "video" : "image";
+    return (new WallpaperEngineGalleryItem(theme.Id, theme.Name, type, directory, image, image, mode, Source: "saved-theme"), framing);
+  }
+
+  private bool IsEmptyBackdrop(string path)
+  {
+    using var picture = File.OpenRead(path);
+    var length = picture.Length;
+    if (length is <= 0 or > 1024) return false;
+    using var preset = File.OpenRead(Path.Combine(_runtime.PayloadRoot, "assets", "blank.png"));
+    if (length != preset.Length) return false;
+    Span<byte> actual = stackalloc byte[(int)length];
+    Span<byte> expected = stackalloc byte[actual.Length];
+    picture.ReadExactly(actual);
+    preset.ReadExactly(expected);
+    return actual.SequenceEqual(expected);
   }
 
   public async Task<SavedTheme> SaveCurrentThemeAsync(
@@ -660,10 +821,7 @@ internal sealed class DreamSkinService : IDisposable
         ? await ApplyNonSceneCommandAsync(arguments, operation, cancellationToken)
         : await ApplySceneStreamAsync(scenePath, arguments, operation, cancellationToken);
       var theme = ParseThemeResult(result.StandardOutput);
-      if (!GetStatus().WatcherRunning)
-      {
-        await StartAsync(cancellationToken);
-      }
+      await EnsureWatcherAsync(cancellationToken);
       return theme;
     }, cancellationToken);
   }
@@ -675,7 +833,7 @@ internal sealed class DreamSkinService : IDisposable
   {
     var identity = WallpaperRotation.MediaIdentity(mediaPath).ToLowerInvariant();
     // The active entry is the last committed value, including after an interrupted archive write.
-    using var active = ReadFramingFile(Path.Combine(_runtime.StateRoot, "active-theme", "theme.json"), 1024 * 1024, optionalActive: true);
+    using var active = ReadStateFile(Path.Combine(_runtime.StateRoot, "active-theme", "theme.json"), 1024 * 1024, optional: true);
     if (active?.RootElement is { ValueKind: JsonValueKind.Object } theme)
     {
       var version = WallpaperFraming.Property(theme, "schemaVersion");
@@ -688,19 +846,20 @@ internal sealed class DreamSkinService : IDisposable
     }
 
     token.ThrowIfCancellationRequested();
-    using var archived = ReadFramingFile(Path.Combine(_runtime.StateRoot, "wallpaper-framing", identity + ".json"), 1024);
+    using var archived = ReadStateFile(Path.Combine(_runtime.StateRoot, "wallpaper-framing", identity + ".json"), 1024);
     return archived is null ? WallpaperFraming.Default : WallpaperFraming.ReadPreference(archived.RootElement) ?? WallpaperFraming.Default;
   }
 
-  private static JsonDocument? ReadFramingFile(string path, int limit, bool optionalActive = false)
+  private static JsonDocument? ReadStateFile(string path, int limit, bool optional = false)
   {
     try
     {
       if (!WallpaperEngineReferenceCatalog.HasRegularPathComponents(Path.GetPathRoot(path)!, path, file: true))
-        throw new InvalidDataException("取景文件路径包含重解析点或不是常规文件。");
+        throw new InvalidDataException("设置文件路径包含重解析点或不是常规文件。");
       using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-      if (stream.Length is 0 || stream.Length > limit) return null;
-      var bytes = new byte[(int)stream.Length];
+      var length = stream.Length;
+      if (length is 0 || length > limit) return null;
+      var bytes = new byte[(int)length];
       stream.ReadExactly(bytes);
       var offset = bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? 3 : 0;
       return JsonDocument.Parse(bytes.AsMemory(offset));
@@ -709,7 +868,7 @@ internal sealed class DreamSkinService : IDisposable
     {
       return null;
     }
-    catch (Exception error) when (optionalActive && error is (IOException or UnauthorizedAccessException or InvalidDataException))
+    catch (Exception error) when (optional && error is (IOException or UnauthorizedAccessException or InvalidDataException))
     {
       return null;
     }
@@ -723,8 +882,8 @@ internal sealed class DreamSkinService : IDisposable
     try
     {
       var path = Path.Combine(_runtime.StateRoot, "active-theme", "theme.json");
-      using var theme = JsonDocument.Parse(File.ReadAllText(path));
-      return WallpaperFraming.Read(theme.RootElement);
+      using var theme = ReadStateFile(path, 1024 * 1024, optional: true);
+      return theme is null ? WallpaperFraming.Default : WallpaperFraming.Read(theme.RootElement);
     }
     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
     {
@@ -757,32 +916,36 @@ internal sealed class DreamSkinService : IDisposable
     }).ToArray();
   }
 
-  public async Task SetRevealAsync(int percent, CancellationToken cancellationToken = default)
+  // A user can change media while a prior slider gesture is still saving.
+  // Serialize media-scoped writes with apply / rotation, then compare the
+  // captured target inside the gate. Global effects can run independently.
+  internal Task<bool> SaveWallpaperFramingAsync(WallpaperFraming framing, DreamSkinStatus? target,
+    CancellationToken token) => WriteActiveSettingAsync(
+      WithFraming(["-Action", "SetWallpaperFraming"], framing), "保存壁纸取景", target, token);
+
+  internal Task<bool> SetWallpaperSettingAsync(string kind, int value, DreamSkinStatus? target,
+    CancellationToken token)
   {
-    if (percent is < 0 or > 100)
+    if (value is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(value));
+    var (action, label) = kind switch
     {
-      throw new ArgumentOutOfRangeException(nameof(percent));
-    }
-    await RunWallpaperChangeAsync(async () =>
-    {
-      var result = await RunManagerCommandAsync(
-        new[] { "-Action", "SetReveal", "-Percent", percent.ToString() }, cancellationToken);
-      result.ThrowIfFailed("调整壁纸透出程度");
-      return result;
-    }, cancellationToken);
+      "set-reveal" => ("SetReveal", "调整壁纸透出程度"),
+      "set-transparency" => ("SetPanelTransparency", "调整面板透明度"),
+      _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+    return WriteActiveSettingAsync(["-Action", action, "-Percent", value.ToString(CultureInfo.InvariantCulture)],
+      label, target, token);
   }
 
-  public async Task SetPanelTransparencyAsync(int percent, CancellationToken cancellationToken = default)
-  {
-    if (percent is < 0 or > 100)
+  private Task<bool> WriteActiveSettingAsync(string[] command, string label, DreamSkinStatus? target,
+    CancellationToken token) =>
+    RunWallpaperChangeAsync(async () =>
     {
-      throw new ArgumentOutOfRangeException(nameof(percent));
-    }
-    var result = await RunManagerCommandAsync(
-      new[] { "-Action", "SetPanelTransparency", "-Percent", percent.ToString(CultureInfo.InvariantCulture) },
-      cancellationToken);
-    result.ThrowIfFailed("调整面板透明度");
-  }
+      if (target is null || !target.HasSameWallpaper(await Task.Run(GetStatus, token))) return false;
+      var result = await RunManagerCommandAsync(command, token);
+      result.ThrowIfFailed(label);
+      return true;
+    }, token);
 
   private string ThemePreferencesPath => Path.Combine(_runtime.StateRoot, "theme-preferences.json");
 
@@ -794,7 +957,8 @@ internal sealed class DreamSkinService : IDisposable
     }
     try
     {
-      using var document = JsonDocument.Parse(File.ReadAllText(preferencesPath));
+      using var document = ReadStateFile(preferencesPath, 256 * 1024, optional: true);
+      if (document is null) return null;
       var root = document.RootElement;
       if (!root.TryGetProperty("schemaVersion", out var schema) ||
           schema.ValueKind != JsonValueKind.Number ||
@@ -823,10 +987,7 @@ internal sealed class DreamSkinService : IDisposable
   {
     await RunWallpaperChangeAsync(async () =>
     {
-      if (!paused && await RefreshActiveSceneStreamAsync(cancellationToken) && !GetStatus().WatcherRunning)
-      {
-        await StartAsync(cancellationToken);
-      }
+      if (!paused && await RefreshActiveSceneStreamAsync(cancellationToken)) await EnsureWatcherAsync(cancellationToken);
       var result = await RunManagerCommandAsync(
         new[] { "-Action", paused ? "Pause" : "Resume" }, cancellationToken);
       result.ThrowIfFailed(paused ? "暂停皮肤" : "恢复皮肤");
@@ -859,12 +1020,102 @@ internal sealed class DreamSkinService : IDisposable
         status.MediaPath, 10 * 1024 * 1024)
       : null;
 
-  public DreamSkinStatus GetStatus()
+  // Applying an item needs the watcher identity only. Do not enumerate the
+  // process list, parse both themes or query TCP listeners on the UI thread.
+  private async Task EnsureWatcherAsync(CancellationToken token)
   {
-    var statePath = Path.Combine(_runtime.StateRoot, "state.json");
+    if (!await Task.Run(WatcherIsRunning, token)) await StartAsync(token);
+  }
+
+  private sealed record UsageWatcher(StudioUsageRoot Root);
+  private volatile UsageWatcher? _usageWatcher;
+
+  internal StudioUsage CreateUsageSampler() => new(() =>
+  {
+    var roots = new List<StudioUsageRoot>(_sceneLifetime.Snapshot());
+    if (Volatile.Read(ref _sceneStream)?.UsageRoot is { } stream) roots.Add(stream);
+    if (Volatile.Read(ref _pendingSceneStream)?.UsageRoot is { } pending) roots.Add(pending);
+    return roots;
+  }, () => _usageWatcher?.Root);
+
+  private bool WatcherIsRunning()
+  {
+    UsageWatcher? verifiedWatcher = null;
+    try
+    {
+      using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
+      if (state is null || state.RootElement.ValueKind != JsonValueKind.Object) return false;
+      var root = state.RootElement;
+      if ((root.TryGetProperty("watcherStopped", out var stopped) && stopped.ValueKind == JsonValueKind.True) ||
+          !root.TryGetProperty("port", out var port) || !port.TryGetInt32(out int cdpPort) || cdpPort is < 1024 or > 65535 ||
+          !root.TryGetProperty("injectorPid", out var id) || !id.TryGetInt32(out var pid) || pid <= 0 ||
+          !root.TryGetProperty("injectorStartedAt", out var time) || time.ValueKind != JsonValueKind.String ||
+          !DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started))
+        return false;
+      using var process = Process.GetProcessById(pid);
+      var active = !process.HasExited &&
+        process.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase) &&
+        process.StartTime.ToUniversalTime() == started.UtcDateTime &&
+        System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+          .Any(endpoint => endpoint.Port == cdpPort && System.Net.IPAddress.IsLoopback(endpoint.Address));
+      if (active)
+      {
+        try
+        {
+          if (string.Equals(process.MainModule?.FileName, _runtime.NodePath, StringComparison.OrdinalIgnoreCase))
+            verifiedWatcher = new UsageWatcher(new StudioUsageRoot(pid, started.UtcDateTime.Ticks));
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        { /* Optional metering never affects the connection status. */ }
+      }
+      return active;
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
+      System.ComponentModel.Win32Exception or NotSupportedException or UnauthorizedAccessException)
+    {
+      // The watcher may have exited between reading its identity and opening it.
+      return false;
+    }
+    finally
+    {
+      // Do not briefly drop a healthy watcher from the meter during a status read.
+      _usageWatcher = verifiedWatcher;
+    }
+  }
+
+  public DreamSkinStatus GetStatus() => ReadStatus(out _);
+
+  internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible)
+  {
+    var status = ReadStatus(out var framing);
+    if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target &&
+        !IsManagedWindow(target))
+      status = status with { RestartTarget = target };
+    return (status, visible ? ReadStudioSettings(framing) : null);
+  }
+
+  private bool IsManagedWindow(CodexWindowIdentity target)
+  {
+    try
+    {
+      using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
+      if (state is null) return false;
+      var root = state.RootElement;
+      return root.TryGetProperty("managedCodexPid", out var pid) && pid.TryGetInt32(out var id) && id == target.Pid &&
+        root.TryGetProperty("managedCodexStartedAt", out var time) && time.ValueKind == JsonValueKind.String &&
+        DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started) &&
+        started.UtcDateTime.Ticks == target.StartedUtcTicks;
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+    { return true; }
+  }
+
+  private DreamSkinStatus ReadStatus(out WallpaperFraming framing)
+  {
+    framing = WallpaperFraming.Default;
     var themePath = Path.Combine(_runtime.StateRoot, "active-theme", "theme.json");
     var paused = File.Exists(Path.Combine(_runtime.StateRoot, "paused"));
-    var watcherRunning = false;
+    var watcherRunning = WatcherIsRunning();
     string? activeTheme = null;
     string? activeThemeId = null;
     string? framingIdentity = null;
@@ -874,45 +1125,10 @@ internal sealed class DreamSkinService : IDisposable
 
     try
     {
-      if (File.Exists(statePath))
+      using var theme = ReadStateFile(themePath, 1024 * 1024, optional: true);
+      if (theme?.RootElement.ValueKind == JsonValueKind.Object)
       {
-        using var state = JsonDocument.Parse(File.ReadAllText(statePath));
-        var cdpPort = state.RootElement.TryGetProperty("port", out var portElement) &&
-          portElement.TryGetInt32(out var savedPort)
-            ? savedPort
-            : 0;
-        var stopped = state.RootElement.TryGetProperty("watcherStopped", out var stoppedElement) &&
-          stoppedElement.ValueKind == JsonValueKind.True;
-        if (!stopped && state.RootElement.TryGetProperty("injectorPid", out var pidElement) &&
-            pidElement.TryGetInt32(out var pid))
-        {
-          try
-          {
-            using var process = Process.GetProcessById(pid);
-            watcherRunning = !process.HasExited &&
-              process.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase) &&
-              state.RootElement.TryGetProperty("injectorStartedAt", out var startedElement) &&
-              startedElement.ValueKind == JsonValueKind.String &&
-              DateTimeOffset.TryParse(startedElement.GetString(), CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var started) &&
-              process.StartTime.ToUniversalTime() == started.UtcDateTime &&
-              cdpPort is >= 1024 and <= 65535 &&
-              System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
-                .GetActiveTcpListeners()
-                .Any(endpoint =>
-                  endpoint.Port == cdpPort &&
-                  System.Net.IPAddress.IsLoopback(endpoint.Address));
-          }
-          catch
-          {
-            watcherRunning = false;
-          }
-        }
-      }
-
-      if (File.Exists(themePath))
-      {
-        using var theme = JsonDocument.Parse(File.ReadAllText(themePath));
+        framing = WallpaperFraming.Read(theme.RootElement);
         if (theme.RootElement.TryGetProperty("name", out var nameElement))
         {
           activeTheme = nameElement.GetString();
@@ -971,7 +1187,8 @@ internal sealed class DreamSkinService : IDisposable
       mediaKind,
       reveal,
       ReadPanelTransparencyPercent(ThemePreferencesPath, activeThemeId),
-      framingIdentity);
+      framingIdentity,
+      activeThemeId);
   }
 
   private Task<ProcessResult> RunManagerCommandAsync(
@@ -1009,6 +1226,7 @@ internal sealed class DreamSkinService : IDisposable
     _sceneStream = null;
     _studioScene?.Dispose();
     _studioScene = null;
+    _sceneLifetime.Dispose();
   }
 
   private async Task<T> RunWallpaperChangeAsync<T>(Func<Task<T>> change, CancellationToken cancellationToken)

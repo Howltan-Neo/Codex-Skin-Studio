@@ -1,72 +1,66 @@
 <h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
-<p align="center"><strong>Bring your Wallpaper Engine scenes and videos into Codex. Change the wallpaper, glass and colors from the chat toolbar.</strong></p>
+<p align="center"><strong>Bring your wallpapers into Codex. Frame the window, then tune the glass behind each part of the conversation.</strong></p>
 <p align="center">
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.5"><img alt="v1.9.5 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0"><img alt="v2.0.0 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe)**　·　[📖 Install guide](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
+**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe)**　·　[📖 Install guide (中文)](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
 
-[🎛️ Glass controls](#adjust-glass)　·　[🖼️ Studio](#studio-gallery)　·　[🎯 First wallpaper](#your-first-wallpaper)　·　[📷 Feature gallery](docs/showcase/README.md)　·　[☕ Support](#support)
+An actively maintained [MIT-licensed](LICENSE) Windows app for the Microsoft Store version of Codex. Use local images and videos without Steam, or browse downloaded Wallpaper Engine projects. Studio’s controls are in Chinese.
 
-## 🌓 One Codex chat, two wallpapers
+[What's new in 2.0](docs/releases/v2.0.0-en.md) · [Full-size screenshots](docs/showcase/README.md) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
 
-Both wallpapers show the same public CSS example in Codex. Select either screenshot for the original **2560 × 1439** PNG.
+[![Studio 2.0 with a sunset selected and the current video marked in the fourth row](docs/showcase/studio-light.png)](docs/showcase/studio-light.png)
 
-| ☀️ Light · 600黑-kean电竞 | 🌙 Dark · 就这样吧 |
-| :--- | :--- |
-| [![Light chat with an ink drawing](docs/showcase/codex-light.png)](docs/showcase/codex-light.png) | [![Dark chat with the seaside scene](docs/showcase/codex-dark.png)](docs/showcase/codex-dark.png) |
+**Keep your current wallpaper playing while you pick the next one.** The black-and-white video in row four is marked as applied. The selection outline follows the sunset in the first row. Preview a scene in motion before applying it.
 
-**Read at original scale** · [Light](docs/showcase/codex-light-reading.png) · [Dark](docs/showcase/codex-dark-reading.png)
+## 🖼️ Browse and frame a wallpaper
 
-<a id="adjust-glass"></a>
+- **Find an image.** Open the local Wallpaper Engine library or add your own images and videos. Ctrl + F searches the library. Switch between grid and list views, sort by date added, name or type, and use Ctrl + scroll to resize the cards.
+- **Keep a collection.** Press F to add a favorite. Choose the playback interval and order, create a playlist, or import a local Wallpaper Engine playlist. Sorting the library keeps the playback order intact.
+- **Try a composition.** Press F11 to enlarge a preview. Click the same corner to shrink it. Choose **画面 → 放大取景** to pan, zoom with the wheel and drag the navigator on the full image. Choose Fit to keep the entire image visible, or Fill to cover the window.
 
-### 🎛️ Adjust the glass while you chat
+[![A rule-of-thirds grid and a navigator showing where the moon will sit in the Codex window](docs/showcase/framing.png)](docs/showcase/framing.png)
 
-Open **Appearance → Wallpaper Workspace → Appearance**. The conversation stays on screen as you adjust panel opacity, liquid glass, title bar glass and sidebar glass.
+**Is the conversation covering the moon?** Move it to the side of the text. Hold Compare to check the original, press Ctrl + Enter to apply, or Esc to cancel. Double-click to reset. Studio keeps a draft while you browse other wallpapers.
 
-[![The Appearance menu in the Codex title bar](docs/showcase/codex-topbar.png)](docs/showcase/codex-menu.png)
+<a id="glass"></a>
 
-| Light glass controls | Dark glass controls |
-| :--- | :--- |
-| [![Light glass controls in Codex](docs/showcase/codex-light-glass.png)](docs/showcase/codex-light-glass.png) | [![Dark glass controls in Codex](docs/showcase/codex-dark-glass.png)](docs/showcase/codex-dark-glass.png) |
+## 🎛️ Adjust glass inside Codex
 
-[Toolbar menu](docs/showcase/codex-menu.png) · [Browse wallpapers in Codex](docs/showcase/codex-light-library.png) · [Full feature gallery](docs/showcase/README.md)
+Open the wallpaper workspace with the picture button in the conversation toolbar. Use Playback to adjust brightness, framing and rotation. Switch to Appearance to make changes as you read. The Appearance menu also opens these controls. You can adjust the same settings in [Studio’s Appearance panel](docs/showcase/appearance.png).
 
-## ✨ What you can change
+| Light · Playback and filters | Dark · Glass by region |
+| :---: | :---: |
+| [![Playback, playlists, frame rate and filter controls](docs/showcase/codex-workspace.png)](docs/showcase/codex-workspace.png) | [![The composer selected in the glass editor](docs/showcase/codex-glass.png)](docs/showcase/codex-glass.png) |
 
-| Feature | What you can do |
-| :--- | :--- |
-| 🎛️ **In-app wallpaper workspace** | Open Appearance → Wallpaper Workspace in Codex to preview and switch wallpapers from the sidebar. |
-| 🖼️ **Still and live wallpapers** | Search locally downloaded Workshop scenes and videos, or add your own images, GIFs, MP4s and WebMs. |
-| 🪟 **Glass and color** | Match colors to your wallpaper, toggle title bar and sidebar glass separately, and adjust blur, edge highlights and opacity. |
-| 🎞️ **Framing and filters** | Set the fit, zoom and position. Tune brightness, contrast, saturation and blur to keep text legible. |
-| 💛 **Favorites and playlists** | Save favorites, import Steam playlists, and choose the rotation order and interval. |
-| 🌙 **Focus and restore** | Pause motion or enter focus mode while writing. Restore the official appearance from the menu. |
+Choose the **menu bar, sidebar, title bar, composer, your messages or assistant replies**. The same switch and sliders control blur, highlights and transparency in each region. Reset a single value or return the region to its defaults.
 
-<a id="studio-gallery"></a>
+| Goal | Try this |
+| --- | --- |
+| Read a reply over a bright sky | Select assistant replies and reduce transparency there. Let the sky show through the sidebar. |
+| Use landscapes by day and darker art at night | Make two playlists and switch at the bottom of the gallery. Studio follows the system or uses a fixed light or dark theme. Codex can take its colors from the wallpaper. |
+| Minimize distractions | Pause or use focus mode. Hide the manager and control playback from the tray. Check Studio's CPU and memory in the title bar. |
 
-## 🖼️ The Windows wallpaper manager
+## ⚡ Install or update
 
-Studio has its own light and dark settings in the lower-left corner. The library and preview keep the same layout in both.
+On Windows 10 or 11 x64 with an installed 1.9.5 build, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
 
-| ☀️ Studio in light mode | 🌙 Studio in dark mode |
-| :--- | :--- |
-| [![Studio · 600黑-kean电竞](docs/showcase/studio-light.png)](docs/showcase/studio-light.png) | [![Studio · 就这样吧](docs/showcase/studio-dark.png)](docs/showcase/studio-dark.png) |
+1. Download [CodexSkinStudio-Setup-v2.0.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/CodexSkinStudio-Setup-v2.0.0.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.0/SHA256SUMS.txt) and choose the destination.
+2. Open **Codex Skin Studio** from the desktop and start Codex. If ordinary Codex is running, finish active tasks and save drafts before choosing Restart and apply. Studio can try to return to the current conversation. Running tasks may be interrupted.
+3. Try the bundled DreamSkin theme or select a wallpaper. Click to preview, then double-click or choose Apply. Restore the official appearance from More settings or the tray.
 
-![Windows manager showing a Workshop search result and a full-aspect wallpaper preview](docs/showcase/wallpaper-library.png)
+<a id="install-with-an-agent"></a>
 
-The screenshot shows a user's downloaded Workshop collection. The installer includes the public Gothic Void Crusade preset. Bring your own media to recreate a personal collection.
-
-## Install with an agent
-
-Under **Assets** on the download page, select `CodexSkinStudio-Setup-v1.9.5.exe`. Run Setup, choose a writable folder and double-click **Codex Skin Studio** on your desktop. If you prefer assisted installation, copy the following into an agent with local Windows access.
+<details>
+<summary><strong>Install with an agent</strong> · Copy this prompt</summary>
 
 ```text
 Install Codex Skin Studio on my Windows PC from https://github.com/Howltan-Neo/Codex-Skin-Studio.
-Check for Windows 10/11 x64 and the Microsoft Store version of Codex or ChatGPT.
+Check for Windows 10/11 x64 and the Microsoft Store version of Codex.
 Prefer Setup.exe and SHA256SUMS.txt from this repository's latest public stable release.
 Match the installer's SHA-256 using Get-FileHash before running it. Stop on a mismatch.
 Report missing prerequisites, assets or a checksum mismatch before proceeding.
@@ -74,29 +68,17 @@ Run Setup for my Windows account and let me choose the installation folder.
 Launch the desktop shortcut, then report the version, path and result. Keep my active work open.
 ```
 
-## Your first wallpaper
+</details>
 
-1. Double-click **Codex Skin Studio** on your desktop. Choose **WE 壁纸** to browse downloaded Workshop items or **添加壁纸** to add local media. Steam is optional for local files.
-2. Select a card to see its title, media type and preview. Use **调整画面** on a still image to set the fit, zoom, and position.
-3. Click **应用到 Codex** to apply or the heart to save a favorite. In a managed Codex window, the wallpaper icon and **外观 → 壁纸工作区** reopen the workspace.
+### Compatibility and resource use
 
-![From left to right, selecting a card, checking the preview, and applying the wallpaper](docs/showcase/guide.png)
-
-| Example | Try it |
-| --- | --- |
-| Rotate your collection | Open Favorites, select the order and interval, then turn on rotation. You can also import a Steam playlist. |
-| Make a busy wallpaper easier to read | Match the desktop colors to the wallpaper or Codex, then tune wallpaper visibility, panel opacity and the glass on the title bar and sidebar. |
-| Pause motion while writing | Switch between playback and focus mode. Use **恢复官方外观** to restore the official appearance. |
-
-<img src="docs/showcase/appearance.png" width="355" alt="Appearance controls for the Codex palette, wallpaper visibility, and panel opacity">
-
-The manager supports stills, GIFs, compatible MP4/WebM files and compatible Wallpaper Engine scenes. Live scenes require Chrome or Edge. Web or slideshow items can use their preview image. Scene-author scripts and scene audio are disabled. Steam and Wallpaper Engine manage the original files.
-
-**Studio and official Codex update separately.** The Windows installed manager shows the Studio version in its top bar. Click it to check for updates; Studio also checks quietly after a 20-second startup delay, when idle, and every six hours thereafter. Review the notes and choose **One-click update** to proceed. Download progress is shown, and the download can be canceled. The installer runs only after SHA-256 verification, then uses the existing install directory and launch options; Studio reopens after a successful update. Checks never install on their own. Versions 1.9.4 and earlier require one manual upgrade by installing 1.9.5 Setup over the existing folder; uninstalling first is not required. Independently built copies point to the Releases page. Official Codex updates still use Codex's own entry.
+- Supported media include PNG, JPEG, WebP, GIF and compatible MP4 and WebM files. Live scenes require Chrome or Edge. Some effects, scripts and audio cannot be reproduced. Some projects offer only a static preview. The wallpapers shown belong to their respective creators and are not bundled.
+- Hiding Studio releases previews. Active wallpaper playback and rotation follow your settings. Memory combines the working sets of the manager, connected wallpaper service and scene processes. Shared pages may be counted more than once. The official Codex client is excluded.
+- Studio and the official Codex app update separately. This page describes the Windows manager. A macOS DMG is available on the [release page](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0).
 
 ## Build from source
 
-On Windows x64, install Git, Node.js 22, the .NET 8 SDK and Inno Setup 6. Run these commands in PowerShell, stopping if a step fails. The first build needs network access.
+On Windows x64, install Git, Node.js 22, the .NET 8 SDK and Inno Setup 6.7.1. Run these commands in PowerShell, stopping if a step fails. The first build needs network access.
 
 ```powershell
 git clone https://github.com/Howltan-Neo/Codex-Skin-Studio.git
@@ -120,12 +102,8 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 
 ## 📊 Project activity
 
-**Stars** count people who starred the repository. **Setup downloads** count downloads of the v1.9.5 Windows installer. A person can download it more than once.
+**Stars** count people who starred the repository. **Setup downloads** count downloads of the v2.0.0 Windows installer. A person can download it more than once.
 
-<p>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.5"><img alt="v1.9.5 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
-</p>
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
   <picture>

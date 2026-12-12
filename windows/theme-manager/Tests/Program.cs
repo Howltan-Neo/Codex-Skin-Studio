@@ -18,6 +18,12 @@ void Theme(string directory, string id, string name = "Theme")
 }
 try
 {
+    string bound = Path.Combine(root, "size-limit.json");
+    File.WriteAllText(bound, "{}");
+    Check(SafeFiles.ReadObject(bound, 2).Count == 0, "manifest exactly at the byte limit");
+    Refuses(() => SafeFiles.ReadObject(bound, 1), "manifest one byte above the limit");
+    File.WriteAllText(bound, "[]");
+    Refuses(() => SafeFiles.ReadObject(bound, 2), "valid JSON with the wrong root");
     var store = new ThemeStore(root);
     string active = Path.Combine(root, "active-theme"), saved = Path.Combine(store.SavedRoot, "saved");
     Theme(active, "active"); Theme(saved, "saved", "中文主题");

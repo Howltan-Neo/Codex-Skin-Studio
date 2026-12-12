@@ -33,25 +33,27 @@ internal sealed record StudioTheme(Color Canvas, Color Surface, Color Raised, Co
   Color Ink, Color Muted, Color Accent, Color Selection, Color OnAccent,
   Color Primary, Color PrimaryHover, Color OnPrimary, Color Sheen, bool IsDark)
 {
+  // Keep functional ink independent of the wallpaper. Only the small preview
+  // surround borrows colour from the selected image.
   private static readonly StudioTheme Dark = new(
-    Color.FromArgb(21, 21, 28), Color.FromArgb(29, 28, 38), Color.FromArgb(38, 36, 49),
-    Color.FromArgb(49, 46, 64), Color.FromArgb(67, 63, 84), Color.FromArgb(245, 242, 252),
-    Color.FromArgb(183, 178, 200), Color.FromArgb(193, 170, 255), Color.FromArgb(64, 53, 84),
-    Color.FromArgb(33, 26, 50), Color.FromArgb(188, 164, 252), Color.FromArgb(208, 190, 255),
-    Color.FromArgb(32, 24, 46), Color.FromArgb(52, 48, 66), true);
+    Color.FromArgb(21, 22, 27), Color.FromArgb(30, 32, 39), Color.FromArgb(40, 43, 53),
+    Color.FromArgb(50, 54, 66), Color.FromArgb(62, 66, 79), Color.FromArgb(241, 243, 250),
+    Color.FromArgb(175, 181, 198), Color.FromArgb(166, 178, 255), Color.FromArgb(48, 55, 90),
+    Color.FromArgb(27, 32, 62), Color.FromArgb(162, 175, 255), Color.FromArgb(184, 194, 255),
+    Color.FromArgb(21, 26, 53), Color.FromArgb(45, 48, 59), true);
   private static readonly StudioTheme Light = new(
-    Color.FromArgb(234, 243, 250), Color.FromArgb(249, 252, 255), Color.FromArgb(238, 245, 251),
-    Color.FromArgb(224, 238, 249), Color.FromArgb(199, 217, 232), Color.FromArgb(21, 53, 78),
-    Color.FromArgb(78, 102, 124), Color.FromArgb(21, 100, 168), Color.FromArgb(217, 235, 252),
-    Color.FromArgb(247, 250, 255), Color.FromArgb(24, 95, 154), Color.FromArgb(17, 76, 127),
-    Color.FromArgb(255, 255, 255), Color.FromArgb(243, 249, 254), false);
+    Color.FromArgb(241, 243, 248), Color.FromArgb(255, 255, 255), Color.FromArgb(244, 246, 250),
+    Color.FromArgb(231, 235, 245), Color.FromArgb(218, 223, 234), Color.FromArgb(28, 33, 47),
+    Color.FromArgb(92, 101, 124), Color.FromArgb(61, 79, 191), Color.FromArgb(225, 231, 255),
+    Color.FromArgb(249, 250, 255), Color.FromArgb(64, 82, 203), Color.FromArgb(48, 65, 176),
+    Color.FromArgb(255, 255, 254), Color.FromArgb(247, 248, 253), false);
 
   private static readonly StudioTheme?[] Frames = new StudioTheme?[256];
 
   internal static Color Mix(Color light, Color dark, float t) => Color.FromArgb(
-    (int)MathF.Round(light.R + (dark.R-light.R)*t),
-    (int)MathF.Round(light.G + (dark.G-light.G)*t),
-    (int)MathF.Round(light.B + (dark.B-light.B)*t));
+    (int)MathF.Round(light.R + (dark.R - light.R) * t),
+    (int)MathF.Round(light.G + (dark.G - light.G) * t),
+    (int)MathF.Round(light.B + (dark.B - light.B) * t));
 
   internal static StudioTheme At(float darkAmount)
   {
@@ -126,7 +128,7 @@ internal sealed record StudioTheme(Color Canvas, Color Surface, Color Raised, Co
     button.StudioMaterial = true;
     button.Text = text;
     button.FlatStyle = FlatStyle.Flat;
-    button.FlatAppearance.BorderSize = primary ? 0 : 1;
+    button.FlatAppearance.BorderSize = 0;
     button.FlatAppearance.BorderColor = Edge;
     button.BackColor = primary ? Primary : Raised;
     button.ForeColor = primary ? OnPrimary : Ink;

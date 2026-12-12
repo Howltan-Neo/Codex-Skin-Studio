@@ -18,6 +18,26 @@ internal static class LayoutTests
         lastInspector = panes.Inspector;
       }
     }
+    var overview = new RectangleF(12, 20, 320, 180);
+    var output = new Size(1920, 1080);
+    var crop = WallpaperFraming.Default with { Zoom = 2, X = .25, Y = .75 };
+    var box = ManagerLayout.NavigatorFrame(overview, output, crop, false);
+    Check(box == new RectangleF(52, 87.5f, 160, 90), "navigator outlines exactly the composition in the full image");
+    var mirrored = ManagerLayout.NavigatorFrame(overview, output, crop, true);
+    Check(mirrored.Left == 132 && mirrored.Top == box.Top &&
+      ManagerLayout.NavigatorPosition(overview, mirrored.Size, mirrored.Location, crop, true) == crop,
+      "mirrored map coordinates round-trip without altering the draft");
+    var edge = ManagerLayout.NavigatorPosition(overview, box.Size, new PointF(-500, 500), crop, true);
+    Check(edge.X == 1 && edge.Y == 1, "navigator clamps captured drag outside the source");
+    var portraitMap = new RectangleF(0, 0, 100, 230);
+    var unzoomed = crop with { Zoom = 1 };
+    var tall = ManagerLayout.NavigatorFrame(portraitMap, output, unzoomed, false);
+    Check(tall.Width == 100 && Math.Abs(tall.Height - 56.25) < .01 &&
+      ManagerLayout.NavigatorPosition(portraitMap, tall.Size, PointF.Empty, unzoomed, false).X == .25,
+      "a dimension with no overflow keeps the stored position");
+    Check(ManagerLayout.NavigatorFrame(portraitMap, output, crop with { Mode = "contain" }, true) == portraitMap,
+      "contain shows the entire source");
+
     // Screenshot: 175% scaling, 1113 pixels before the native scroll bar.
     var screenshot = ManagerLayout.ArrangeWallpapers(1113, 959, 20, 168, 30);
     Check(screenshot.Columns == 2 && screenshot.CardBounds(0).Top == screenshot.CardBounds(1).Top,
@@ -115,6 +135,61 @@ internal static class LayoutTests
       ManagerLayout.DragPreviewPosition(0.5, -999, 600) == 1 &&
       ManagerLayout.DragPreviewPosition(0.5, 150, 0) == 0.5,
       "dragging tracks the visible image, clamps both limits and preserves a fitted axis");
+    var point = new PointF(108, 73);
+    var framing = new WallpaperFraming("cover", 1.3, .4, .62);
+    foreach (var mirror in new[] { true, false })
+    {
+      var before = ManagerLayout.PreviewMediaBounds(viewport, portrait, false, framing.Zoom, framing.X, framing.Y);
+      var enlarged = ManagerLayout.ZoomAt(viewport, before, point, framing, 2.5, mirror);
+      var after = ManagerLayout.PreviewMediaBounds(viewport, portrait, false, enlarged.Zoom, enlarged.X, enlarged.Y);
+      float px = mirror ? viewport.Width - point.X : point.X;
+      Check(Math.Abs((px - before.Left) / before.Width - (px - after.Left) / after.Width) < 1e-5 &&
+        Math.Abs((point.Y - before.Top) / before.Height - (point.Y - after.Top) / after.Height) < 1e-5,
+        "wheel zoom preserves the source pixel under the cursor, including mirrored images");
+      var restored = ManagerLayout.ZoomAt(viewport, after, point, enlarged, framing.Zoom, mirror);
+      Check(Math.Abs(restored.X - framing.X) < 1e-5 && Math.Abs(restored.Y - framing.Y) < 1e-5,
+        "opposite wheel changes preserve the composition");
+      Check(ManagerLayout.ZoomAt(viewport, before, point, framing, 8, mirror).Zoom == 3 &&
+        ManagerLayout.ZoomAt(viewport, before, point, framing, -.1, mirror).Zoom == 1,
+        "wheel zoom respects the saved wallpaper limits");
+    }
+    var contain = new WallpaperFraming("contain", 1, .5, .5);
+    Check(ManagerLayout.ZoomAt(viewport, new RectangleF(0, 0, 100, 200), point, contain, 2, false) == contain &&
+      ManagerLayout.ZoomAt(viewport, RectangleF.Empty, point, framing, 2, true) == framing,
+      "contain and unloaded frames ignore zoom");
+    foreach (int dpi in new[] { 96, 120, 144, 168, 192, 216, 240, 288 })
+      foreach (int width in new[] { 480, 500, 665, 747, 748, 749, 819, 989, 990, 991, 1100, 1350, 1920, 3440 })
+        foreach (int requested in new[] { -1, 0, 243, 318, 620, 640, 900 })
+          foreach (bool compact in new[] { false, true })
+            foreach (bool hidden in new[] { false, true })
+              foreach (bool full in new[] { false, true })
+                foreach (bool reveal in new[] { false, true })
+                {
+                  int Px(int n) => (int)Math.Round(n * dpi / 96d);
+                  var client = new Size(Px(width), Px(371));
+                  var panel = ManagerLayout.ArrangeWorkspace(client, dpi, requested, compact, hidden, full, reveal);
+                  var columns = new[] { panel.Navigation, panel.Gallery, panel.Divider, panel.Preview };
+                  var visible = columns.Where(r => !r.IsEmpty).ToList();
+                  Check(visible.Count >= 1 && visible[0].Left == Px(10) && visible[^1].Right == client.Width - Px(10),
+                    "workspace fills the usable width at every scale");
+                  Check(visible.All(r => r.Height == client.Height - Px(10) && r.Width > 0), "all columns align vertically");
+                  for (var col = 1; col < visible.Count; col++)
+                    Check(visible[col].Left >= visible[col - 1].Right, "neighboring panes never overlap");
+                  Check(panel.SinglePane == (width < 748) && panel.Navigation.IsEmpty == full, "responsive breakpoints");
+                  Check(panel.Gallery.IsEmpty == (full || panel.SinglePane && reveal), "narrow preview replaces gallery");
+                  Check(!panel.Preview.IsEmpty == (full || (panel.SinglePane ? reveal : !hidden)), "inspector visibility");
+                  if (!panel.Divider.IsEmpty)
+                    Check(panel.Gallery.Width >= Px(310) && panel.Preview.Width >= Px(262) &&
+                      panel.Preview.Width <= Px(640) && panel.Divider.Width == Px(9), "resizable panel bounds");
+                  if (full) Check(visible.Count == 1, "canvas mode dedicates all inner space to the preview");
+                }
+    var status = new DreamSkinStatus(true, true, false, "Same title", "a.jpg", null, 100, 10, "file-a", "id");
+    Check(status.HasSameWallpaper(status with { RevealPercent = 31, Paused = true }),
+      "playback changes leave pending slider gestures valid");
+    Check(!status.HasSameWallpaper(status with { FramingIdentity = "b" }) &&
+          !status.HasSameWallpaper(status with { MediaPath = "b.jpg" }) &&
+          !status.HasSameWallpaper(status with { ActiveThemeId = "next" }),
+      "neither a shared source nor a shared title lets stale edits target a new selection");
     Console.WriteLine("Manager layout checks passed.");
   }
 

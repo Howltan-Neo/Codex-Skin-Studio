@@ -11,13 +11,17 @@ namespace CodexDreamSkin.Manager;
 // on the first real image, video, or scene cover.
 internal sealed class WallpaperPreview : Panel
 {
-  private WallpaperMediaView? _media;
+  private WallpaperMediaView? _media, _idleHost;
   private string _message = "请选择壁纸";
   private WallpaperFraming _framing = WallpaperFraming.Default;
+  private bool _comparing;
   private bool _editing;
-  private bool _paused;
+  private bool _compose;
+  private PreviewEffects _effects = PreviewEffects.Default;
+  private bool _guides, _square;
+  private bool _paused, _holdVideo;
   private readonly System.Windows.Forms.Timer _releaseTimer = new() { Interval = 500 };
-  private string? _videoPath;
+  private string? _videoPath, _originalVideo, _proxyVideo;
   private TimeSpan _videoPosition;
   private Size _suspendedSize;
   private Action? _restoreImage;
@@ -32,6 +36,9 @@ internal sealed class WallpaperPreview : Panel
   }
 
   public bool HasMedia => _media?.HasMedia == true || !_suspendedSize.IsEmpty;
+  internal BitmapSource? NavigatorSource => _media?.NavigatorSource;
+  internal bool Mirrored => _effects.Flip;
+  internal void TransitionSize(bool expanding) => _media?.TransitionSize(expanding);
   public Size SourceSize => _media is { HasMedia: true } view ? view.SourceSize : _suspendedSize;
   public event Action? MediaChanged;
   public event Action<WallpaperFraming>? FramingDragged;
@@ -39,27 +46,82 @@ internal sealed class WallpaperPreview : Panel
   private WallpaperMediaView Media()
   {
     if (_media is not null) return _media;
-    var view = new WallpaperMediaView { Dock = DockStyle.Fill, BackColor = BackColor };
+    var view = _idleHost;
+    _idleHost = null;
+    if (view is null)
+    {
+      view = new WallpaperMediaView { Dock = DockStyle.Fill, BackColor = BackColor };
+      view.MediaChanged += () =>
+      {
+        if (!ReferenceEquals(view, _media)) return;
+        if (view.HasMedia) _suspendedSize = Size.Empty;
+        MediaChanged?.Invoke();
+      };
+      view.FramingDragged += value => FramingDragged?.Invoke(value);
+      Controls.Add(view);
+    }
     _media = view;
-    view.MediaChanged += () => { if (view.HasMedia) _suspendedSize = Size.Empty; MediaChanged?.Invoke(); };
-    view.FramingDragged += value => FramingDragged?.Invoke(value);
-    if (_paused) view.PauseVideo();
-    view.SetFraming(_framing, _editing);
-    Controls.Add(view);
+    view.BackColor = BackColor;
+    view.Dock = DockStyle.Fill;
+    if (_paused || _holdVideo) view.PauseVideo();
+    else view.ResumeVideo();
+    view.UseSquareCorners(_square);
+    ApplyView();
+    view.Visible = true;
     return view;
   }
 
-  public void SetFraming(WallpaperFraming value, bool editing)
+  // Comparison is a transient render state. Keep the draft, decoder, current
+  // playback time and any changes arriving during the gesture intact.
+  internal void CompareOriginal(bool pressed)
   {
+    if (_comparing == pressed) return;
+    _comparing = pressed;
+    ApplyView();
+  }
+
+  private void ApplyView()
+  {
+    if (_media is not { } view) return;
+    view.SetFraming(_comparing ? WallpaperFraming.Default : _framing, !_comparing && _editing,
+      _comparing ? _editing || _compose : _compose);
+    view.SetEffects(_comparing ? PreviewEffects.Default : _effects);
+    view.SetGuides(!_comparing && _guides);
+  }
+
+  internal void UseSquareCorners(bool square)
+  {
+    _square = square;
+    _media?.UseSquareCorners(square);
+  }
+
+  public void SetFraming(WallpaperFraming value, bool editing, bool compose = false)
+  {
+    if (_editing == editing && _framing == value && _compose == compose) return;
     _framing = value;
     _editing = editing;
-    _media?.SetFraming(value, editing);
+    _compose = compose;
+    if (!_comparing) _media?.SetFraming(value, editing, compose);
+  }
+
+  internal void SetEffects(PreviewEffects effects)
+  {
+    if (effects == _effects) return;
+    _effects = effects;
+    if (!_comparing) _media?.SetEffects(effects);
+  }
+
+  internal void SetGuides(bool enabled)
+  {
+    if (_guides == enabled) return;
+    _guides = enabled;
+    if (!_comparing) _media?.SetGuides(enabled);
   }
 
   public void ShowStatus(string message, BitmapSource? placeholder = null, Action? restore = null, Action? release = null, bool preserveSize = false)
   {
     _releaseTimer.Stop();
-    _videoPath = null;
+    _videoPath = _originalVideo = _proxyVideo = null;
     _videoPosition = TimeSpan.Zero;
     _restoreImage = restore;
     _releaseImage = release;
@@ -77,10 +139,29 @@ internal sealed class WallpaperPreview : Panel
     if (_paused && _media is not null && restore is not null) _releaseTimer.Start();
   }
 
+  internal void BeginLoad(BitmapSource? poster)
+  {
+    if (_paused) return;
+    _videoPath = _originalVideo = _proxyVideo = null;
+    _restoreImage = _releaseImage = null;
+    _suspendedSize = Size.Empty;
+    _message = "正在加载预览…";
+    if (_media is not null || poster is not null) Media().BeginLoad(_message, poster);
+    else Invalidate();
+  }
+
+  internal bool DeferImage(Action restore)
+  {
+    if (!_paused) return false;
+    if (_media is { } view) ParkHost(view);
+    ShowStatus("正在加载预览…", restore: restore);
+    return true;
+  }
+
   public void ShowImage(BitmapSource source, Action? restore = null, Action? release = null)
   {
     _releaseTimer.Stop();
-    _videoPath = null;
+    _videoPath = _originalVideo = _proxyVideo = null;
     _videoPosition = TimeSpan.Zero;
     _restoreImage = restore;
     _releaseImage = release;
@@ -96,22 +177,53 @@ internal sealed class WallpaperPreview : Panel
     if (_paused && restore is not null) _releaseTimer.Start();
   }
 
-  public void ShowVideo(string path)
+  public void ShowVideo(string path, string? proxy = null)
   {
     _releaseTimer.Stop();
-    _videoPath = path;
+    _proxyVideo = proxy;
+    _originalVideo = proxy is null ? null : path;
+    _videoPath = proxy ?? path;
     _restoreImage = null;
     _releaseImage = null;
     _videoPosition = TimeSpan.Zero;
     _suspendedSize = Size.Empty;
     if (_paused)
     {
-      if (_media is not null) { Controls.Remove(_media); _media.Dispose(); _media = null; }
+      if (_media is not null) ParkHost(_media);
       _message = "正在加载视频…";
       Invalidate();
       return;
     }
-    Media().ShowVideo(path);
+    PlayCurrentVideo(TimeSpan.Zero);
+  }
+
+  private void PlayCurrentVideo(TimeSpan position)
+  {
+    if (_videoPath is not { } path) return;
+    Media().ShowVideo(path, position, _originalVideo is null ? null : RetryOriginalVideo);
+  }
+
+  private void RetryOriginalVideo()
+  {
+    _proxyVideo = null;
+    UseOriginalVideo();
+  }
+
+  internal void UseOriginalVideo()
+  {
+    if (_originalVideo is not { } original) return;
+    _videoPosition = _media?.VideoPosition ?? _videoPosition;
+    _videoPath = original;
+    _originalVideo = null;
+    if (!_paused) PlayCurrentVideo(_videoPosition);
+  }
+
+  internal void HoldVideo(bool hold)
+  {
+    if (_holdVideo == hold) return;
+    _holdVideo = hold;
+    if (hold) _media?.PauseVideo();
+    else if (!_paused) _media?.ResumeVideo();
   }
 
   public void PauseVideo()
@@ -121,21 +233,27 @@ internal sealed class WallpaperPreview : Panel
     if ((_videoPath is not null || _restoreImage is not null) && _media is not null) _releaseTimer.Start();
   }
 
-  public void ResumeVideo()
+  public void ResumeVideo(bool detailed = false)
   {
     _releaseTimer.Stop();
     _paused = false;
-    if (_media is null && _videoPath is { } path)
+    if (_media is null && _videoPath is not null)
     {
-      var position = _videoPosition;
-      Media().ShowVideo(path, position);
+      // Returning from a hidden window already requires a decoder restart.
+      // Only downgrade there, never interrupt a running video on canvas exit.
+      if (!detailed && _proxyVideo is not null && _originalVideo is null)
+      {
+        _originalVideo = _videoPath;
+        _videoPath = _proxyVideo;
+      }
+      PlayCurrentVideo(_videoPosition);
     }
     else if (_media is null && _restoreImage is { } restore)
     {
       _restoreImage = null;
       restore();
     }
-    else _media?.ResumeVideo();
+    else if (!_holdVideo) _media?.ResumeVideo();
   }
 
   private void ReleasePausedMedia()
@@ -147,12 +265,25 @@ internal sealed class WallpaperPreview : Panel
       if (_videoPath is not null) _videoPosition = view.VideoPosition;
       _suspendedSize = view.SourceSize;
     }
-    Controls.Remove(view);
-    _media = null;
-    view.Dispose();
+    ParkHost(view);
     _releaseImage?.Invoke();
     _message = _videoPath is null ? "正在加载预览…" : "正在加载视频…";
     Invalidate();
+  }
+
+  private void ParkHost(WallpaperMediaView view)
+  {
+    // Recreating a WinForms/WPF interop host on every restore retains native
+    // compositor sections and mutexes. Keep one empty, hidden 1px host for
+    // the lifetime of the preview, with no source, effect or active decoder.
+    _media = null;
+    _idleHost = view;
+    view.Visible = false;
+    view.ShowStatus(string.Empty);
+    view.SetEffects(PreviewEffects.Default);
+    view.SetGuides(false);
+    view.Dock = DockStyle.None;
+    view.SetBounds(0, 0, 1, 1);
   }
 
   protected override void Dispose(bool disposing)
@@ -181,7 +312,16 @@ internal sealed class WallpaperMediaView : ElementHost
 {
   private readonly WpfControls.Grid _surface = new() { Background = WpfMedia.Brushes.Black, ClipToBounds = true };
   private readonly WpfControls.Canvas _canvas = new() { ClipToBounds = true };
-  private readonly WpfMedia.TranslateTransform _mediaOffset = new();
+  private readonly WpfMedia.MatrixTransform _placement = new();
+  private readonly WpfControls.Border _gradeLayer = new();
+  private readonly WpfMedia.ScaleTransform _effectScale = new();
+  private readonly WpfMedia.ScaleTransform _transition = new();
+  private PreviewEffects _effects = PreviewEffects.Default;
+  private bool _compose;
+  private StudioGradeEffect? _grade;
+  private readonly WpfControls.Canvas _guidesLayer = new() { IsHitTestVisible = false, Visibility = Wpf.Visibility.Collapsed };
+  private System.Windows.Interop.HwndSource? _host;
+  private bool _guides;
   private readonly WpfMedia.RectangleGeometry _clip = new();
   private readonly WpfControls.Image _image = new() { Stretch = WpfMedia.Stretch.Fill };
   private readonly WpfControls.Image _placeholder = new()
@@ -211,38 +351,60 @@ internal sealed class WallpaperMediaView : ElementHost
   public WallpaperMediaView()
   {
     AccessibleName = "壁纸预览与裁切画布";
-    _image.RenderTransform = _mediaOffset;
+    WpfMedia.RenderOptions.SetBitmapScalingMode(_image, WpfMedia.BitmapScalingMode.HighQuality);
+    WpfMedia.RenderOptions.SetBitmapScalingMode(_placeholder, WpfMedia.BitmapScalingMode.HighQuality);
+    _image.RenderTransform = _placement;
     _canvas.Children.Add(_image);
-    _surface.Children.Add(_canvas);
+    _gradeLayer.Child = _canvas;
+    _gradeLayer.RenderTransformOrigin = new Wpf.Point(.5, .5);
+    var transforms = new WpfMedia.TransformGroup();
+    transforms.Children.Add(_effectScale);
+    transforms.Children.Add(_transition);
+    _gradeLayer.RenderTransform = transforms;
+    _surface.Children.Add(_gradeLayer);
     _surface.Children.Add(_placeholder);
     _surface.Children.Add(_status);
+    _surface.Children.Add(_guidesLayer);
+    _surface.Loaded += (_, _) =>
+    {
+      if (_host is not null) return;
+      _host = Wpf.PresentationSource.FromVisual(_surface) as System.Windows.Interop.HwndSource;
+      _host?.AddHook(HandleWheel);
+    };
+    _surface.Unloaded += (_, _) => DetachWindow();
     _surface.Clip = _clip;
     _surface.SizeChanged += (_, _) =>
     {
       UpdateClip();
+      if (_guidesLayer.IsVisible) DrawGuides();
       LayoutMedia();
     };
     _surface.MouseLeftButtonDown += BeginDrag;
     _surface.MouseMove += MoveDrag;
+    _surface.MouseWheel += ZoomAtPointer;
     _surface.MouseLeftButtonUp += (_, _) => EndDrag();
-    _surface.LostMouseCapture += (_, _) => _drag = null;
+    _surface.LostMouseCapture += (_, _) => { _drag = null; ShowGuides(); };
     Child = _surface;
     ShowStatus("请选择壁纸");
   }
 
   public bool HasMedia => !_mediaSize.IsEmpty;
+  internal BitmapSource? NavigatorSource => HasMedia && _video is null ? _image.Source as BitmapSource : null;
   public Size SourceSize => Size.Round(_mediaSize);
   public TimeSpan VideoPosition => _systemDecoder?.Position ?? _video?.Position ?? TimeSpan.Zero;
   public event Action? MediaChanged;
   public event Action<WallpaperFraming>? FramingDragged;
 
-  public void SetFraming(WallpaperFraming value, bool editing)
+  public void SetFraming(WallpaperFraming value, bool editing, bool compose)
   {
+    _compose = compose;
     _framing = value;
     if (_editing != editing)
     {
       _editing = editing;
+      if (editing) ResetSizeTransition();
       UpdateClip();
+      ShowGuides();
     }
     if (!CanDrag())
     {
@@ -252,15 +414,87 @@ internal sealed class WallpaperMediaView : ElementHost
     LayoutMedia();
   }
 
+  private bool _square;
+
+  internal void UseSquareCorners(bool square)
+  {
+    if (_square == square) return;
+    _square = square;
+    UpdateClip();
+  }
+
   private void UpdateClip()
   {
-    var radius = _editing ? 0 : 12;
+    var radius = _editing || _square ? 0 : 12;
     _clip.Rect = new Wpf.Rect(0, 0, _surface.ActualWidth, _surface.ActualHeight);
     _clip.RadiusX = _clip.RadiusY = radius;
   }
 
+  // Animate only the existing WPF visual once its HWND has the final bounds.
+  // No bitmap snapshots or per-frame native layout. The entire picture is
+  // visible throughout; input and the framing matrix remain independent.
+  internal void TransitionSize(bool expanding)
+  {
+    if (!_surface.IsVisible || !HasMedia || _editing ||
+        !Wpf.SystemParameters.ClientAreaAnimation || SystemInformation.HighContrast) return;
+    static WpfMedia.Animation.DoubleAnimation Ease(double from, int ms) => new(from, 1, TimeSpan.FromMilliseconds(ms))
+    {
+      FillBehavior = WpfMedia.Animation.FillBehavior.Stop,
+      DecelerationRatio = .93
+    };
+    var settle = expanding ? Ease(.978, 142) : null;
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleXProperty, settle);
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleYProperty, settle);
+    _gradeLayer.BeginAnimation(Wpf.UIElement.OpacityProperty, Ease(expanding ? .86 : .91, expanding ? 130 : 94));
+  }
+
+  private void ResetSizeTransition()
+  {
+    if (!_transition.HasAnimatedProperties) return;
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleXProperty, null);
+    _transition.BeginAnimation(WpfMedia.ScaleTransform.ScaleYProperty, null);
+  }
+
+  private long _loadStarted;
+
+  internal void BeginLoad(string message, BitmapSource? poster)
+  {
+    StopVideo();
+    ResetSizeTransition();
+    EndDrag();
+    _loadStarted = Environment.TickCount64;
+    _mediaSize = SizeF.Empty;
+    _image.Source = null;
+    _image.Visibility = Wpf.Visibility.Collapsed;
+    _placeholder.Source = poster;
+    _placeholder.Stretch = WpfMedia.Stretch.Uniform;
+    _placeholder.Opacity = poster is null ? 0 : .82;
+    _status.Text = message;
+    _status.Visibility = poster is null ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+    // Don't relayout the inspector for a transient empty frame.
+  }
+
+  private void RevealFrame()
+  {
+    _placeholder.Source = null;
+    _status.Visibility = Wpf.Visibility.Collapsed;
+    long started = _loadStarted;
+    _loadStarted = 0;
+    if (started == 0 || Environment.TickCount64 - started < 65 ||
+        !Wpf.SystemParameters.ClientAreaAnimation || SystemInformation.HighContrast) return;
+    var reveal = new WpfMedia.Animation.DoubleAnimation(.82, 1, TimeSpan.FromMilliseconds(105))
+    {
+      FillBehavior = WpfMedia.Animation.FillBehavior.Stop,
+      DecelerationRatio = .85,
+    };
+    _gradeLayer.BeginAnimation(Wpf.UIElement.OpacityProperty, reveal);
+  }
+
   public void ShowStatus(string message, BitmapSource? placeholder = null)
   {
+    _loadStarted = 0;
+    _placeholder.Stretch = WpfMedia.Stretch.Uniform;
+    _placeholder.Opacity = .42;
     StopVideo();
     _image.Source = null;
     _image.Visibility = Wpf.Visibility.Collapsed;
@@ -273,27 +507,28 @@ internal sealed class WallpaperMediaView : ElementHost
   public void ShowImage(BitmapSource source)
   {
     StopVideo();
-    _placeholder.Source = null;
     _image.Source = source;
     _image.Visibility = Wpf.Visibility.Visible;
-    _status.Visibility = Wpf.Visibility.Collapsed;
+    RevealFrame();
     SetMediaSize(new SizeF(source.PixelWidth, source.PixelHeight));
   }
 
-  public void ShowVideo(string path, TimeSpan? resumePosition = null)
+  public void ShowVideo(string path, TimeSpan? resumePosition = null, Action? fallback = null)
   {
     var uri = new Uri(path, UriKind.Absolute);
-    ShowStatus("正在加载视频…");
+    if (_loadStarted == 0) ShowStatus("正在加载视频…");
+    else StopVideo();
     var video = new WpfControls.MediaElement
     {
-      RenderTransform = _mediaOffset,
+      RenderTransform = _placement,
       LoadedBehavior = WpfControls.MediaState.Manual,
-      UnloadedBehavior = WpfControls.MediaState.Stop,
+      UnloadedBehavior = WpfControls.MediaState.Close,
       Stretch = WpfMedia.Stretch.Fill,
       Volume = 0,
       Width = 0,
       Height = 0,
     };
+    WpfMedia.RenderOptions.SetBitmapScalingMode(video, WpfMedia.BitmapScalingMode.HighQuality);
     _video = video;
     _canvas.Children.Add(video);
     video.MediaOpened += (_, _) =>
@@ -305,12 +540,13 @@ internal sealed class WallpaperMediaView : ElementHost
           try { video.Position = position; }
           catch (InvalidOperationException) { }
         }
-        _status.Visibility = Wpf.Visibility.Collapsed;
+        RevealFrame();
         SetMediaSize(new SizeF(video.NaturalVideoWidth, video.NaturalVideoHeight));
       }
       else if (ReferenceEquals(_video, video))
       {
-        ShowStatus("视频预览没有可用的画面");
+        if (fallback is not null) fallback();
+        else ShowStatus("视频预览没有可用的画面");
       }
     };
     video.MediaEnded += (_, _) =>
@@ -322,7 +558,8 @@ internal sealed class WallpaperMediaView : ElementHost
         if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
             video.Position == TimeSpan.Zero && (!video.NaturalDuration.HasTimeSpan || video.NaturalDuration.TimeSpan == TimeSpan.Zero))
         {
-          _ = ShowSystemVideoAsync(path, resumePosition ?? TimeSpan.Zero);
+          if (fallback is not null) fallback();
+          else _ = ShowSystemVideoAsync(path, resumePosition ?? TimeSpan.Zero);
           return;
         }
         video.Position = TimeSpan.Zero;
@@ -333,7 +570,8 @@ internal sealed class WallpaperMediaView : ElementHost
     {
       if (ReferenceEquals(_video, video))
       {
-        if (Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase))
+        if (fallback is not null) fallback();
+        else if (Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase))
           _ = ShowSystemVideoAsync(path, resumePosition ?? TimeSpan.Zero);
         else
           ShowStatus("当前系统无法解码此视频");
@@ -361,7 +599,7 @@ internal sealed class WallpaperMediaView : ElementHost
           if (token.IsCancellationRequested || _videoPaused) return;
           _image.Source = frame;
           _image.Visibility = Wpf.Visibility.Visible;
-          _status.Visibility = Wpf.Visibility.Collapsed;
+          if (_mediaSize.IsEmpty) RevealFrame();
           var size = new SizeF(frame.PixelWidth, frame.PixelHeight);
           if (size != _mediaSize) SetMediaSize(size);
         }, System.Windows.Threading.DispatcherPriority.Render, token), token, resumePosition), token);
@@ -396,18 +634,20 @@ internal sealed class WallpaperMediaView : ElementHost
     _video?.Play();
   }
 
-  public static BitmapSource DecodeImage(string path)
+  public static BitmapSource DecodeImage(string path, int maxEdge = 1920)
   {
     using var stream = File.OpenRead(path);
     if (stream.Length is <= 0 or > 10 * 1024 * 1024)
     {
       throw new InvalidDataException("壁纸图片必须在 10 MiB 以内。");
     }
-    return DecodeImage(stream);
+    return DecodeImage(stream, maxEdge);
   }
 
   public static BitmapSource DecodeSceneFrame(Bitmap frame)
   {
+    var copy = ScenePreviewFrame.CopyStill(frame);
+    if (copy is not null) return copy;
     using var stream = new MemoryStream();
     frame.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
     stream.Position = 0;
@@ -418,20 +658,36 @@ internal sealed class WallpaperMediaView : ElementHost
   {
     if (disposing)
     {
+      DetachWindow();
       StopVideo();
+      _image.Source = _placeholder.Source = null;
+      _canvas.Effect = _gradeLayer.Effect = null;
     }
     base.Dispose(disposing);
   }
 
-  private static BitmapSource DecodeImage(Stream stream)
+  internal static BitmapSource DecodeImage(Stream stream, int maxEdge = 1920)
   {
-    var image = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-    if (image.PixelWidth > 16384 || image.PixelHeight > 16384 ||
-        (long)image.PixelWidth * image.PixelHeight > 50_000_000)
-    {
+    // Inspect the header before allocating any large decoded surface. Use WIC's
+    // scaled decoder where supported and detach from the file before returning.
+    var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.PreservePixelFormat,
+      BitmapCacheOption.None);
+    int width = frame.PixelWidth, height = frame.PixelHeight;
+    if (width is <= 0 or > 16384 || height is <= 0 or > 16384 || (long)width * height > 50_000_000)
       throw new InvalidDataException("壁纸图片超过像素上限。");
+    var orientation = (frame.Metadata as BitmapMetadata)?.GetQuery("/app1/ifd/{ushort=274}");
+    var image = new BitmapImage();
+    stream.Position = 0;
+    image.BeginInit();
+    image.CacheOption = BitmapCacheOption.OnLoad;
+    image.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+    image.StreamSource = stream;
+    if (Math.Max(width, height) > maxEdge)
+    {
+      if (width > height) image.DecodePixelWidth = maxEdge;
+      else image.DecodePixelHeight = maxEdge;
     }
-    var orientation = (image.Metadata as BitmapMetadata)?.GetQuery("/app1/ifd/{ushort=274}");
+    image.EndInit();
     var transform = orientation switch
     {
       (ushort)2 => new WpfMedia.Matrix(-1, 0, 0, 1, 0, 0),
@@ -458,14 +714,21 @@ internal sealed class WallpaperMediaView : ElementHost
     if (_video is { } video)
     {
       _video = null;
+      // Stop-on-unload can reopen a closed source as WPF removes the
+      // element. Detach the URI before removal so no decoder survives a switch.
       video.Close();
+      video.Source = null;
       _canvas.Children.Remove(video);
     }
   }
 
   private void SetMediaSize(SizeF size)
   {
-    EndDrag();
+    // Replacing the same composition with a sharper decode should not
+    // release capture underneath an ongoing framing gesture.
+    if (_drag is not null && (_mediaSize.Width <= 0 || size.Width <= 0 ||
+        Math.Abs(_mediaSize.Height / _mediaSize.Width - size.Height / size.Width) > .005f))
+      EndDrag();
     _mediaSize = size;
     UpdateCursor();
     LayoutMedia();
@@ -475,17 +738,127 @@ internal sealed class WallpaperMediaView : ElementHost
   private SizeF Viewport() => new((float)_surface.ActualWidth, (float)_surface.ActualHeight);
 
   private RectangleF MediaBounds(SizeF viewport) => ManagerLayout.PreviewMediaBounds(
-    viewport, _mediaSize, !_editing || _framing.Mode == "contain", _framing.Zoom, _framing.X, _framing.Y);
+    viewport, _mediaSize, (!_editing && !_compose) || _framing.Mode == "contain", _framing.Zoom, _framing.X, _framing.Y);
 
   private void LayoutMedia()
   {
     var media = (Wpf.FrameworkElement?)_video ?? _image;
-    var bounds = MediaBounds(Viewport());
-    if (media.Width != bounds.Width) media.Width = bounds.Width;
-    if (media.Height != bounds.Height) media.Height = bounds.Height;
-    // Pan the existing frame without arranging the canvas on each pointer move.
-    _mediaOffset.X = bounds.Left;
-    _mediaOffset.Y = bounds.Top;
+    var viewport = Viewport();
+    var fit = ManagerLayout.PreviewMediaBounds(viewport, _mediaSize, true, 1, .5, .5);
+    if (media.Width != fit.Width) media.Width = fit.Width;
+    if (media.Height != fit.Height) media.Height = fit.Height;
+    if (fit.Width <= 0 || fit.Height <= 0) return;
+    // Only a render transform changes while zooming or panning. This keeps
+    // layout, decoding, and Media Foundation out of pointer move events.
+    var bounds = MediaBounds(viewport);
+    var matrix = new WpfMedia.Matrix(bounds.Width / fit.Width, 0, 0, bounds.Height / fit.Height, bounds.Left, bounds.Top);
+    if (_placement.Matrix != matrix) _placement.Matrix = matrix;
+  }
+
+  internal void SetEffects(PreviewEffects effects)
+  {
+    if (_effects == effects) return;
+    _effects = effects;
+    double scale = 1 + effects.Blur / 200d;
+    _effectScale.ScaleX = effects.Flip ? -scale : scale;
+    _effectScale.ScaleY = scale;
+    if (effects.Blur == 0) _gradeLayer.Effect = null;
+    else
+    {
+      var blur = _gradeLayer.Effect as WpfMedia.Effects.BlurEffect ?? new WpfMedia.Effects.BlurEffect();
+      blur.Radius = Math.Clamp(effects.Blur * 1.6, 0, 40);
+      _gradeLayer.Effect = blur;
+    }
+    if (effects.HasGrade && StudioGradeEffect.Supported)
+    {
+      _grade ??= new StudioGradeEffect();
+      _grade.Set(effects);
+      _canvas.Effect = _grade;
+    }
+    else
+    {
+      _canvas.Effect = null;
+      _grade = null;
+    }
+  }
+
+  internal void SetGuides(bool enabled)
+  {
+    _guides = enabled;
+    ShowGuides();
+  }
+
+  private void ShowGuides()
+  {
+    bool visible = _editing && (_guides || _drag.HasValue);
+    _guidesLayer.Visibility = visible ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+    if (visible) DrawGuides();
+  }
+
+  private void DrawGuides()
+  {
+    var width = _surface.ActualWidth;
+    var height = _surface.ActualHeight;
+    if (width <= 0 || height <= 0) return;
+    if (_guidesLayer.Children.Count == 0)
+    {
+      for (int i = 0; i < 8; i++)
+        _guidesLayer.Children.Add(new System.Windows.Shapes.Line
+        {
+          StrokeThickness = i % 2 == 0 ? 1.8 : .85,
+          Stroke = i % 2 == 0 ? WpfMedia.Brushes.Black : WpfMedia.Brushes.White,
+          Opacity = i % 2 == 0 ? .29 : .86,
+        });
+    }
+    for (int i = 0; i < _guidesLayer.Children.Count; i++)
+    {
+      var line = (System.Windows.Shapes.Line)_guidesLayer.Children[i];
+      double t = (i % 4 / 2 + 1) / 3d;
+      if (i < 4) { line.X1 = line.X2 = width * t; line.Y1 = 0; line.Y2 = height; }
+      else { line.Y1 = line.Y2 = height * t; line.X1 = 0; line.X2 = width; }
+    }
+  }
+
+  private void DetachWindow()
+  {
+    if (_host is { IsDisposed: false }) _host.RemoveHook(HandleWheel);
+    _host = null;
+  }
+
+  // Wheel messages may reach the child HWND without a WPF focus target,
+  // particularly when the previous action was on the WinForms zoom slider.
+  private nint HandleWheel(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+  {
+    if (message == 0x020A && CanDrag() && _surface.IsLoaded)
+    {
+      var screen = new Wpf.Point(unchecked((short)(long)lParam), unchecked((short)((long)lParam >> 16)));
+      var where = _surface.PointFromScreen(screen);
+      if (where.X >= 0 && where.X <= _surface.ActualWidth && where.Y >= 0 && where.Y <= _surface.ActualHeight)
+      {
+        handled = true;
+        Zoom(where, unchecked((short)((long)wParam >> 16)));
+      }
+    }
+    return 0;
+  }
+
+  private void ZoomAtPointer(object sender, WpfInput.MouseWheelEventArgs args)
+  {
+    if (!CanDrag() || args.Handled) return;
+    args.Handled = true;
+    Zoom(args.GetPosition(_surface), args.Delta);
+  }
+
+  private void Zoom(Wpf.Point point, int delta)
+  {
+    double zoom = Math.Round(Math.Clamp(_framing.Zoom + delta / 2400d, 1, 3), 3);
+    if (zoom == _framing.Zoom) return;
+    EndDrag();
+    var viewport = Viewport();
+    var bounds = MediaBounds(viewport);
+    var next = ManagerLayout.ZoomAt(viewport, bounds, new PointF((float)point.X, (float)point.Y),
+      _framing, zoom, _effects.Flip);
+    FramingDragged?.Invoke(next);
   }
 
   private bool CanDrag() => _editing && HasMedia && _framing.Mode == "cover";
@@ -498,12 +871,20 @@ internal sealed class WallpaperMediaView : ElementHost
     {
       return;
     }
+    if (args.ClickCount == 2)
+    {
+      EndDrag();
+      FramingDragged?.Invoke(WallpaperFraming.Default);
+      args.Handled = true;
+      return;
+    }
     var viewport = Viewport();
     var bounds = MediaBounds(viewport);
     if (_surface.CaptureMouse())
     {
       _drag = (args.GetPosition(_surface), _framing.X, _framing.Y,
         bounds.Width - viewport.Width, bounds.Height - viewport.Height);
+      ShowGuides();
       args.Handled = true;
     }
   }
@@ -517,7 +898,7 @@ internal sealed class WallpaperMediaView : ElementHost
     var offset = args.GetPosition(_surface) - drag.Start;
     var framing = _framing with
     {
-      X = ManagerLayout.DragPreviewPosition(drag.X, offset.X, drag.OverflowX),
+      X = ManagerLayout.DragPreviewPosition(drag.X, _effects.Flip ? -offset.X : offset.X, drag.OverflowX),
       Y = ManagerLayout.DragPreviewPosition(drag.Y, offset.Y, drag.OverflowY),
     };
     if (framing != _framing) FramingDragged?.Invoke(framing);
@@ -531,5 +912,6 @@ internal sealed class WallpaperMediaView : ElementHost
     }
     _drag = null;
     _surface.ReleaseMouseCapture();
+    ShowGuides();
   }
 }

@@ -70,6 +70,20 @@ function Find-DreamSkinManagerSavedTheme {
   return $matches[0]
 }
 
+function Read-DreamSkinCommitSignal {
+  # The manager sends one short ASCII line. Stop reading malformed payloads
+  # before allocating an unbounded line or touching the active selection.
+  $line = [Text.StringBuilder]::new(96)
+  while ($line.Length -lt 96) {
+    $c = [Console]::In.Read()
+    if ($c -eq -1) { return '' }
+    if ($c -eq 10) { return $line.ToString().TrimEnd([char]13) }
+    if (($c -lt 32 -and $c -ne 13) -or $c -gt 126) { break }
+    [void]$line.Append([char]$c)
+  }
+  throw 'Invalid wallpaper commit signal.'
+}
+
 if ($WaitForSceneReady) {
   if ($Action -cnotin @('SetWallpaper', 'UseWallpaperEngine')) { throw 'This action does not support deferred wallpaper application.' }
   if ($PrepareGeneratedPoster) {
@@ -81,12 +95,12 @@ if ($WaitForSceneReady) {
     }
     $script:DreamSkinValidatedImageKey = '.jpg:' + $digest
   }
-  $signal = [Console]::ReadLine()
+  $signal = Read-DreamSkinCommitSignal
   if ($signal -ceq 'studio-scene-preflight') {
     if ($Action -cne 'SetWallpaper') { throw 'Only a local image supports poster preflight.' }
     Assert-DreamSkinNoReparseComponents -Path $Path
     $null = Get-DreamSkinImageDigest -Path $Path -ValidateImage
-    $signal = [Console]::ReadLine()
+    $signal = Read-DreamSkinCommitSignal
   } elseif ($signal -ceq 'studio-media-preflight') {
     Assert-DreamSkinNoReparseComponents -Path $Path
     Assert-DreamSkinVideoFile -Path $Path -WorkshopReference:($Action -ceq 'UseWallpaperEngine')
@@ -104,9 +118,23 @@ if ($WaitForSceneReady) {
       $stream.Position = [Math]::Max($stream.Position, $stream.Length - 1MB)
       while ($stream.Read($buffer, 0, $buffer.Length) -gt 0) {}
     } finally { $stream.Dispose() }
-    $signal = [Console]::ReadLine()
+    $signal = Read-DreamSkinCommitSignal
   }
-  if ($signal -cne 'studio-scene-ready') { throw 'Scene preparation did not complete.' }
+  if ($signal -cne 'studio-scene-ready') {
+    if ($null -ne $requestedFraming -or
+      $signal -cnotmatch '^studio-scene-ready\|(cover|contain)\|([1-3](?:\.[0-9]{1,17})?)\|([01](?:\.[0-9]{1,17})?)\|([01](?:\.[0-9]{1,17})?)$') {
+      throw 'Scene preparation did not complete.'
+    }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $zoom = [double]::Parse($Matches[2], $culture)
+    $x = [double]::Parse($Matches[3], $culture)
+    $y = [double]::Parse($Matches[4], $culture)
+    if ($zoom -gt 3 -or $x -gt 1 -or $y -gt 1) { throw 'Invalid wallpaper framing.' }
+    $requestedFraming = ConvertTo-DreamSkinWallpaperFraming -Value ([pscustomobject]@{
+      mode = $Matches[1]; zoom = $zoom; x = $x; y = $y
+    })
+    if ($null -eq $requestedFraming) { throw 'Invalid wallpaper framing.' }
+  }
 }
 
 switch ($Action) {
@@ -152,15 +180,7 @@ switch ($Action) {
       if (-not $fullPath) { throw '此场景没有可用于 Codex 的预览图，当前外观保持不变。' }
       $displayName = "$($reference.WorkshopId) · 场景预览"
     }
-    $theme = $null
-    if (Test-Path -LiteralPath $paths.Active -PathType Container) {
-      try {
-        $theme = (Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata).Theme
-      } catch {
-        $theme = $null
-      }
-    }
-    $result = Set-DreamSkinActiveTheme -ImagePath $fullPath -Theme $theme `
+    $result = Set-DreamSkinActiveTheme -ImagePath $fullPath -Theme $null -InheritActiveTheme -SynchronizeCommit `
       -Name $displayName -StateRoot $StateRoot `
       -FramingIdentity (Get-DreamSkinWallpaperFramingIdentity -MediaPath $framingPath) -WallpaperFraming $requestedFraming
     [pscustomobject]@{
@@ -288,7 +308,7 @@ switch ($Action) {
     Initialize-DreamSkinManagerThemeStore
     $saved = Find-DreamSkinManagerSavedTheme
     ConvertTo-DreamSkinManagerThemeResult -Action $Action `
-      -LoadedTheme (Use-DreamSkinSavedTheme -ThemeDirectory $saved.Path -StateRoot $StateRoot `
+      -LoadedTheme (Use-DreamSkinSavedTheme -ThemeDirectory $saved.Path -StateRoot $StateRoot -SynchronizeCommit `
         -ScenePath $Path -StreamUrl $StreamUrl -WallpaperFraming $requestedFraming) |
       ConvertTo-Json -Depth 5
   }
@@ -324,14 +344,27 @@ switch ($Action) {
   }
   'UseWallpaperEngine' {
     if (-not $Path) { throw 'UseWallpaperEngine requires -Path.' }
-    Initialize-DreamSkinManagerThemeStore
+    # Installation, startup and theme management maintain the bundled presets.
+    # Switching to a Workshop file only needs a healthy store and transaction
+    # recovery. Keep first-run initialization for a new or incomplete store.
+    $activeFile = Join-Path $paths.Active 'theme.json'
+    Assert-DreamSkinNoReparseComponents -Path $activeFile
+    if ((Test-Path -LiteralPath $activeFile -PathType Leaf) -and
+        (Test-Path -LiteralPath $paths.Saved -PathType Container)) {
+      foreach ($directory in @($paths.Root, $paths.Active, $paths.Saved, $paths.Images)) {
+        Ensure-DreamSkinManagedDirectory -Path $directory -Root $paths.Root
+      }
+      Invoke-DreamSkinThemeReplacementRecovery -Paths $paths
+    } else {
+      Initialize-DreamSkinManagerThemeStore
+    }
     $applyArguments = if (Test-Path -LiteralPath $Path -PathType Leaf) {
       @{ MediaPath = $Path }
     } else {
       @{ ProjectDirectory = $Path }
     }
     ConvertTo-DreamSkinManagerThemeResult -Action $Action `
-      -LoadedTheme (Set-DreamSkinActiveWallpaperEngineTheme @applyArguments -Theme $null `
+      -LoadedTheme (Set-DreamSkinActiveWallpaperEngineTheme @applyArguments -SynchronizeCommit -Theme $null `
         -Name $Name -StateRoot $StateRoot -WallpaperFraming $requestedFraming) |
       ConvertTo-Json -Depth 5
   }
@@ -362,6 +395,7 @@ switch ($Action) {
     $applyArguments = @{}
     if ($RefreshActiveScene) {
       $applyArguments.LoadedTheme = Read-DreamSkinTheme -ThemeDirectory $paths.Active
+      $applyArguments.RefreshActiveScene = $true
       $safeCssPath = Join-Path $paths.Active 'theme.css'
       if (Test-Path -LiteralPath $safeCssPath -PathType Leaf) { $applyArguments.SafeCssPath = $safeCssPath }
     } else {
@@ -370,7 +404,7 @@ switch ($Action) {
       $applyArguments.WallpaperFraming = $requestedFraming
     }
     ConvertTo-DreamSkinManagerThemeResult -Action $Action `
-      -LoadedTheme (Set-DreamSkinActiveSceneStreamTheme @applyArguments -ScenePath $Path `
+      -LoadedTheme (Set-DreamSkinActiveSceneStreamTheme @applyArguments -ScenePath $Path -SynchronizeCommit `
         -StreamUrl $StreamUrl -Name $Name -StateRoot $StateRoot) |
       ConvertTo-Json -Depth 5
   }

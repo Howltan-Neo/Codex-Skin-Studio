@@ -87,15 +87,18 @@ internal sealed record WallpaperEngineItem(
 internal sealed record WallpaperEngineGalleryItem(
   string Id, string Title, string Type, string ProjectDirectory,
   string? PreviewPath, string? ApplyPath, string? ApplyMode, string? ScenePath = null,
-  string? Source = null, string? Rating = null)
+  string? Source = null, string? Rating = null, string? PosterPath = null)
 {
   public bool CanApply => ApplyMode is not null || ScenePath is not null;
+  internal static string MediaIdentity(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+    System.Text.Encoding.UTF8.GetBytes("media:" + Path.GetFullPath(path).ToUpperInvariant())));
   public string TypeLabel => Type switch
   {
     "video" => "视频",
     "scene" => "场景",
     "web" => "网页",
     "slideshow" => "幻灯片",
+    "empty" => "无壁纸",
     "application" => "应用程序",
     _ => "图片",
   };
@@ -105,10 +108,31 @@ internal sealed record WallpaperPlaylist(string Id, string Name, string[] Wallpa
 {
   internal const string FavoritesId = "studio-favorites";
 
+  // An edit is tied to one immutable snapshot, including when a record is
+  // replaced using "with". Do not serialize this transient token to settings.
+  private sealed class Stamp { public string Value { get; } = Guid.NewGuid().ToString("N"); }
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WallpaperPlaylist, Stamp> Versions = new();
+  internal string EditVersion => Versions.GetValue(this, static _ => new Stamp()).Value;
+
   public override string ToString() => $"{Name} · {WallpaperIds.Length} 张";
 }
 
 internal sealed record WallpaperEngineLibrary(WallpaperEngineGalleryItem[] Items, WallpaperPlaylist[] Playlists);
+
+internal sealed record CodexWindowIdentity(int Pid, long StartedUtcTicks, nint Window);
+
+internal static class StudioThreadLink
+{
+  internal static bool TryParse(string? input, out Guid thread)
+  {
+    const string prefix = "codex://threads/";
+    thread = Guid.Empty;
+    if (input is null || input.Length > 128) return false;
+    var value = input.Trim();
+    return value.Length == prefix.Length + 36 && value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+      Guid.TryParseExact(value.AsSpan(prefix.Length), "D", out thread) && thread != Guid.Empty;
+  }
+}
 
 internal sealed record DreamSkinStatus(
   bool WatcherRunning,
@@ -119,8 +143,27 @@ internal sealed record DreamSkinStatus(
   WallpaperKind? MediaKind,
   int RevealPercent,
   int? PanelTransparencyPercent = null,
-  string? FramingIdentity = null)
+  string? FramingIdentity = null,
+  string? ActiveThemeId = null)
 {
+  internal CodexWindowIdentity? RestartTarget { get; init; }
+
+  // A live Studio scene is represented by its committed JPEG first frame.
+  // Match only the validated scene source, never a same-named static cover.
+  internal bool MatchesScenePoster(WallpaperEngineGalleryItem? item) =>
+    WatcherRunning && CodexRunning && !Paused && MediaKind == WallpaperKind.Image &&
+    MediaPath is not null && Path.GetExtension(MediaPath).Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+    item is { Type: "scene", ScenePath: { } scene } && Path.IsPathFullyQualified(scene) &&
+    item.Title == ActiveTheme && FramingIdentity is { Length: 64 } identity &&
+    identity.Equals(WallpaperEngineGalleryItem.MediaIdentity(scene), StringComparison.OrdinalIgnoreCase);
+
+  // Compare the media, not the display name. A playlist may contain different
+  // wallpapers with identical titles. Saved themes can share their source file.
+  public bool HasSameWallpaper(DreamSkinStatus other) =>
+    (ActiveThemeId is not null || MediaPath is not null || FramingIdentity is not null) &&
+    ActiveThemeId == other.ActiveThemeId && FramingIdentity == other.FramingIdentity &&
+    string.Equals(MediaPath, other.MediaPath, StringComparison.OrdinalIgnoreCase);
+
   public string Summary => Paused
     ? CodexRunning
       ? "Codex 已打开 · 壁纸已暂停"
@@ -146,6 +189,14 @@ internal sealed class AppSettings
   public string WallpaperSourcePath { get; set; } = string.Empty;
   public bool StartWithWindows { get; set; }
   public int InterfaceTheme { get; set; }
+  public int GalleryDensity { get; set; }
+  public int GalleryView { get; set; }
+  public int GallerySort { get; set; }
+  public bool ApplyOnClick { get; set; }
+  public int PreviewWidth { get; set; }
+  public bool CompactNavigation { get; set; }
+  public int WindowWidth { get; set; }
+  public int WindowHeight { get; set; }
   public List<WallpaperEngineReference> WallpaperEngineImports { get; set; } = new();
   public List<WallpaperPlaylist> WallpaperPlaylists { get; set; } = new();
   public WallpaperPlaylist? FavoriteWallpapers { get; set; }
@@ -191,6 +242,7 @@ internal sealed class SettingsStore
         settings.LibraryPath = string.Empty;
       }
       settings.AllRotationMinutes = Math.Clamp(settings.AllRotationMinutes, 1, 1440);
+      if (settings.GallerySort is < 0 or > 5) settings.GallerySort = 0;
       settings.WallpaperEngineImports ??= new List<WallpaperEngineReference>();
       settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
         .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&

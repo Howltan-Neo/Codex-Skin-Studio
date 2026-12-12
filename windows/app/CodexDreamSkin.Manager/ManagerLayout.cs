@@ -8,6 +8,36 @@ internal static class ManagerLayout
     new Size(Math.Min(workArea.Width, Scale(500, dpi)), Math.Min(workArea.Height, Scale(420, dpi))),
     new Size(Math.Min(workArea.Width, Scale(1280, dpi)), Math.Min(workArea.Height, Scale(800, dpi))));
 
+  // All distances are device pixels. Keep one calculation for drawing, keyboard
+  // resizing and divider drags so they agree at fractional Windows scale factors.
+  internal readonly record struct WorkspaceBounds(Rectangle Navigation, Rectangle Gallery,
+    Rectangle Divider, Rectangle Preview, bool CompactNavigation, bool SinglePane, int MaxInspector);
+
+  internal static WorkspaceBounds ArrangeWorkspace(Size client, int dpi, int preferredWidth,
+    bool compactNavigation, bool hidePreview, bool fullCanvas, bool narrowPreview)
+  {
+    int Px(int value) => Scale(value, dpi);
+    int margin = Px(10), gap = Px(9), right = client.Width - margin;
+    int height = Math.Max(1, client.Height - margin);
+    bool single = client.Width < Px(748);
+    bool narrow = compactNavigation || client.Width < Px(990);
+    bool showGallery = !fullCanvas && !(single && narrowPreview);
+    bool showPreview = fullCanvas || (single ? narrowPreview : !hidePreview);
+    var rail = fullCanvas ? Rectangle.Empty : new Rectangle(margin, 0, Px(narrow ? 43 : 153), height);
+    int left = fullCanvas ? margin : rail.Right + gap;
+    int maxInspector = Math.Max(Px(262), Math.Min(Px(640), right - left - gap - Px(310)));
+    int requested = preferredWidth is >= 240 and <= 640
+      ? Px(preferredWidth)
+      : Math.Clamp((int)Math.Round(client.Width * .296), Px(287), Px(426));
+    int previewWidth = showGallery ? Math.Clamp(requested, Px(262), maxInspector) : Math.Max(1, right - left);
+    var preview = showPreview ? new Rectangle(right - previewWidth, 0, previewWidth, height) : Rectangle.Empty;
+    var divider = showGallery && showPreview ? new Rectangle(preview.Left - gap, 0, gap, height) : Rectangle.Empty;
+    var gallery = showGallery
+      ? new Rectangle(left, 0, Math.Max(1, (showPreview ? divider.Left : right) - left), height)
+      : Rectangle.Empty;
+    return new(rail, gallery, divider, preview, narrow, single, maxInspector);
+  }
+
   internal static (int Rail, int Inspector, bool CompactRail, bool CompactCommands) WorkbenchColumns(int width, int dpi)
   {
     var compactRail = width < Scale(960, dpi);
@@ -57,6 +87,52 @@ internal static class ManagerLayout
       (float)((viewport.Height - height) * (contain ? 0.5 : y)),
       width,
       height);
+  }
+
+  // Project the same window used by the compositor back into a fitted
+  // overview. The frame travels across the overflow, not the whole image.
+  internal static RectangleF NavigatorFrame(RectangleF map, Size target, WallpaperFraming framing, bool flip)
+  {
+    if (map.Width <= 0 || map.Height <= 0 || target.Width <= 0 || target.Height <= 0) return RectangleF.Empty;
+    if (framing.Mode == "contain") return map;
+    var bounds = PreviewMediaBounds(target, map.Size, false, framing.Zoom, framing.X, framing.Y);
+    var width = Math.Min(map.Width, map.Width * target.Width / bounds.Width);
+    var height = Math.Min(map.Height, map.Height * target.Height / bounds.Height);
+    return new RectangleF(map.X + (map.Width - width) * (float)(flip ? 1 - framing.X : framing.X),
+      map.Y + (map.Height - height) * (float)framing.Y, width, height);
+  }
+
+  internal static WallpaperFraming NavigatorPosition(RectangleF map, SizeF frame, PointF origin,
+    WallpaperFraming framing, bool flip)
+  {
+    if (framing.Mode == "contain") return framing;
+    double Position(float overflow, float start, double original) =>
+      overflow > .5f ? Math.Clamp((double)start / overflow, 0, 1) : original;
+    double x = Position(map.Width - frame.Width, origin.X - map.Left, flip ? 1 - framing.X : framing.X);
+    return framing with
+    {
+      X = flip ? 1 - x : x,
+      Y = Position(map.Height - frame.Height, origin.Y - map.Top, framing.Y),
+    };
+  }
+
+  internal static WallpaperFraming ZoomAt(SizeF viewport, RectangleF bounds, PointF cursor,
+    WallpaperFraming framing, double zoom, bool mirrored)
+  {
+    if (framing.Mode == "contain" || bounds.Width <= 0 || bounds.Height <= 0) return framing;
+    zoom = Math.Clamp(zoom, 1, 3);
+    var ratio = zoom / framing.Zoom;
+    double Anchor(double point, double edge, double size, double extent)
+    {
+      double overflow = size * ratio - extent;
+      return overflow <= .001 ? .5 : Math.Clamp(((point - edge) * ratio - point) / overflow, 0, 1);
+    }
+    return framing with
+    {
+      Zoom = zoom,
+      X = Anchor(mirrored ? viewport.Width - cursor.X : cursor.X, bounds.Left, bounds.Width, viewport.Width),
+      Y = Anchor(cursor.Y, bounds.Top, bounds.Height, viewport.Height),
+    };
   }
 
   internal static double DragPreviewPosition(double origin, double offset, double overflow) =>

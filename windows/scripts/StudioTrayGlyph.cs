@@ -28,8 +28,13 @@ namespace CodexSkinStudio
 
         public void Refresh()
         {
+            Refresh(false);
+        }
+
+        public void Refresh(bool systemChanged)
+        {
             int now = Environment.TickCount;
-            if (unchecked((uint)(now - lastCheck)) < 3000) return;
+            if (!systemChanged && unchecked((uint)(now - lastCheck)) < 3000) return;
             lastCheck = now;
             int nextSize = TaskbarIconSize();
             Color nextInk = TaskbarInk();

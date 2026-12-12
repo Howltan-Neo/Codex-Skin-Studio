@@ -3,8 +3,25 @@ import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createCatalog } from './catalog.mjs';
+import { createCatalog, mapCatalogItems } from './catalog.mjs';
 import { listNativeGallery } from './gallery.mjs';
+
+test('bounds filesystem reads and restores catalog order when metadata finishes out of order', async () => {
+  const rows = Array.from({ length: 41 }, (_, i) => i);
+  let reading = 0;
+  let peak = 0;
+  const values = await mapCatalogItems(rows, async (index) => {
+    peak = Math.max(peak, ++reading);
+    await new Promise((resolve) => setTimeout(resolve, index % 3 === 0 ? 2 : 0));
+    reading--;
+    return index % 5 ? index : null;
+  });
+  assert.ok(peak > 1 && peak <= 4);
+  assert.equal(reading, 0);
+  assert.deepEqual(values, rows.map((i) => i % 5 ? i : null));
+  assert.deepEqual(await mapCatalogItems([], () => assert.fail()), []);
+  await assert.rejects(mapCatalogItems([1], () => { throw new Error('unavailable'); }), /unavailable/);
+});
 
 test('discovers projects safely and returns stable path-free records', async () => {
   const base = await mkdtemp(join(tmpdir(), 'skin-studio-catalog-'));

@@ -7,14 +7,14 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <!-- WFAC010: the manifest is the primary system-DPI declaration by design;
+    <!-- WFAC010: the manifest is the primary per-monitor DPI declaration by design;
          Application.SetHighDpiMode in Program.cs stays as an idempotent fallback. -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <AssemblyName>CodexSkinStudioManager</AssemblyName>
     <RootNamespace>CodexDreamSkin.Manager</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\codex-dream-skin.ico</ApplicationIcon>
-    <Version>1.9.5</Version>
+    <Version>2.0.0</Version>
     <Product>Codex Skin Studio</Product>
     <Description>One-click wallpaper manager for the official Codex Windows app.</Description>
     <Authors>CCDawn</Authors>
@@ -38,6 +38,7 @@
   <ItemGroup>
     <Compile Include="..\..\shared\ActionButton.cs" Link="ActionButton.cs" />
     <Compile Include="..\..\scripts\StudioTrayGlyph.cs" Link="StudioTrayGlyph.cs" />
+    <EmbeddedResource Include="StudioWorkspace.md" LogicalName="Studio.WorkspaceNotes.md" Condition="'$(StudioLocalBuild)' == 'true'" />
     <EmbeddedResource Include="../../../docs/releases/v$(Version).md" LogicalName="Studio.ReleaseNotes.md" Condition="Exists('../../../docs/releases/v$(Version).md')" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="CodexDreamSkin.Brand.ico" />
   </ItemGroup>

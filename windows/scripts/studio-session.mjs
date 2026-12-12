@@ -19,6 +19,51 @@ const panelScales = new Set([85, 100, 115, 130, 150]);
 const glassDefaults = { enabled: true, blur: 12, gloss: 80, sidebar: false, titlebar: false };
 const glassFields = { "glass-enabled": "enabled", "glass-blur": "blur", "glass-gloss": "gloss",
   "glass-sidebar": "sidebar", "glass-titlebar": "titlebar" };
+// The watcher, the embedded inspector and the native inspector share this
+// sparse format. A missing field follows the global material. Never accept
+// arbitrary CSS names or values from a renderer or a settings file.
+const glassRegions = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+const regionFields = ["enabled", "blur", "gloss", "transparency"];
+function regionSetting(kind) {
+  if (typeof kind !== "string" || kind.length > 36) return null;
+  const parts = kind.split("-");
+  if (parts.length !== 3 || parts[0] !== "region" || !glassRegions.includes(parts[1]) ||
+      !(regionFields.includes(parts[2]) || parts[2] === "reset")) return null;
+  return { area: parts[1], field: parts[2] };
+}
+function validRegionNumber(field, n) {
+  return Number.isInteger(n) && n >= 0 && n <= (field === "enabled" ? 1 : field === "blur" ? 24 : 100);
+}
+function readRegions(source) {
+  const regions = {};
+  if (!source || typeof source !== "object" || Array.isArray(source)) return regions;
+  for (const area of glassRegions) {
+    const item = source[area];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const overrides = {};
+    for (const field of regionFields) {
+      if (field === "enabled" ? typeof item[field] === "boolean" : validRegionNumber(field, item[field])) {
+        overrides[field] = item[field];
+      }
+    }
+    if (Object.keys(overrides).length) regions[area] = overrides;
+  }
+  return regions;
+}
+// Also stringified into the isolated controls closure for optimistic previews.
+function applyRegion(glass, area, field, value) {
+  const regions = { ...glass.regions };
+  const row = { ...regions[area] };
+  if (field === "reset") delete regions[area];
+  else {
+    if (value === -1) delete row[field];
+    else row[field] = field === "enabled" ? Boolean(value) : value;
+    if (Object.keys(row).length) regions[area] = row;
+    else delete regions[area];
+  }
+  if (Object.keys(regions).length) glass.regions = regions;
+  else delete glass.regions;
+}
 const effectRanges = { blur: [0, 24], brightness: [25, 175], contrast: [50, 150], saturation: [0, 200], dim: [0, 80], flip: [0, 1] };
 const effectDefaults = { blur: 0, brightness: 100, contrast: 100, saturation: 100, dim: 0, flip: 0 };
 const themeCommands = new Map([
@@ -28,22 +73,32 @@ const themeCommands = new Map([
   ["set-zoom", "SetWallpaperFraming"],
   ["set-x", "SetWallpaperFraming"],
   ["set-y", "SetWallpaperFraming"],
+  ["reset-framing", "SetWallpaperFraming"],
 ]);
 const runProcess = promisify(execFile);
 export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
-  "select", "auto", "save", "import", "delete", "workshop", "favorite", "favorite-auto",
+  "select", "auto", "save", "import", "delete", "favorite", "favorite-auto",
   "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {
   if (!workspaceOperations.has(request?.operation)) throw new Error("壁纸操作无效");
+  return sendStudioRequest(request, false);
+}
+
+export function requestStudioCovers(request) {
+  if (request?.operation !== "covers") throw new Error("封面操作无效");
+  return sendStudioRequest(request, true);
+}
+
+function sendStudioRequest(request, coversOnly) {
   const payload = Buffer.from(JSON.stringify(request), "utf8");
   if (payload.length < 1 || payload.length > 50_000) throw new Error("壁纸请求超出限制");
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32LE(payload.length);
   return new Promise((resolve, reject) => {
-    const socket = createConnection(String.raw`\\.\pipe\CodexSkinStudio.Workspace.v1`);
+    const socket = createConnection(coversOnly ? String.raw`\\.\pipe\CodexSkinStudio.Covers.v1` : String.raw`\\.\pipe\CodexSkinStudio.Workspace.v1`);
     let parts = [];
     let total = 0;
     let settled = false;
@@ -110,6 +165,12 @@ function normalizeAction(action) {
   if (actions.has(action)) return action;
   if (!action || typeof action !== "object" || !Number.isInteger(action.value)) return null;
   const { kind, value } = action;
+  const region = regionSetting(kind);
+  if (region) {
+    const valid = region.field === "reset" ? value === 0 : value === -1 || validRegionNumber(region.field, value);
+    return valid ? { kind, value } : null;
+  }
+  if (["reset-framing", "reset-filters", "reset-glass"].includes(kind)) return value === 0 ? { kind, value } : null;
   const effect = typeof kind === "string" && kind.startsWith("effect-") ? kind.slice(7) : "";
   if (Object.hasOwn(effectRanges, effect)) {
     const [min, max] = effectRanges[effect];
@@ -183,6 +244,8 @@ export async function readStudioPreferences(pauseFile) {
       Number.isInteger(glass.gloss) && glass.gloss >= 0 && glass.gloss <= 100 && typeof glass.sidebar === "boolean") {
     value.glass = { enabled: glass.enabled, blur: glass.blur, gloss: glass.gloss, sidebar: glass.sidebar,
       ...(typeof glass.titlebar === "boolean" ? { titlebar: glass.titlebar } : {}) };
+    const regions = readRegions(glass.regions);
+    if (Object.keys(regions).length) value.glass.regions = regions;
   }
   if (saved.effects && typeof saved.effects === "object") {
     value.effects = Object.fromEntries(Object.entries(effectRanges).map(([field, [min, max]]) => {
@@ -214,7 +277,9 @@ export async function applyStudioAction(pauseFile, action) {
   if (themeCommands.has(action.kind)) {
     const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const script = fileURLToPath(new URL("./manager-command.ps1", import.meta.url));
-    const argumentsForAction = action.kind === "set-fit" ? ["-FramingMode", action.value ? "contain" : "cover"]
+    const argumentsForAction = action.kind === "reset-framing"
+      ? ["-FramingMode", "cover", "-FramingZoom", "1", "-FramingX", "0.5", "-FramingY", "0.5"]
+      : action.kind === "set-fit" ? ["-FramingMode", action.value ? "contain" : "cover"]
       : action.kind === "set-zoom" ? ["-FramingZoom", String(action.value / 100)]
       : action.kind === "set-x" ? ["-FramingX", String(action.value / 100)]
       : action.kind === "set-y" ? ["-FramingY", String(action.value / 100)]
@@ -239,6 +304,17 @@ export async function applyStudioAction(pauseFile, action) {
     else if (action.kind === "set-panel-scale") value.panelScale = action.value;
     else if (action.kind === "palette-mode") value.paletteMode = action.value;
     else if (action.kind === "scene-fps") value.sceneFps = action.value;
+    else if (action.kind === "reset-filters") {
+      value.effects = { ...effectDefaults, dim: value.effects?.dim ?? 0, flip: value.effects?.flip ?? 0 };
+    }
+    else if (action.kind === "reset-glass") {
+      value.glass = { ...glassDefaults, ...(value.glass?.regions ? { regions: value.glass.regions } : {}) };
+    }
+    else if (regionSetting(action.kind)) {
+      const { area, field } = regionSetting(action.kind);
+      value.glass = { ...(value.glass ?? glassDefaults) };
+      applyRegion(value.glass, area, field, action.value);
+    }
     else if (Object.hasOwn(glassFields, action.kind)) {
       const field = glassFields[action.kind];
       value.glass = { ...(value.glass ?? glassDefaults),
@@ -288,24 +364,39 @@ export async function beginVideoStage(session, revision, expectedSize) {
     };
     const stage = {
       beginMedia({mime, size}) {
-        if (input || !['video/mp4', 'video/webm'].includes(mime) ||
+        if (input || objectUrl || !['video/mp4', 'video/webm'].includes(mime) ||
             !Number.isSafeInteger(size) || size < 1 || size !== ${JSON.stringify(expectedSize)}) return false;
-        input = {mime, size, chunks: [], received: 0};
+        // Stream directly into the browser's blob store. Retaining every
+        // decoded chunk and then constructing one Blob doubles the video
+        // buffer at commit time, just as the decoder also needs memory.
+        const transfer = { mime, size, received: 0, sealed: false };
+        const stream = new ReadableStream({ start(controller) { transfer.writer = controller; } });
+        transfer.result = new Response(stream, { headers: { 'Content-Type': mime } })
+          .blob().catch(() => null);
+        input = transfer;
         return true;
       },
       appendMedia(encoded) {
-        if (!input || typeof encoded !== 'string' || encoded.length > 1024 * 1024) return false;
-        const bytes = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(encoded)
-          : Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
-        if (input.received + bytes.length > input.size) return false;
-        input.received += bytes.length;
-        input.chunks.push(bytes);
-        return true;
+        if (!input || input.sealed || typeof encoded !== 'string' || encoded.length > 1024 * 1024) return false;
+        try {
+          const bytes = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(encoded)
+            : Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
+          if (!bytes.length || input.received + bytes.length > input.size) return false;
+          input.writer.enqueue(bytes);
+          input.received += bytes.length;
+          return true;
+        } catch { return false; }
       },
       async commitMedia() {
-        if (!input || input.received !== input.size || objectUrl) return false;
-        objectUrl = URL.createObjectURL(new Blob(input.chunks, {type: input.mime}));
+        if (!input || input.sealed || input.received !== input.size || objectUrl) return false;
+        const transfer = input;
+        transfer.sealed = true;
+        transfer.writer.close();
+        const blob = await transfer.result;
+        if (window[key] !== stage || input !== transfer || !blob ||
+            blob.size !== transfer.size || blob.type !== transfer.mime) return false;
         input = null;
+        objectUrl = URL.createObjectURL(blob);
         probe = document.createElement('video');
         probe.muted = true;
         probe.preload = 'auto';
@@ -337,6 +428,7 @@ export async function beginVideoStage(session, revision, expectedSize) {
         releaseProbe();
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = null;
+        if (input && !input.sealed) input.writer.error(new Error('Video transfer cancelled'));
         input = null;
         if (window[key] === stage) delete window[key];
       },
@@ -351,9 +443,23 @@ export function disposeVideoStage(session) {
   return session.evaluate(`window.${stageKey}?.dispose?.()`);
 }
 
-export function mountControls(session, source, preferences) {
-  const version = createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
-  return session.evaluate(`(() => {
+// The source includes the complete UI and its styles. Reuse an existing mount while
+// its version, window, menubar and native action row are still current.
+const mountedControls = new WeakMap();
+export async function mountControls(session, source, preferences) {
+  const previous = mountedControls.get(session);
+  if (previous?.source === source) {
+    const current = await session.evaluate(`(() => {
+      const view = window.${controlsKey};
+      if (!view || view.version !== ${JSON.stringify(previous.version)} || !view.isCurrent()) return false;
+      view.update(${JSON.stringify(preferences)});
+      return true;
+    })()`);
+    if (current) return true;
+  }
+  const version = previous?.source === source ? previous.version
+    : createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
+  const ready = await session.evaluate(`(() => {
     const key = ${JSON.stringify(controlsKey)};
     const version = ${JSON.stringify(version)};
     const visible = (element) => {
@@ -394,38 +500,98 @@ export function mountControls(session, source, preferences) {
     })();
     let selected = preferences;
     let pending = null;
-    let workspace = null;
+    const channels = { workspace: null, covers: null };
+    function submit(channel, request) {
+      return new Promise((resolve, reject) => {
+        if (channels[channel]) { reject(new Error('正在处理上一个壁纸操作')); return; }
+        const timer = setTimeout(() => {
+          channels[channel] = null;
+          reject(new Error('Studio 管理器响应超时'));
+        }, 38000);
+        channels[channel] = { request, resolve, reject, timer, sent: false };
+        console.debug('skin-studio:request-ready');
+      });
+    }
     let hint;
-    let preview = null;
+    const preview = new Map();
     let previewFrame = 0;
     const defaults = ${JSON.stringify(glassDefaults)};
     const effectDefaults = ${JSON.stringify(effectDefaults)};
     const fields = ${JSON.stringify(glassFields)};
-    const syncGlass = () => {
-      const glass = { ...(selected.glass ?? defaults) };
-      const field = fields[preview?.kind];
-      if (field) glass[field] = typeof defaults[field] === 'boolean' ? Boolean(preview.value) : preview.value;
-      window.${rendererKey}?.setStudioGlass?.(glass);
-      window.${rendererKey}?.setStudioPaletteMode?.(selected.paletteMode ?? 0);
-      const effects = { ...(selected.effects ?? effectDefaults) };
-      if (preview?.kind.startsWith('effect-')) effects[preview.kind.slice(7)] = preview.value;
-      window.${rendererKey}?.setStudioEffects?.(effects);
+    const glassRegions = ${JSON.stringify(glassRegions)};
+    const regionFields = ${JSON.stringify(regionFields)};
+    const regional = glassRegions.flatMap(area => [...regionFields, 'reset'].map(field => 'region-' + area + '-' + field));
+    const applyRegion = ${applyRegion.toString()};
+    let dragging = false;
+    let fastLayer = null;
+    let lastPaint = -Infinity;
+    let wasFraming = false;
+    const readEffects = () => {
+      const effects = { ...effectDefaults, ...selected.effects };
+      for (const [kind, value] of preview) if (kind.startsWith('effect-')) effects[kind.slice(7)] = value;
+      return effects;
     };
-    const paint = () => {
-      previewFrame = 0;
-      syncGlass();
-      if (!Number.isFinite(selected.reveal)) return;
-      if (preview && !['set-reveal', 'set-transparency', 'set-zoom', 'set-x', 'set-y'].includes(preview.kind)) return;
-      let framing = selected.framing;
-      if (preview?.kind === 'set-zoom') framing = { x: .5, y: .5, ...framing, mode: 'cover', zoom: preview.value / 100 };
-      if (preview?.kind === 'set-x' || preview?.kind === 'set-y') {
-        framing = { x: .5, y: .5, zoom: 1, ...framing, mode: 'cover', [preview.kind.at(-1)]: preview.value / 100 };
+    const syncGlass = () => {
+      const glass = { ...defaults, ...selected.glass };
+      for (const [kind, value] of preview) {
+        const field = fields[kind];
+        if (field) glass[field] = typeof defaults[field] === 'boolean' ? Boolean(value) : value;
+        if (regional.includes(kind)) {
+          const [, area, property] = kind.split('-');
+          applyRegion(glass, area, property, value);
+        }
       }
-      window.${rendererKey}?.setWallpaperPresentation?.({
-        framing,
-        opacity: (preview?.kind === 'set-reveal' ? preview.value : selected.reveal) / 100,
-        transparency: (preview?.kind === 'set-transparency' ? preview.value : selected.transparency) ?? null,
-      }, true);
+      const renderer = window.${rendererKey};
+      renderer?.setStudioGlass?.(glass);
+      renderer?.setStudioPaletteMode?.(preview.get('palette-mode') ?? selected.paletteMode ?? 0);
+      renderer?.setStudioEffects?.(readEffects());
+    };
+    const paint = (time) => {
+      previewFrame = 0;
+      const renderer = window.${rendererKey};
+      const framingChanged = ['set-fit','set-zoom','set-x','set-y'].some(key => preview.has(key));
+      const isFraming = framingChanged || preview.has('set-reveal') || preview.has('set-transparency');
+      let framing = selected.framing;
+      if (framingChanged) {
+        framing = { x: .5, y: .5, zoom: 1, ...framing, mode: (preview.get('set-fit') ?? selected.fit) === 1 ? 'contain' : 'cover' };
+        for (const field of ['x', 'y', 'zoom']) {
+          const key = 'set-' + field;
+          if (preview.has(key)) framing[field] = preview.get(key) / 100;
+        }
+        if (framing.mode === 'contain') framing.zoom = 1;
+      }
+      const presentation = {
+        framing, opacity: (preview.get('set-reveal') ?? selected.reveal) / 100,
+        transparency: preview.get('set-transparency') ?? selected.transparency ?? null,
+      };
+      const kinds = [...preview.keys()];
+      // During a drag only the visible wallpaper needs new pixels. Avoid
+      // modifying inherited variables, retinting the shell or remeasuring it.
+      if (dragging && Number.isFinite(selected.reveal) && kinds.length &&
+          kinds.every(kind => kind.startsWith('effect-') || ['set-fit','set-zoom','set-x','set-y','set-reveal'].includes(kind)) &&
+          renderer?.previewStudioWallpaper?.({ ...presentation, effects: readEffects() })) {
+        if (fastLayer && fastLayer !== renderer) fastLayer.previewStudioWallpaper(null);
+        fastLayer = renderer;
+        return;
+      }
+      // A whole-window tint/blur changes every reading surface. Keep range
+      // values synchronous and bound only these expensive paints, never the
+      // final pointer-up or cancellation frame.
+      const broad = kinds.some(kind => kind.startsWith('glass-') || kind === 'set-transparency');
+      if (dragging && broad && time - lastPaint < 28 && !fastLayer) {
+        previewFrame = requestAnimationFrame(paint);
+        return;
+      }
+      lastPaint = time ?? -Infinity;
+      syncGlass();
+      if (Number.isFinite(selected.reveal) && (isFraming || wasFraming)) {
+        wasFraming = isFraming;
+        renderer?.setWallpaperPresentation?.(presentation, true);
+      }
+      if (fastLayer) {
+        fastLayer.previewStudioWallpaper(null);
+        fastLayer = null;
+      }
     };
     syncGlass();
     const view = create({
@@ -434,25 +600,18 @@ export function mountControls(session, source, preferences) {
         ...selected,
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
-        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields),
-          ...(Number.isFinite(selected.reveal) ? ['set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
+        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',
+          ...(Number.isFinite(selected.reveal) ? ['reset-filters', 'reset-framing', 'set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
       }),
-      onPreview(action) {
-        preview = action;
+      onPreview(action, layers = action ? [action] : [], editing = false) {
+        dragging = editing;
+        preview.clear();
+        for (const layer of layers) preview.set(layer.kind, layer.value);
         if (!previewFrame) previewFrame = requestAnimationFrame(paint);
       },
-      onWorkspace(request) {
-        return new Promise((resolve, reject) => {
-          if (workspace) { reject(new Error('正在处理上一个壁纸操作')); return; }
-          const timer = setTimeout(() => {
-            workspace = null;
-            reject(new Error('Studio 管理器响应超时'));
-          }, 38000);
-          workspace = { request, resolve, reject, timer, sent: false };
-          console.debug('skin-studio:request-ready');
-        });
-      },
+      onWorkspace: request => submit('workspace', request),
+      onCovers: request => submit('covers', request),
       onHint(id) {
         hint = id;
         console.debug('skin-studio:request-ready');
@@ -461,8 +620,6 @@ export function mountControls(session, source, preferences) {
         if (pending) { reject(new Error('正在应用上一项设置')); return; }
         const timer = setTimeout(() => {
           pending = null;
-          preview = null;
-          paint();
           reject(new Error('外观服务未响应'));
         }, 15000);
         pending = {action, timer, resolve, reject, sent: false};
@@ -480,14 +637,17 @@ export function mountControls(session, source, preferences) {
     window[key] = {
       anchor,
       version,
-      take() {
+      take(receipt) {
         if (!pending || pending.sent) return null;
         pending.sent = true;
+        pending.receipt = receipt;
         return pending.action;
       },
-      takeWorkspace() {
+      takeWorkspace(channel = 'workspace', receipt = null) {
+        const workspace = channels[channel];
         if (!workspace || workspace.sent) return null;
         workspace.sent = true;
+        workspace.receipt = receipt;
         return workspace.request;
       },
       takeHint() {
@@ -495,10 +655,10 @@ export function mountControls(session, source, preferences) {
         hint = undefined;
         return value === undefined ? null : { id: value };
       },
-      finishWorkspace(value, error) {
-        if (!workspace) return;
-        const previous = workspace;
-        workspace = null;
+      finishWorkspace(value, error, channel = 'workspace', receipt = null) {
+        const previous = channels[channel];
+        if (!previous || (receipt !== null && previous.receipt !== receipt)) return;
+        channels[channel] = null;
         clearTimeout(previous.timer);
         if (error) previous.reject(new Error(error));
         else previous.resolve(value);
@@ -507,51 +667,60 @@ export function mountControls(session, source, preferences) {
         const current = locate();
         return current?.anchor === anchor && current.before === placement.before && view.isMounted();
       },
-      update(value, applied = false, error = null) {
+      update(value, applied = false, error = null, receipt = null) {
+        if (applied && receipt !== null && pending?.receipt !== receipt) return;
         selected = value;
         window.${rendererKey}?.setStudioPlayback?.(value);
-        if (applied) {
-          const hadPreview = preview !== null;
-          preview = null;
-          if (previewFrame) cancelAnimationFrame(previewFrame);
-          previewFrame = 0;
-          if (hadPreview && error) paint();
-          settle(error);
-        }
-        syncGlass();
+        if (applied) settle(error);
+        if (preview.size) {
+          if (!previewFrame) previewFrame = requestAnimationFrame(paint);
+        } else syncGlass();
         view.refresh();
       },
       destroy() {
         if (previewFrame) cancelAnimationFrame(previewFrame);
-        if (preview) { preview = null; paint(); }
+        dragging = false;
+        if (preview.size || wasFraming || fastLayer) { preview.clear(); paint(); }
         settle('外观服务已关闭');
         this.finishWorkspace(null, '壁纸工作区已关闭');
+        this.finishWorkspace(null, '封面读取已停止', 'covers');
         view.destroy();
         delete window[key];
       },
     };
     return true;
   })()`);
+  if (ready) mountedControls.set(session, { source, version });
+  else mountedControls.delete(session);
+  return ready;
 }
 
-export async function readControlAction(session) {
+// The watch loop issues one receipt per poll. A reply that outlives a
+// timeout, a remount or a page navigation must not complete a newer job.
+export async function readControlAction(session, receipt = null) {
   const pending = await session.evaluate(`(() => {
     const controls = window.${controlsKey};
     if (!controls?.isCurrent()) return null;
-    const workspace = controls.takeWorkspace();
+    const receipt = ${JSON.stringify(receipt)};
+    const workspace = controls.takeWorkspace('workspace', receipt);
+    const covers = controls.takeWorkspace('covers', receipt);
     const hint = controls.takeHint?.();
-    return {action: controls.take(), ...(workspace ? { workspace } : {}), ...(hint ? { hint } : {})};
+    return {action: controls.take(receipt), ...(workspace ? { workspace } : {}), ...(covers ? { covers } : {}), ...(hint ? { hint } : {})};
   })()`);
   return pending ? { action: normalizeAction(pending.action), ...(pending.workspace ? { workspace: pending.workspace } : {}),
-    ...(pending.hint ? { hint: pending.hint } : {}) } : null;
+    ...(pending.covers ? { covers: pending.covers } : {}), ...(pending.hint ? { hint: pending.hint } : {}) } : null;
 }
 
-export function finishStudioWorkspace(session, value, error = null) {
-  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)})`);
+export function finishStudioWorkspace(session, value, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)}, "workspace", ${JSON.stringify(receipt)})`);
 }
 
-export function updateControls(session, preferences, applied = false, error = null) {
-  return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)})`);
+export function finishStudioCovers(session, value, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)}, "covers", ${JSON.stringify(receipt)})`);
+}
+
+export function updateControls(session, preferences, applied = false, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)}, ${JSON.stringify(receipt)})`);
 }
 
 // A cold switch starts the trusted metadata process while Chromium renders.
@@ -587,12 +756,91 @@ async function validateGeneratedPoster(file, stateRoot) {
   } finally { await handle.close(); }
 }
 
+// Evaluated once after a user-authorized restart, in the authenticated app
+// window only. Match a unique local sidebar row without returning its title,
+// path or identifier. Never submit a draft, run a prompt or retry a turn.
+export async function restoreStudioSelection(proof) {
+  if (typeof proof !== "string" || !/^[A-F0-9]{96}$/.test(proof) || document.hidden ||
+      document.documentElement.getAttribute("data-dream-skin") !== "active") return false;
+  const userBusy = () => document.hidden || document.querySelector('[role="dialog"][aria-modal="true"]') ||
+    performance.getEntriesByType?.("first-input")?.length > 0;
+  let interrupted = false;
+  const stop = () => { interrupted = true; };
+  for (const event of ["pointerdown", "keydown", "wheel"]) window.addEventListener(event, stop, true);
+  try {
+    const salt = proof.slice(0, 32);
+    const expected = proof.slice(32);
+    const selector = 'aside.app-shell-left-panel [data-app-action-sidebar-thread-row][role="group"]' +
+      '[data-app-action-sidebar-thread-kind="local"][data-app-action-sidebar-thread-host-id="local"]' +
+      '[data-app-action-sidebar-thread-title][data-app-action-sidebar-thread-id]';
+    const digest = async row => {
+      const title = row.getAttribute("data-app-action-sidebar-thread-title");
+      if (!title?.trim() || title.length > 512 ||
+          !/^local:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(row.getAttribute("data-app-action-sidebar-thread-id"))) return null;
+      const bytes = new TextEncoder().encode(salt + title.trim().normalize().replace(/\s+/g, " "));
+      return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map(value => value.toString(16).padStart(2, "0")).join("").toUpperCase();
+    };
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const deadline = performance.now() + 3000;
+    while (!interrupted && !userBusy() && performance.now() < deadline) {
+      const rows = [...document.querySelectorAll(selector)];
+      if (rows.length > 256) return false;
+      const hashes = await Promise.all(rows.map(digest));
+      const matches = rows.filter((_, index) => hashes[index] === expected);
+      if (matches.length > 1) return false;
+      const row = matches[0];
+      if (!row) { await wait(180); continue; }
+      if (row.getAttribute("aria-current") === "page") return true;
+      // Give native session restoration priority. Recheck after hydration,
+      // including virtualization, duplicate titles, and intervening input.
+      await wait(200);
+      const settled = [...document.querySelectorAll(selector)];
+      if (settled.length > 256 || !settled.includes(row)) return false;
+      const checked = await Promise.all(settled.map(digest));
+      if (checked.filter(hash => hash === expected).length !== 1 ||
+          checked[settled.indexOf(row)] !== expected || !row.isConnected || !row.getClientRects().length ||
+          row.closest('[inert],[aria-disabled="true"]') || interrupted || userBusy()) return false;
+      if (row.getAttribute("aria-current") !== "page") row.click();
+      for (let n = 0; n < 12 && !interrupted; n++) {
+        if (row.isConnected && row.getAttribute("aria-current") === "page" && await digest(row) === expected) return true;
+        await wait(85);
+      }
+      return false;
+    }
+    return false;
+  } finally {
+    for (const event of ["pointerdown", "keydown", "wheel"]) window.removeEventListener(event, stop, true);
+  }
+}
+
+async function reopenSelection(port, browserId, proof) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
+      !/^[a-zA-Z0-9._-]{1,200}$/.test(browserId ?? "") || !/^[A-F0-9]{96}$/.test(proof ?? "")) return false;
+  const { connectCodexTargets } = await import("./injector.mjs");
+  const targets = await connectCodexTargets(port, 2500, browserId);
+  try {
+    const visible = [];
+    for (const { session } of targets) {
+      if (await session.evaluate('!document.hidden && !!document.querySelector("[data-app-shell-frame]")')) visible.push(session);
+    }
+    if (visible.length !== 1) return false;
+    return await visible[0].evaluate(`(${restoreStudioSelection.toString()})(${JSON.stringify(proof)})`) === true;
+  } finally {
+    for (const { session } of targets) session.close();
+  }
+}
+
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
+    process.argv[2] === "resume-selection") {
+  const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
+  console.log(ok ? "selected" : "unavailable");
+} else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
     process.argv[2] === "validate-generated-poster") {
   console.log(await validateGeneratedPoster(process.argv[3], process.argv[4]));
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const [command, pauseFile, action, value] = process.argv.slice(2);
-  const requested = command === "setting" && /^\d{1,3}$/.test(value)
+  const requested = command === "setting" && /^(?:-1|\d{1,3})$/.test(value)
     ? { kind: action, value: Number(value) }
     : command === "apply" && action !== "restore" && actions.has(action) ? action : null;
   if (!pauseFile || !requested || !normalizeAction(requested)) {

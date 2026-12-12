@@ -1,70 +1,59 @@
-# 功能图册
+# Codex Skin Studio 2.0 · 高清图册
 
-[返回首页](../../README.md) · [安装与三步上手](../../README.md#三步换一张壁纸)
+[返回项目首页](../../README.md) · [English](../../README.en.md) · [Windows 安装指南](../install-windows.md) · [更新说明](../releases/v2.0.0.md)
 
-## 🌓 主屏实拍
+Windows 管理器截图来自运行中的 2.0.0，使用单独的测试配置和 20 张本地素材。点图可查看原尺寸。示例壁纸版权归各自作者所有，下载 Studio 不会附带这套图库。
 
-Studio v1.9.2 实拍。两款壁纸在同一视口展示相同的公开 CSS 示例。点击 Codex 图片打开 **2560 × 1439** 原图，Studio 图片为 **1586 × 993**。左下角账户头像已遮盖。
+## 从一张图开始
 
-| 界面 | ☀️ 600黑-kean电竞 | 🌙 就这样吧 |
-| --- | --- | --- |
-| Codex 对话 | [![Codex 对话（浅色）](codex-light.png)](codex-light.png) | [![Codex 对话（深色）](codex-dark.png)](codex-dark.png) |
-| 原像素正文和代码 | [![原像素正文和代码（浅色）](codex-light-reading.png)](codex-light-reading.png) | [![原像素正文和代码（深色）](codex-dark-reading.png)](codex-dark-reading.png) |
-| Codex 侧边玻璃设置 | [![Codex 侧边玻璃设置（浅色）](codex-light-glass.png)](codex-light-glass.png) | [![Codex 侧边玻璃设置（深色）](codex-dark-glass.png)](codex-dark-glass.png) |
-| Windows 管理器 | [![Windows 管理器（浅色）](studio-light.png)](studio-light.png) | [![Windows 管理器（深色）](studio-dark.png)](studio-dark.png) |
+蓝框标出正在预览的日落山谷。第四行带有「使用中」的黑白视频是已应用的壁纸，红心是收藏。单击换预览，双击才切换。按 F11 查看大图，再按一次或点原位置的缩小键返回。
 
-[展开浅色对话中的壁纸库，查看搜索、筛选和素材卡片](codex-light-library.png)
+[![浅色壁纸库，网格中区分已应用、选中和收藏](studio-light.png)](studio-light.png)
 
-## 🎛️ 在 Codex 里直接调整
+## 在长列表里找一片夜空
 
-打开顶栏 **外观 → 壁纸工作区**。侧栏的「壁纸库」负责选图，「播放」提供播单、滤镜和构图，「外观」调整玻璃。点击图片可查看原始像素。
+点图库上方的视图按钮切换为列表。按 Ctrl + F 输入名字，在类型菜单里选场景或视频。右上角的排序按钮可以把最新入库的壁纸排在最前面，底部播单的顺序保持不变。
 
-![顶栏菜单与工作台实拍](codex-workspace.png)
+[![列表模式选中紫色富士山，右侧画面页显示完整预览和取景入口](list.png)](list.png)
 
-[顶栏原图](codex-topbar.png) · [菜单原图](codex-menu.png) · [播放面板原图](codex-play.png)
+## 让月亮留在对话旁边
 
-![Codex 侧栏的壁纸库，含搜索、筛选和缩略图](codex-library.png)
+从「画面 → 放大取景」进入。左边按 Codex 窗口的比例显示，右侧白框告诉你画面取自哪里。图中放大到 132%，月亮靠近右上方的三分线。想看整幅原画，可以切到「完整显示」并复位缩放。
 
-![Codex 侧栏的玻璃开关、雾化和边缘高光](codex-glass.png)
+[![月色场景与三分构图线，右侧显示完整原图上的取景范围](framing.png)](framing.png)
 
-## 🔎 浏览和筛选
+按住对比查看原始效果，Ctrl + Enter 应用，Esc 取消。回到图库，可以直接在深色模式下继续浏览。
 
-![Wallpaper Engine 壁纸搜索结果与当前视频的完整比例预览](wallpaper-library.png)
+[![深色壁纸库与右侧预览](studio-dark.png)](studio-dark.png)
 
-卡片适合看缩略图。素材多时，可以在右上角切到列表，按名称搜，或者用类型筛选场景和视频。
+## 只改输入框的玻璃
 
-![列表模式按壁纸名称和类型排列](list.png)
+在 Studio 的「外观」里，先点示意图上的输入框，再调开关、雾化、高光和透明度。示例采用 17 px 雾化、42% 高光和 36% 透明度。换到侧栏后，滑块的位置保持不变。点击数值旁的箭头单独还原，或点「复位本区」。
 
-## 收藏与播单
+[![深色管理器外观页，区域示意图高亮输入框](appearance.png)](appearance.png)
 
-![真实收藏页，底部可设置收藏轮播、间隔、顺序，并切换下一张](favorites.png)
+<a id="workspace"></a>
 
-![自动轮播开关、间隔与播放顺序的原像素细节](rotation.png)
+## 回到 Codex 调整播放和阅读
 
-点心形加入收藏。在收藏页下方设好间隔与顺序后，勾选「收藏轮播」。在 WE 壁纸页打开「管理列表」，可以新建列表、编辑当前列表或导入 Wallpaper Engine 列表。
+下面四张图使用 2.0 的实际工作区与菜单代码，在独立 Chromium 窗口中以两倍像素密度截取。演示内容使用示例数据，未包含个人对话。
 
-![播单管理菜单，含新建、编辑、导入和删除](playlists.png)
+| 播放、轮播与滤镜 | 外观与分区玻璃 |
+| :---: | :---: |
+| [![播放页显示播单、间隔、实时渲染帧率和滤镜复位](codex-workspace.png)](codex-workspace.png) | [![外观页显示输入框玻璃、配色和全局默认值](codex-glass.png)](codex-glass.png) |
 
-## 播放、画面与外观
+想暂停壁纸、进入专注模式或恢复官方外观，打开顶部「外观」菜单即可。选择「个性化设置」可以快速调整壁纸透出程度、界面配色和弹窗缩放。
 
-| 播放与专注 | 构图与适配 | 配色与透明度 |
-| --- | --- | --- |
-| ![当前播放面板显示实时场景帧率、暂停、专注和下一张](playback.png) | ![画面面板可设置适配、翻转、缩放和位置](picture.png) | ![外观面板可设置 Codex 配色、壁纸与面板透明度](appearance.png) |
+| 外观菜单 | 个性化设置 |
+| :---: | :---: |
+| <a href="codex-menu.png"><img src="codex-menu.png" alt="外观菜单列出播放、专注、恢复官方外观等操作" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="个性化设置的常用参数和可展开的分区玻璃" width="384"></a> |
 
-## 本地素材与取景
+需要查看旧版阅读效果，可对照 1.9.5 存档的[浅色窗口](https://github.com/Howltan-Neo/Codex-Skin-Studio/blob/v1.9.5/docs/showcase/codex-light.png)和[深色窗口](https://github.com/Howltan-Neo/Codex-Skin-Studio/blob/v1.9.5/docs/showcase/codex-dark.png)。
 
-![本地壁纸页的选择文件夹和搜索入口](local.png)
+## 没有 Wallpaper Engine 也能试
 
-在「本地壁纸」选文件夹或从顶部添加媒体。下面用公开预设「哥特虚空远征」在隔离素材库演示静态图片的取景控件。
+进入「DreamSkin主题」，点内置的 Gothic Void Crusade 预览，再点「应用主题」。也可以从左侧「添加壁纸」选择自己的图片或视频。
 
-![静态图取景控件，显示填满窗口、当前缩放与拖动位置提示](framing.png)
+[![已保存主题页展示内置主题和默认无壁纸选项](themes.png)](themes.png)
 
-## 主题与恢复
-
-![DreamSkin 主题页展示 Gothic Void Crusade 和默认无壁纸主题](themes.png)
-
-「DreamSkin 主题」提供已保存的外观。要暂时回到官方外观，可打开主窗口左下角「更多设置」，选择「恢复官方外观」。
-
-![更多设置菜单包含壁纸库、开机启动管理器和恢复官方外观](settings.png)
-
-图库及面板来自运行中的 Windows 管理器。本页只展示界面，原始 Workshop 素材由各自作者提供。
+[下载安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0) · [了解兼容性和使用限制](../install-windows.md)

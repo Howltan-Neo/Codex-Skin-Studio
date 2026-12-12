@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0
+
+- 同步项目版本及共享渲染层。背景图转为可显示的资源后释放临时编码数据，更新顶栏分区样式。图库、取景编辑器和管理器内更新入口仍为 Windows 功能。
+
 ## 1.9.5
 
 - 同步项目版本号；本版没有 macOS 功能改动。
@@ -36,18 +40,18 @@ Windows 功能说明见 [v1.9.3 发布说明](../docs/releases/v1.9.3.md)。
 - 同步会话背景修复。共享样式清除 Codex 26.1120 主会话顶部盖住壁纸的暗色渐变。壁纸独占模式下，内嵌消息区和会话摘要标题可透出壁纸，消息气泡保留用于阅读的底色。
 - 同步共享渲染器对壁纸显示方式、位置和缩放的处理。手动「调整画面」和 Wallpaper Engine 由 Windows 管理器提供。
 
-完整说明见 [v1.9.0 发布说明](../docs/releases/v1.9.0.md)。
+完整说明见 [v1.9.0 发布说明](https://github.com/CCDawn/Codex-Dynamic-Skin/releases/tag/v1.9.0)。
 
 ## 1.7.1 — 2026-10-13
 
 - 合并上游 Codex Dream Skin v1.5.19–v1.5.20 全部改动（上游逐条变更见上方条目），保留本仓库视频壁纸与品牌，Windows 侧 RDP 静态帧降级不变；本版起发布说明规范化为中英双文件。
-- macOS 用户可感知的变化：Codex 26.930 兼容（页面枚举按活动页过滤，修复新路由下锚点误选）、主题菜单按主题保存的透明度滑块与「跟随主题」、「删除已保存主题」（确认后移入废纸篓），以及皮肤 CSS 结构判断缓存带来的渲染性能改进。完整说明见 [v1.7.1 发布说明](../docs/releases/v1.7.1.md)。
+- macOS 用户可感知的变化：Codex 26.930 兼容（页面枚举按活动页过滤，修复新路由下锚点误选）、主题菜单按主题保存的透明度滑块与「跟随主题」、「删除已保存主题」（确认后移入废纸篓），以及皮肤 CSS 结构判断缓存带来的渲染性能改进。完整说明见 [v1.7.1 发布说明](https://github.com/CCDawn/Codex-Dynamic-Skin/releases/tag/v1.7.1)。
 
 ## 1.5.20
 
 - 修复首页副文案不跟随 `home-hero` 的 Safe CSS 字号和颜色的问题（[#427](https://github.com/Fei-Away/Codex-Dream-Skin/issues/427)）：支持 12–20px 合法字号，保留 76% 不透明度；未指定字号时仍为桌面 13px、窄窗口 11px。
 - 统一以 `LC_ALL=C` 读取进程 `lstart`，修复不同语言环境造成的会话身份误判（[#429](https://github.com/Fei-Away/Codex-Dream-Skin/issues/429)）；保留进程身份校验。感谢 @z460440448 在 [#430](https://github.com/Fei-Away/Codex-Dream-Skin/pull/430) 中的分析和修复建议，实际修复通过 [#431](https://github.com/Fei-Away/Codex-Dream-Skin/pull/431) 交付。
-- 旧记录中的非英文启动时间不会自动迁移；若升级后无法确认旧会话，请完整退出旧会话后重新启动，必要时重启 macOS，不要仅凭旧 PID 强制结束进程。完整说明见 [v1.5.20 发布说明](../docs/releases/v1.5.20.md)。
+- 旧记录中的非英文启动时间不会自动迁移；若升级后无法确认旧会话，请完整退出旧会话后重新启动，必要时重启 macOS，不要仅凭旧 PID 强制结束进程。完整说明见 [v1.5.20 发布说明](https://github.com/Fei-Away/Codex-Dream-Skin/releases/tag/v1.5.20)。
 
 ## 1.5.19
 
@@ -59,7 +63,7 @@ Windows 功能说明见 [v1.9.3 发布说明](../docs/releases/v1.9.3.md)。
 ## 1.5.18
 
 - 修复 Codex 26.901.41123 首页建议卡文字改用 `text-default` 后未跟随主题色、导致实机校验失败的问题；保留旧文字类兼容及图标强调色，不放宽校验。
-- 发布候选：取消退出保护（#398 / #402）、原生字体保留（#399 / #403）、首页圆角（#394 / #396，感谢 @chenzhaoxuan0 与实测者 @GreenLv）、更新限流回退（#401，感谢 @guoqunabc），以及此前未发布的 watcher 退避与更新版本来源修复（#387）。完整说明见 [v1.5.17 发布说明](../docs/releases/v1.5.17.md)。
+- 发布候选：取消退出保护（#398 / #402）、原生字体保留（#399 / #403）、首页圆角（#394 / #396，感谢 @chenzhaoxuan0 与实测者 @GreenLv）、更新限流回退（#401，感谢 @guoqunabc），以及此前未发布的 watcher 退避与更新版本来源修复（#387）。
 
 ## Unreleased
 
