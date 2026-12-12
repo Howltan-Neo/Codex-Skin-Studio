@@ -1,9 +1,16 @@
-# 液态玻璃扩展预留
+# 分区玻璃
 
-当前 `studio-appearance.json` 的 `glass.enabled` 固定为 `false`。内嵌设置以「液态玻璃 · 后续支持」显示该能力。待开发模块预留在 `windows/studio-glass/`，可从 DSH 独立的 `packages/glass` 搬运光学与曲面逻辑。
+在 Windows Studio 或 Codex 壁纸工作区中选择 **外观**。点示意图里的区域，调整该处的玻璃开关、雾化、高光与透明度。参见[界面示例](../showcase/README.md#workspace)。
 
-迁移时由可信宿主提供内部壁纸帧、装饰表面映射及宿主颜色令牌。复用 `selectors.json` 管理可适配表面，先处理入口、侧栏和输入框。文件预览、授权、Diff 和其他带语义样式的表面在有相应视觉回归后接入。采样源来自 Codex 内部壁纸合成，窗口本身保持不透明。
+| 位置 | 配置键 |
+| --- | --- |
+| 顶部菜单 | `menu` |
+| 侧栏 | `sidebar` |
+| 会话标题栏 | `titlebar` |
+| 输入框 | `composer` |
+| 我的消息 | `user` |
+| 助手回复 | `assistant` |
 
-生命周期应支持启动、配置更新和销毁。在销毁中释放纹理、GPU 上下文、事件和动画回调。专注、最小化和降级状态由宿主下发给模块。液态玻璃开启失败的情况下，壁纸、调色和字体沿用项目自己的状态。兼容层仅向模块公开已验证表面和主题值。
+`studio-appearance.json` 中的 `glass.regions` 只保存用户覆盖的字段。各区接受布尔值 `enabled`、0 到 24 像素的 `blur`、0 到 100 的 `gloss` 和 `transparency`。调高透明度可以看到更多背景。单项复位移除该字段，本区复位移除这一区域的覆盖项，未设置的值继续跟随默认设置。
 
-优先对照 DSH 的 `glass-optics.js`、`glass-surfaces.js`、`glass-layer.js` 及 ADR 0015–0016。正式接入前覆盖透明度、滚动、窄窗、深浅主题、 reduced motion、功能语义、单次开启与多次销毁后的资源释放。
+[会话层](../../windows/scripts/studio-session.mjs)校验字段与范围。[分区测试](../../windows/tests/studio-regions.test.mjs)覆盖无效输入、保存与复位。[浏览器回归](../../windows/tests/studio-appearance.browser.test.mjs)检查主题、窄面板和连续操作。改动时请一起验证[玻璃覆盖标准](windows-preview.md#玻璃覆盖验收标准)。
