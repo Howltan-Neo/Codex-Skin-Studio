@@ -367,6 +367,11 @@ internal sealed class WallpaperMediaView : ElementHost
         }, System.Windows.Threading.DispatcherPriority.Render, token), token, resumePosition), token);
     }
     catch (Exception) when (token.IsCancellationRequested) { }
+    catch (System.Runtime.InteropServices.COMException error) when ((uint)error.HResult == 0xC00D5212)
+    {
+      if (ReferenceEquals(_videoLoad, load))
+        ShowStatus("系统缺少 WebM 解码器。请在 Microsoft Store 检查 VP9 视频扩展。");
+    }
     catch (Exception)
     {
       if (ReferenceEquals(_videoLoad, load)) ShowStatus("当前系统无法解码此视频");
