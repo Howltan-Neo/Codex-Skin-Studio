@@ -8,6 +8,7 @@
     let host = null;
     let currentStatus = null;
     let nativeUpdatePresent = false;
+    let dispose = null;
     const updatePattern = /(?:check\s+for\s+)?updates?|更新/i;
     const isNativeUpdate = (element) => {
       const label = [element.getAttribute("aria-label"), element.getAttribute("title"), element.textContent]
@@ -28,7 +29,7 @@
     };
     const render = () => {
       if (!currentStatus?.available || nativeUpdatePresent) {
-        host?.remove(); host = null; return;
+        dispose?.(); host?.remove(); host = null; return;
       }
       if (host?.isConnected) {
         const rail = document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]');
@@ -39,13 +40,14 @@
         versions.textContent = `当前版本 ${currentStatus.runningVersion || "未知"} · 已安装版本 ${currentStatus.installedVersion || "未知"}`;
         return;
       }
+      dispose?.();
       host = document.createElement("div");
       host.setAttribute("data-codex-skin-studio-update", "");
       const root = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = `
         :host { display:flex; position:relative; z-index:30; align-self:center; pointer-events:auto;
-          color:var(--color-text-secondary,CanvasText); font:inherit; }
+          color:var(--color-text-secondary,CanvasText); font:inherit; -webkit-app-region:no-drag; }
         * { box-sizing:border-box; } button { font:inherit; color:inherit; cursor:pointer; }
         .badge { display:grid; place-items:center; width:2.25rem; height:2.25rem; padding:0;
           border:0; border-radius:.5rem; background:transparent; }
@@ -53,13 +55,25 @@
         .badge:hover,.badge[aria-expanded=true],.close:hover { background:color-mix(in srgb,currentColor 9%,transparent); }
         button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
         .panel { position:fixed; inset:auto; z-index:2147482500; width:min(380px,calc(100vw - 72px));
-          margin:0; font:400 .8125rem/1.5 system-ui,sans-serif; color:var(--color-text,CanvasText);
-          max-height:calc(100vh - 16px); overflow:auto;
-          padding:14px; border:1px solid color-mix(in srgb,currentColor 16%,transparent);
-          border-radius:12px; background:var(--ds-auto-surface,Canvas); box-shadow:0 4px 16px #0002; }
-        .panel[hidden] { display:none; } h2 { margin:0 30px 8px 0; font-size:15px; }
-        p { margin:6px 0; } .close { position:absolute; top:8px; right:8px; border:0; border-radius:8px;
-          background:transparent; padding:4px 8px; }
+          margin:0; font:400 .8125rem/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;
+          max-height:calc(100vh - 16px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+          padding:1.15em 1.3em; color:#1a2235; background:#fff;
+          border:1px solid color-mix(in srgb,currentColor 13%,transparent);
+          border-radius:1em; box-shadow:0 1em 3em #0a102126,0 .15em .5em #0a102113; }
+        .panel[data-dark] { color:#f0f2fb; background:#252834; }
+        .panel[hidden] { display:none; }
+        h2 { margin:0 3em .65em 0; font-size:1.15em; font-weight:600; }
+        p { margin:.6em 0 0; overflow-wrap:anywhere; }
+        .versions { padding:.45em .8em; border-radius:.65em; font-variant-numeric:tabular-nums;
+          background:color-mix(in srgb,var(--ds-wallpaper-accent,#6073ef) 14%,transparent); }
+        .close { position:absolute; top:.85em; right:.85em; border:0; border-radius:.65em;
+          background:transparent; padding:.38em .68em; }
+        .badge:active,.close:active { opacity:.72; }
+        @media (prefers-reduced-motion:no-preference) {
+          .badge,.close { transition:background-color .13s; }
+          .panel:popover-open { animation:show-notice .14s ease-out; }
+          @keyframes show-notice { from { opacity:.72; } }
+        }
       `;
       const badge = document.createElement("button");
       badge.type = "button"; badge.className = "badge"; badge.title = "Codex 新版已安装";
@@ -82,18 +96,42 @@
       const steps = document.createElement("p");
       steps.textContent = "保存当前工作后，彻底退出所有 Codex 和 ChatGPT 窗口及托盘程序，再从「Codex - 带壁纸启动」重新打开。";
       panel.append(heading, close, versions, steps); root.append(style, badge, panel);
-      badge.addEventListener("click", () => {
-        if (panel.matches(":popover-open")) { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); return; }
+      const viewport = document.defaultView;
+      function position() {
+        if (!panel.matches(":popover-open")) return;
+        const scale = panel.currentCSSZoom || 1;
         const rect = badge.getBoundingClientRect();
-        panel.showPopover();
+        panel.style.maxWidth = Math.max(0, (viewport.innerWidth - 16) / scale) + "px";
+        panel.style.maxHeight = Math.max(0, (viewport.innerHeight - 16) / scale) + "px";
         const size = panel.getBoundingClientRect();
-        panel.style.left = `${Math.max(8, Math.min(rect.right + 8, document.defaultView.innerWidth - size.width - 8))}px`;
-        panel.style.top = `${Math.max(8, Math.min(rect.top, document.defaultView.innerHeight - size.height - 8))}px`;
-        badge.setAttribute("aria-expanded", "true"); close.focus();
+        panel.style.left = (Math.max(8, Math.min(rect.right + 8, viewport.innerWidth - size.width - 8)) / scale) + "px";
+        panel.style.top = (Math.max(8, Math.min(rect.top, viewport.innerHeight - size.height - 8)) / scale) + "px";
+      }
+      function dismiss(focus = false) {
+        if (panel.matches(":popover-open")) panel.hidePopover();
+        badge.setAttribute("aria-expanded", "false");
+        document.removeEventListener("pointerdown", outside, true);
+        viewport.removeEventListener("resize", position);
+        if (focus) badge.focus({ preventScroll: true });
+      }
+      function outside(event) {
+        if (!event.composedPath().includes(host)) dismiss();
+      }
+      dispose = () => { dismiss(); dispose = null; };
+      badge.addEventListener("click", () => {
+        if (panel.matches(":popover-open")) { dismiss(); return; }
+        const scheme = document.documentElement.getAttribute("data-dream-shell");
+        panel.toggleAttribute("data-dark", scheme === "dark" || (!scheme && viewport.matchMedia("(prefers-color-scheme: dark)").matches));
+        panel.showPopover();
+        position();
+        document.addEventListener("pointerdown", outside, true);
+        viewport.addEventListener("resize", position);
+        badge.setAttribute("aria-expanded", "true");
+        close.focus({ preventScroll: true });
       });
-      close.addEventListener("click", () => { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); badge.focus(); });
-      panel.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") { panel.hidePopover(); badge.setAttribute("aria-expanded", "false"); badge.focus(); }
+      close.addEventListener("click", () => dismiss(true));
+      panel.addEventListener("keydown", event => {
+        if (event.key === "Escape") { event.stopPropagation(); dismiss(true); }
       });
       const rail = document.querySelector('aside.app-shell-left-panel nav[class*="sidebar-rail"]');
       if (rail) {
@@ -109,11 +147,11 @@
         nativeUpdatePresent = currentStatus ? findNativeUpdate() : false;
         render();
       },
-      destroy() { host?.shadowRoot?.querySelector(".panel")?.hidePopover(); host?.remove(); host = null; currentStatus = null; },
+      destroy() { dispose?.(); host?.remove(); host = null; currentStatus = null; },
     };
   }
 
-  function createStudioAppearance({ anchor, before = null, inMenubar = false, getState, onAction, onPreview, onWorkspace, onHint, subscribe }) {
+  function createStudioAppearance({ anchor, before = null, inMenubar = false, getState, onAction, onPreview, onWorkspace, onCovers, onHint, subscribe }) {
     if (!anchor || typeof anchor.appendChild !== "function" || !anchor.ownerDocument) {
       throw new TypeError("A host-provided anchor element is required");
     }
@@ -131,200 +169,550 @@
     const viewport = document.defaultView?.visualViewport;
     const style = document.createElement("style");
     style.textContent = `
-      :host { --studio-scale: 1; display: inline-flex; position: relative; align-self: center; flex: none;
-        pointer-events: auto; -webkit-app-region: no-drag; font: inherit; color: inherit; }
+      :host {
+        --studio-scale: 1;
+        display: inline-flex; position: relative; align-self: center; flex: none;
+        pointer-events: auto; -webkit-app-region: no-drag; font: inherit; color: inherit;
+      }
       :host([data-studio-scale="85"]) { --studio-scale: .85; }
       :host([data-studio-scale="115"]) { --studio-scale: 1.15; }
       :host([data-studio-scale="130"]) { --studio-scale: 1.3; }
       :host([data-studio-scale="150"]) { --studio-scale: 1.5; }
-      * { box-sizing: border-box; }
-      button, select { font: inherit; color: inherit; cursor: pointer; }
-      .trigger { border: 0; border-radius: .36em; padding: .36em .65em; background: transparent; white-space: nowrap; }
-      :host([data-studio-menubar]) .trigger { border: 1px solid transparent; border-radius: .5rem;
-        padding: .25rem .625rem; font-size: .875rem; font-weight: 400; line-height: 1; white-space: nowrap;
-        color: var(--color-text-tertiary, currentColor); }
+      *, ::before, ::after { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      button, select, input { font: inherit; color: inherit; margin: 0; min-width: 0; }
+      button, select, summary, input:is([type=range], [type=checkbox]) { cursor: pointer; }
+      button { appearance: none; border: 0; background: none; padding: 0; }
+      button > *, svg { pointer-events: none; }
+      svg { display: inline-block; flex: none; width: 1.36em; height: 1.36em; vertical-align: middle; }
+      :disabled, .setting:has(:disabled) { opacity: .48; cursor: default; }
+      .setting :disabled { opacity: 1; }
+      .trigger {
+        display: inline-flex; gap: .42em; align-items: center; padding: .36em .65em;
+        white-space: nowrap; border-radius: .5em; transition: background-color .12s;
+      }
+      .trigger::before {
+        content: ""; display: inline-block; width: .88em; height: .88em; border-radius: 50%;
+        border: 1.3px solid currentColor; background: linear-gradient(110deg, currentColor 50%, transparent 51%);
+      }
+      :host([data-studio-menubar]) .trigger {
+        border: 1px solid transparent; border-radius: .5rem; padding: .25rem .56rem; font-size: .875rem;
+        font-weight: 400; line-height: 1; color: var(--color-text-tertiary, currentColor);
+      }
       .trigger:hover, .trigger[aria-expanded="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
-      .surface { --studio-paper: #fff; --studio-ink: #202020; --studio-edge: #d5d5d5;
-        position: absolute; z-index: 2147483000; top: 100%; left: 0;
-        font-size: calc(.75rem * var(--studio-scale)); font-weight: 400; line-height: 1.5;
-        width: 20em; padding: .333em; border: 1px solid var(--ds-wallpaper-separator, var(--studio-edge));
-        border-radius: .67em;
-        background: var(--ds-wallpaper-popup, var(--color-token-dropdown-background, var(--studio-paper)));
-        color: var(--color-text-primary, var(--studio-ink)); color-scheme: light;
-        box-shadow: 0 .5em 1.6em #0002, 0 .125em .4em #0001;
-        overflow: auto; overscroll-behavior: contain; }
-      .settings { width: 28em; }
-      .surface:popover-open { position: fixed; inset: auto; margin: 0; }
-      .settings[data-studio-docked] {
-        width: auto; max-width: none; border: 0; border-radius: .85em 0 0 .85em;
-        padding: 0; box-shadow: none; overflow: hidden;
+      :is(.trigger,.item):active:not(:disabled) { opacity: .7; }
+      .surface {
+        --paper: #fff; --canvas: #f3f5fa; --ink: #1a2235; --tone: #4054c9;
+        --muted: #59657d; --line: #3c4b7224; --lift: #fff; --heart: #c73456;
+        --accent: color-mix(in srgb, var(--tone) 86%, var(--ds-wallpaper-accent, var(--tone)));
+        --wash: color-mix(in srgb, var(--accent) 12%, transparent);
+        --hover: color-mix(in srgb, var(--ink) 7%, transparent);
+        --field: color-mix(in srgb, var(--ink) 5%, transparent);
+        --outline: color-mix(in srgb, var(--accent) 70%, transparent);
+        --curve: cubic-bezier(.2,.75,.22,1);
+        color-scheme: light; color: var(--ink); accent-color: var(--accent);
+        font: 400 calc(.75rem * var(--studio-scale))/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        font-variant-numeric: tabular-nums; text-align: start; letter-spacing: normal; text-transform: none;
+        position: absolute; z-index: 2147483000; top: 100%; left: 0; width: 19em;
+        padding: .46em; border: 1px solid var(--line); border-radius: 1.08em;
+        background: var(--paper); box-shadow: 0 1em 3em #0a102126, 0 .15em .5em #0a102113;
+        overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent;
       }
-      .dock-content {
-        display: flex; flex-direction: column; height: 100%; max-width: 37em;
-        padding: .8em 1em; margin-inline: auto;
+      :host([data-studio-scheme=dark]) .surface {
+        --paper: #242424; --canvas: #171922; --ink: #f0f2fb; --muted: #b4bcd1; --line: #b2bde929;
+        --lift: #252834; --tone: #acb7ff; --heart: #ff829b; color-scheme: dark;
       }
-      .dock-controls { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .15em; }
-      .dock-heading {
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6em;
-      }
-      .dock-heading-actions, .studio-refresh-actions {
-        display: inline-flex; align-items: stretch; gap: .55em; min-width: 0; max-width: 100%;
-      }
-      .dock-heading-actions { margin-inline-start: auto; }
-      .dock-heading-actions .item, .studio-refresh-actions .item { min-width: 0; overflow-wrap: anywhere; }
-      .dock-close { flex: none; white-space: nowrap; }
-      .dock-content .dock-heading .dock-close:is(:hover, :focus-visible) {
-        background: #bc3042; border-color: #bc3042; color: #fff;
-      }
-      @media (forced-colors: active) {
-        .dock-content .dock-heading .dock-close:is(:hover, :focus-visible) {
-          background: Highlight; border-color: Highlight; color: HighlightText;
-        }
-      }
-      .settings[data-studio-docked] {
-        --studio-outline: color-mix(in srgb, currentColor 13%, transparent);
-        --studio-accent: var(--ds-wallpaper-accent, #598e91);
-        --studio-reading: var(--studio-paper);
-        background: var(--studio-paper);
-        color: var(--studio-ink);
-      }
-      :host([data-studio-workspace-glass="on"]) .settings[data-studio-docked] {
-        --studio-reading: color-mix(in srgb, var(--studio-paper) 39%, transparent);
-        --studio-tint: color-mix(in srgb, var(--studio-paper) 96%, var(--studio-accent));
-        background: linear-gradient(155deg,
-          color-mix(in srgb, var(--studio-tint) 66%, transparent),
-          color-mix(in srgb, var(--studio-paper) 78%, transparent));
-        backdrop-filter: var(--ds-glass-filter, blur(clamp(6px, var(--ds-glass-blur, 12px), 18px)) saturate(1.22));
-        box-shadow: inset 0 1px var(--ds-glass-highlight, #fff5);
-      }
-      .dock-content { max-width: 62em; gap: .75em; }
-      .dock-heading { padding-bottom: .45em; border-bottom: 1px solid var(--studio-outline); }
-      .dock-heading .heading { margin-left: 0; font-size: 1.2em; }
-      .dock-content .item, .dock-content input:is([type=text], [type=number], [type=search]), .dock-content select {
-        border: 1px solid var(--studio-outline); border-radius: .72em;
-        background: color-mix(in srgb, var(--studio-paper) 70%, var(--studio-accent) 8%);
-        color: inherit; min-height: 2.4em;
-      }
-      .dock-content .item { width: auto; text-align: center; }
-      .dock-content .item:active { opacity: .7; }
-      .studio-bar, .studio-filters, .studio-list-tools { display: flex; gap: .55em; flex-wrap: wrap; align-items: center; }
-      .studio-list-tools > label { display: inline-flex; align-items: center; gap: .4em;
-        white-space: nowrap; min-height: 2.4em; }
-      .studio-list-tools input { font: inherit; }
-      .studio-list-tools input[type=checkbox] { flex: none; width: 1em; height: 1em; margin: 0;
-        accent-color: var(--studio-accent); }
-      .studio-bar { background: color-mix(in srgb, var(--studio-accent) 9%, var(--studio-reading));
-        border: 1px solid var(--studio-outline); border-radius: 1em; padding: .6em; }
-      .studio-current-cover {
-        display: block; flex: none; width: auto; height: auto; max-width: min(10em, 100%); max-height: 4.25em;
-        border-radius: .6em; object-fit: contain;
-      }
-      .studio-current { flex: 1 0 min(8em, 100%); min-width: 0; }
-      .studio-current strong { overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap; }
-      .studio-current small { opacity: .78; }
-      .studio-tabs { display: flex; flex-wrap: wrap; gap: .3em; padding: .25em;
-        background: color-mix(in srgb, var(--studio-accent) 7%, var(--studio-reading));
-        border: 1px solid var(--studio-outline); border-radius: .9em; }
-      .studio-tabs .item { flex: 1 1 4em; min-width: 0; padding-inline: .3em; white-space: nowrap; }
-      .studio-bar .item, .studio-list-tools > :is(label, select, button), .studio-filters > :is(select, button) {
-        max-width: 100%; }
-      .studio-list-tools > label { flex-wrap: wrap; }
-      .studio-tabs .item[aria-selected=true], .studio-filters .item[aria-pressed=true] {
-        background: color-mix(in srgb, var(--studio-accent) 28%, var(--studio-paper));
-        border-color: color-mix(in srgb, var(--studio-accent) 45%, transparent);
-      }
-      .studio-filters input { flex: 1 0 11em; min-width: 0; padding: .35em .6em; }
-      .studio-gallery { min-height: 0; display: flex; flex-direction: column; gap: .65em; flex: 1; }
-      .studio-gallery [role=status] { margin: 0; opacity: .8; }
-      .studio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9.5em, 100%), 1fr));
-        grid-auto-rows: max-content; gap: .65em; overflow: auto; align-content: start;
-        overscroll-behavior: contain; padding: .12em; flex: 1; }
-      .studio-tile { cursor: pointer; color: white; appearance: none; display: block; width: 100%;
-        min-width: 0; text-align: left; padding: 0; background: #243744; position: relative;
-        overflow: hidden; border: 1px solid var(--studio-outline); isolation: isolate; border-radius: .82em; }
-      .studio-tile::after { pointer-events: none; content: ""; position: absolute; inset: 0;
-        background: linear-gradient(transparent 40%, rgb(8 17 28 / .94)); }
-      .studio-tile img { display: block; width: 100%; height: auto; aspect-ratio: 1.47; object-fit: cover; }
-      .studio-tile strong, .studio-tile small { position: absolute; left: .55em; right: .55em; z-index: 1; }
-      .studio-tile strong { bottom: .45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .studio-tile small { top: .45em; right: auto; background: #08101ac9; padding: .12em .4em; border-radius: .35em; }
-      .studio-tile[aria-pressed=true] { border-color: var(--studio-accent);
-        box-shadow: inset 0 0 0 1px var(--studio-accent); }
-      .studio-grid[data-stack] { grid-auto-rows: 1.5em; row-gap: .15em; padding-bottom: 12em; }
-      .studio-grid[data-stack] .studio-tile { align-self: start; }
-      .studio-grid[data-stack] .studio-tile:focus-visible, .studio-grid[data-stack] .studio-tile:hover { z-index: 2; }
-      .studio-grid[data-stack] .studio-tile::after {
-        background: linear-gradient(rgb(8 17 28 / .9), rgb(8 17 28 / .05) 35%); }
-      .studio-grid[data-stack] .studio-tile strong { top: .25em; right: 3.8em; bottom: auto; }
-      .studio-grid[data-stack] .studio-tile small { top: .15em; left: auto; right: .35em; }
-      .studio-grid[data-list] { grid-template-columns: 1fr; }
-      .studio-grid[data-list] .studio-tile { height: 3.1em; color: inherit;
-        background: color-mix(in srgb, var(--studio-accent) 9%, transparent); }
-      .studio-grid[data-list] .studio-tile img { position: absolute; inset: 0; width: 4.2em; height: 100%; }
-      .studio-grid[data-list] .studio-tile::after { display: none; }
-      .studio-grid[data-list] .studio-tile strong { left: 4.9em; bottom: .65em; right: 5em; }
-      .studio-grid[data-list] .studio-tile small { left: auto; right: .5em; top: .65em; color: white; }
-      .studio-controls-group { border: 1px solid var(--studio-outline); border-radius: .9em; padding: .65em;
-        margin-bottom: .75em; background: var(--studio-reading); }
-      .studio-controls-group h3 { margin: .15em .5em .45em; font-size: 1em; }
-      .studio-rotation { container-type: inline-size; }
-      .studio-rotation h3 { margin-inline: 0; }
-      .studio-rotation > .studio-list-tools { display: grid; align-items: stretch;
-        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.8fr);
-        gap: .5em; }
-      .studio-rotation > form.studio-list-tools { margin: .6em 0 0; }
-      .studio-rotation > form > * { grid-column: span 2; }
-      .studio-rotation .studio-list-tools > * { min-width: 0; margin: 0; box-sizing: border-box; }
-      .studio-rotation .studio-list-tools > label { flex-wrap: nowrap; }
-      .studio-rotation label input[type=number] { flex: 1; min-width: 0; box-sizing: border-box; }
-      @container (max-width: 38em) {
-        .studio-rotation > .studio-list-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-        .studio-rotation > form > * { grid-column: auto; }
-        .studio-rotation > form > label { grid-column: 1 / -1; }
-      }
-      @container (max-width: 25em) {
-        .studio-rotation > .studio-list-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .studio-rotation select[aria-label="导入 Steam 列表"] { grid-column: 1 / -1; }
-      }
-      @container (max-width: 15em) {
-        .studio-rotation > .studio-list-tools { grid-template-columns: minmax(0, 1fr); }
-      }
-      .dock-content .setting input { accent-color: var(--studio-accent); }
-      .studio-draft { padding: .65em; border: 1px solid var(--studio-outline); border-radius: .8em; }
-      .studio-draft input[type=text] { flex: 1; min-width: 6em; padding: .3em .55em; }
-      .studio-draft input[type=number] { width: 5em; }
-      .studio-tile img { transition: opacity 140ms ease-out; }
-      .studio-tile:active img { opacity: .75; transition-duration: 0ms; }
-      @media (hover: hover) and (pointer: fine) {
-        .studio-tile:hover { border-color: var(--studio-accent); }
-      }
-      @media (prefers-reduced-motion: reduce) { .studio-tile img { transition: none; } }
-      details { margin: .35em .2em; border-top: 1px solid var(--ds-wallpaper-separator, #8885); }
-      details > summary { cursor: pointer; padding: .55em .5em; }
       @media (prefers-color-scheme: dark) {
         :host(:not([data-studio-scheme])) .surface {
-          --studio-paper: #242424; --studio-ink: #f1f1f1; --studio-edge: #4a4a4a; color-scheme: dark; }
+          --paper: #242424; --canvas: #171922; --ink: #f0f2fb; --muted: #b4bcd1; --line: #b2bde929;
+          --lift: #252834; --tone: #acb7ff; --heart: #ff829b; color-scheme: dark;
+        }
       }
-      :host([data-studio-scheme="dark"]) .surface {
-        --studio-paper: #242424; --studio-ink: #f1f1f1; --studio-edge: #4a4a4a; color-scheme: dark; }
-      [hidden] { display: none !important; }
-      .item { display: block; width: 100%; padding: .4167em .75em; border: 0; border-radius: .417em;
-        background: transparent; text-align: left; }
-      .item:hover:not(:disabled), .item:focus-visible { background: color-mix(in srgb, currentColor 9%, transparent); }
-      :is(.trigger, .item):active:not(:disabled) { opacity: .7; }
-      :disabled { opacity: .48; cursor: default; }
-      .separator { margin: .333em .25em; border: 0; border-top: 1px solid var(--ds-wallpaper-separator, #8885); }
-      .heading { margin: .4em .7em .55em; font-weight: 600; }
-      .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-        gap: .18em .8em; padding: .38em .7em; min-width: 0; }
-      .setting input { grid-column: 1 / -1; width: 100%; margin: 0; min-height: 1.5em;
-        font: inherit; accent-color: var(--ds-wallpaper-accent, #617daf); }
-      .setting select { max-width: 100%; padding: .2em .35em; border: 1px solid var(--ds-wallpaper-separator, #8885);
-        border-radius: .35em; background: var(--studio-paper); }
-      .value { opacity: .74; font-variant-numeric: tabular-nums; }
-      .status { margin: .4em .7em; font-size: .9em; }
+      .surface:popover-open { position: fixed; inset: auto; margin: 0; }
+      .surface:popover-open:not([data-studio-docked]) { animation: open-popup .13s var(--curve); }
+      :host([data-studio-workspace-glass=on]) .surface[data-wallpaper]:not([data-studio-docked]) {
+        background: linear-gradient(148deg, color-mix(in srgb, var(--lift) 95%, var(--ds-wallpaper-accent, var(--tone))), var(--lift) 90%);
+      }
+      .surface .item {
+        position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .5em;
+        min-height: 2.6em; padding: .42em .8em; border-radius: .66em;
+        background: var(--field); transition: background-color .13s, color .13s, scale .13s var(--curve);
+      }
+      .surface:not(.settings) .item {
+        width: 100%; min-height: 2.85em; text-align: start; justify-content: start;
+        gap: .86em; padding-inline: .9em; background: transparent;
+      }
+      .surface:not(.settings) .item svg { color: var(--muted); }
+      .surface:not(.settings) .item[data-nav]::after {
+        content: ""; width: .55em; height: .55em; border: solid var(--muted); border-width: 1.5px 1.5px 0 0;
+        rotate: 45deg; margin-inline-start: auto;
+      }
+      .surface .item:not(:disabled):is(:hover,:focus-visible), .surface:not(.settings) .item:hover svg {
+        background-color: var(--wash); color: var(--accent);
+      }
+      .surface:not(.settings) .item:hover svg { background-color: transparent; }
+      .surface .item:active:not(:disabled) { scale: .97; transition-duration: 0s; }
+      .surface .item[data-glyph] {
+        min-height: 0; flex: none; width: 2.6em; height: 2.6em; padding: 0; gap: 0;
+        background: transparent; color: var(--muted);
+      }
+      .item[data-glyph] > span, .sr-only {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+        clip-path: inset(50%); white-space: nowrap; border: 0;
+      }
+      .separator { margin: .42em .72em; border: 0; border-top: 1px solid var(--line); }
+      .status { margin: .45em .9em; font-size: .97em; color: var(--heart); overflow-wrap: anywhere; }
       .status:empty { display: none; }
-      :is(button, input, select):focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+      .settings:not([data-studio-docked]) { width: 29.5em; padding: .72em; }
+      .settings:not([data-studio-docked]) > .heading {
+        display: flex; align-items: center; gap: .55em; min-height: 2.6em; margin: 0 .5em .45em;
+        padding-inline-end: 4.5em; border-bottom: 1px solid var(--line);
+      }
+      .settings:not([data-studio-docked]) > .back { position: absolute; top: .62em; right: .9em; background: transparent; color: var(--muted); }
+      .heading { font-size: 1.2em; font-weight: 600; color: var(--ink); outline: none; }
+      .heading > svg, h3 > svg { color: var(--accent); width: 1.24em; height: 1.24em; }
+      details { margin: .4em 0; border-top: 1px solid var(--line); }
+      details > summary { padding: .68em; border-radius: .5em; color: var(--muted); }
+      details > summary:hover { background: var(--hover); color: var(--ink); }
+      .setting {
+        display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); align-items: center;
+        gap: .12em .7em; padding: .36em .62em; min-width: 0; border-radius: .6em; cursor: default;
+      }
+      .setting:focus-within { background: var(--field); }
+      .setting > label { overflow-wrap: anywhere; }
+      select, .surface input:is([type=text]:not([inputmode]),[type=number],[type=search]) {
+        min-height: 2.6em; border: 1px solid transparent; background-color: var(--field);
+        border-radius: .65em; padding: .35em .68em; max-width: 100%; transition: border-color .12s, background-color .12s;
+      }
+      select {
+        appearance: none; padding-inline-end: 2.1em; text-overflow: ellipsis;
+        background-image: linear-gradient(45deg, transparent 40%, var(--muted) 42% 61%, transparent 63%),
+          linear-gradient(135deg, transparent 40%, var(--muted) 42% 61%, transparent 63%);
+        background-size: .42em .48em; background-repeat: no-repeat;
+        background-position: right 1.03em center, right .68em center;
+      }
+      option { color: var(--ink); background: var(--lift); }
+      select:not(:disabled):hover, .surface input:is([type=text]:not([inputmode]),[type=number],[type=search]):hover {
+        border-color: var(--line); background-color: var(--hover);
+      }
+      .setting select { min-width: min(9.4em, 100%); justify-self: end; }
+      .surface :is(select,input[type=text]:not([inputmode]),input[type=number],input[type=search]):focus {
+        border-color: var(--outline); background-color: var(--lift); box-shadow: 0 0 0 2px var(--wash); outline: none;
+      }
+      .value {
+        display: inline-flex; align-items: center; justify-content: flex-end; gap: .13em; color: var(--muted);
+        border-radius: .4em; background: var(--field); min-height: 1.85em; padding-inline: .5em;
+      }
+      .value input { background: none; border: 0; outline: 0; width: 4.4ch; padding: 0; text-align: right; color: inherit; }
+      .value:is(:hover,:focus-within) { color: var(--accent); background: var(--wash); }
+      .value:focus-within { box-shadow: 0 0 0 1px var(--outline); }
+      .setting input[type=range] {
+        --level: 0%; display: block; width: 100%; min-width: 0; height: 1.52em; padding: 0;
+        grid-column: 1 / -1; appearance: none; background: transparent;
+      }
+      .setting input[type=range]::-webkit-slider-runnable-track {
+        height: .32em; border-radius: 2em;
+        background: linear-gradient(to right, var(--accent) var(--level), var(--line) var(--level));
+      }
+      .setting input[type=range]::-webkit-slider-thumb {
+        appearance: none; width: 1.06em; height: 1.06em; margin-top: -.37em;
+        background-color: var(--accent); border: .13em solid var(--lift); border-radius: 50%;
+        box-shadow: 0 .06em .26em #070d2a55; transition: box-shadow .12s, scale .12s var(--curve);
+      }
+      .setting input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 .34em var(--wash); scale: 1.13; }
+      .setting input[type=range]:active::-webkit-slider-thumb { scale: 1.04; box-shadow: 0 0 0 .44em var(--wash); }
+      .surface :is([role=switch],input[type=checkbox]) {
+        flex: none; width: 2.65em; height: 1.53em; padding: .21em; border: none; border-radius: 2em;
+        appearance: none; background-color: color-mix(in srgb, var(--muted) 32%, transparent);
+        transition: background-color .16s;
+      }
+      .surface :is([role=switch],input[type=checkbox])::before {
+        content: ""; display: block; width: 1.11em; height: 1.11em; border-radius: 50%;
+        background: #fff; box-shadow: 0 1px 3px #0002; transition: translate .16s var(--curve), scale .13s;
+      }
+      .surface :is([role=switch],input[type=checkbox]):is([aria-checked=true],:checked) { background-color: var(--accent); }
+      .surface :is([role=switch],input[type=checkbox]):is([aria-checked=true],:checked)::before { translate: 1.12em; background: var(--lift); }
+      .surface :is([role=switch],input[type=checkbox]):hover:not(:disabled) { box-shadow: 0 0 0 .24em var(--wash); }
+      .surface :is([role=switch],input[type=checkbox]):active::before { scale: .88; }
+      .settings[data-studio-docked] {
+        --reading: color-mix(in srgb, var(--lift) 82%, transparent);
+        --panel-pad: clamp(9px, 1.36em, 23px);
+        container: workspace / size; width: auto; max-width: none; padding: 0; border: 0;
+        border-radius: 1em 0 0 1em; background: var(--canvas); box-shadow: none; overflow: hidden;
+      }
+      :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+        --tint: color-mix(in srgb, var(--canvas) 93%, var(--ds-wallpaper-accent, var(--tone)));
+        --reading: color-mix(in srgb, var(--lift) 67%, transparent);
+        background: linear-gradient(155deg, color-mix(in srgb, var(--tint) 80%, transparent),
+          color-mix(in srgb, var(--canvas) 88%, transparent) 58%);
+        backdrop-filter: var(--ds-glass-filter, blur(clamp(6px, var(--ds-glass-blur, 12px), 18px)) saturate(1.15));
+        box-shadow: inset 0 1px var(--ds-glass-highlight, #ffffff42);
+      }
+      .settings[data-floating] {
+        border-radius: 1.08em; box-shadow: 0 1.2em 3.5em #0d122b30; outline: 1px solid var(--line);
+      }
+      .dock-content {
+        display: flex; flex-direction: column; height: 100%; max-width: 68em; gap: .76em; margin-inline: auto;
+        padding: .85em var(--panel-pad) .9em; overflow: auto; overscroll-behavior: contain;
+      }
+      .dock-content > * { min-width: 0; }
+      .dock-controls {
+        min-height: 6em; flex: 1; margin-inline: -.3em; padding: .2em .3em; overscroll-behavior: contain;
+        overflow: auto; scrollbar-width: thin; scroll-padding: .6em; scrollbar-gutter: stable;
+      }
+      .dock-heading, .dock-heading-actions, .studio-refresh-actions, .studio-tabs, .studio-bar, .studio-list-tools,
+      .studio-filters, .studio-controls-group h3, .dock-heading .heading { display: flex; gap: .55em; align-items: center; }
+      .dock-heading { flex: none; justify-content: space-between; flex-wrap: wrap; padding-left: .15em; }
+      .dock-heading .heading { font-size: 1.29em; letter-spacing: .01em; }
+      .dock-heading-actions { margin-inline-start: auto; min-width: 0; max-width: 100%; gap: .28em; }
+      .dock-heading-actions .item { background: transparent; color: var(--muted); overflow-wrap: anywhere; }
+      .dock-heading-actions .item:not(.dock-close) { padding: .4em .6em; }
+      .dock-content .dock-heading .dock-close:is(:hover,:focus-visible) {
+        background: #bc3042; color: #fff; transition-duration: 0s;
+      }
+      .studio-bar {
+        position: relative; flex: none; flex-wrap: wrap; padding: .78em .95em .78em .78em;
+        border-radius: 1.08em; gap: .56em; background-color: var(--reading);
+        background-image: linear-gradient(113deg, color-mix(in srgb, var(--ds-wallpaper-accent, var(--tone)) 12%, transparent), transparent 74%);
+      }
+      .studio-poster {
+        display: flex; align-items: center; justify-content: center; flex: none;
+        width: min(9.42em, 32%); height: 5.3em; margin-inline-end: .4em;
+        background: var(--field); border-radius: .67em; overflow: hidden;
+      }
+      .studio-poster > svg { color: var(--muted); width: 1.9em; height: 1.9em; opacity: .72; }
+      .studio-current-cover:not([hidden]) + svg { display: none; }
+      .studio-current-cover {
+        width: auto; height: auto; display: block; flex: none; object-fit: contain;
+        max-width: 100%; max-height: 100%; border-radius: .5em;
+      }
+      .studio-current { flex: 1 1 6em; min-width: 0; }
+      .studio-current strong, .studio-current small {
+        overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap;
+      }
+      .studio-current strong { font-size: 1.19em; font-weight: 600; }
+      .studio-current small { color: var(--muted); margin-top: .24em; font-size: .94em; }
+      .studio-current small[data-error] { color: var(--heart); white-space: normal; overflow-wrap: anywhere; }
+      .studio-current small[data-wait] { color: var(--accent); }
+      .studio-refresh-actions { flex: none; gap: .3em; }
+      .studio-bar .item[data-glyph] { border-radius: 50%; color: var(--ink); }
+      .studio-bar .item[data-playback] { background: var(--accent); color: var(--lift); width: 3em; height: 3em; }
+      .studio-bar .item[data-playback]:not(:disabled):is(:hover,:focus-visible) {
+        background: color-mix(in srgb, var(--accent) 88%, var(--ink)); color: var(--lift);
+        box-shadow: 0 0 0 .32em var(--wash);
+      }
+      .studio-bar .item[data-icon=heart][aria-pressed=true] { color: var(--heart); background: color-mix(in srgb, var(--heart) 13%, transparent); }
+      [data-icon=heart][aria-pressed=true] svg, [data-playback] svg { fill: currentColor; }
+      .studio-tabs { position: relative; flex: none; border-bottom: 1px solid var(--line); gap: .2em; }
+      .studio-tabs .item {
+        flex: 1; min-width: 0; min-height: 3.05em; padding-inline: .18em; gap: .42em; white-space: nowrap;
+        background: none; border-radius: .55em .55em 0 0; color: var(--muted);
+      }
+      .studio-tabs .item[aria-selected=true] { color: var(--accent); font-weight: 600; }
+      .studio-tabs::after {
+        content: ""; position: absolute; bottom: -1px; left: 0; width: 25%; height: 2px; pointer-events: none;
+        background: var(--accent); border-radius: 1em; translate: var(--tab-offset,0%);
+        transition: translate .18s var(--curve);
+      }
+      .studio-tabs .item svg { width: 1.25em; height: 1.25em; }
+      .studio-controls-group { border-radius: .98em; padding: .85em; background: var(--reading); margin: 0 0 .77em; }
+      .studio-controls-group:last-child { margin-bottom: 0; }
+      .studio-controls-group h3 {
+        font-size: 1.06em; font-weight: 600; margin: 0 .32em .64em; min-width: 0; overflow-wrap: anywhere;
+      }
+      .studio-controls-group h3 > svg { height: 1.3em; width: 1.3em; }
+      .studio-controls-group p { color: var(--muted); }
+      .dock-content .setting { padding: .35em .36em; }
+      .studio-list-tools { flex-wrap: wrap; margin: 0; gap: .56em; }
+      .studio-list-tools > label {
+        min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: .6em;
+        cursor: pointer; min-height: 2.6em; overflow-wrap: anywhere;
+      }
+      .studio-list-tools input[type=number] { text-align: center; padding: .3em; flex: 0 1 5em; }
+      .studio-list-tools input[type=number]::-webkit-inner-spin-button { margin: 0; }
+      .studio-list-tools > :is(button,select) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+      .studio-list-tools select { flex: 1 1 8em; }
+      .studio-list-tools button[type=submit], .studio-filters .item[aria-pressed=true] {
+        background: var(--wash); color: var(--accent);
+      }
+      .studio-list-tools button[type=submit]:hover { background: var(--accent); color: var(--lift); }
+      .studio-list-tools button[type=submit][data-dirty] { box-shadow: inset 0 0 0 1px var(--outline); }
+      .studio-rotation > .studio-list-tools { gap: .5em; }
+      .studio-rotation .studio-list-tools > select[aria-label="播放列表"] { min-width: min(10em, 100%); flex: 1; }
+      .studio-rotation form.studio-list-tools { margin-block-start: .65em; }
+      .studio-rotation .studio-management { padding: .62em 0 0; border-top: 1px solid var(--line); margin-top: .66em; }
+      .studio-rotation .studio-management select { flex: none; }
+      .studio-rotation .studio-management .item { color: var(--muted); background: transparent; }
+      .studio-rotation form > select { flex: 1 1 7em; }
+      .studio-gallery {
+        display: flex; flex-direction: column; min-height: 13.5em; flex: 1; gap: .57em;
+        overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+      }
+      .studio-gallery > :not(.studio-grid) { flex: none; min-width: 0; }
+      .studio-gallery .studio-footer {
+        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; min-height: 2.45em; gap: .25em;
+      }
+      .studio-footer .studio-filters { min-width: 0; gap: .15em; }
+      .studio-footer .item { min-height: 2.4em; padding-inline: .5em; font-size: .96em; }
+      .studio-gallery .studio-list-tools > button[aria-expanded=true] { background: var(--wash); color: var(--accent); }
+      .studio-gallery .studio-list-tools > button[aria-expanded] { padding-inline: .62em; }
+      .studio-tile > .tile-hit { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; border-radius: inherit; }
+      .studio-tile:focus-within .art { outline: 2px solid var(--accent); outline-offset: 0; }
+      .studio-tile > .tile-hit:focus-visible { outline: none; }
+      .studio-tile[data-unavailable] { opacity: .65; cursor: default; }
+      .studio-tile[data-unavailable] img { filter: grayscale(.6); }
+      .studio-tile .mark { pointer-events: none; }
+      .studio-tile .save { z-index: 1; }
+      .studio-tile .mark { z-index: 1; }
+      .studio-current:has(small[data-error]) { min-width: min(9em, 100%); }
+      .studio-refresh-actions { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+      .studio-rotation hr { margin-inline: 0; }
+      .studio-list-tools > label:has(input[type=checkbox]) { gap: .48em; }
+      .studio-gallery .studio-list-tools { margin-inline: .18em; }
+      .studio-list-tools > button[aria-expanded] { margin-inline-start: auto; }
+      .studio-gallery .studio-links button { overflow-wrap: anywhere; max-width: 100%; }
+      .studio-gallery .studio-rotation:has(.studio-list-tools) { min-width: 0; }
+      .studio-gallery .studio-grid:not([data-list]) .studio-tile .art { min-height: 1px; }
+      .studio-gallery > .studio-rotation { background: none; margin: 0; padding: 0; }
+      .studio-gallery [role=status] {
+        margin: 0; font-size: .94em; color: var(--muted); padding-inline: .3em; overflow-wrap: anywhere;
+      }
+      .studio-filters { flex-wrap: wrap; gap: .44em; }
+      .studio-filters .item { background: transparent; color: var(--muted); }
+      .studio-filters .item[data-glyph] { width: 2.48em; height: 2.48em; }
+      .studio-filters select { flex: 1 1 7em; min-width: min(7.5em, 100%); }
+      .studio-filters input { flex: 1.5 1 11em; }
+      .studio-filters .compact-tools { display: none; }
+      .studio-filters .compact-tools:is([aria-expanded=true],[data-filtered]) { color: var(--accent); background: var(--wash); }
+      .studio-filters .search-field { position: relative; display: flex; align-items: center; flex: 1 1 11em; min-width: 0; }
+      .studio-filters .search-field svg { position: absolute; left: .65em; color: var(--muted); }
+      .surface .studio-filters .search-field input[type=search] { width: 100%; padding-inline-start: 2.5em; background: var(--reading); }
+      .surface input::placeholder { opacity: 1; color: var(--muted); }
+      .studio-gallery .studio-draft { padding: .64em; background: var(--reading); border-radius: .87em; }
+      .studio-draft input[type=text] { flex: 1 1 8em; }
+      .studio-draft input[type=number] { width: 5em; }
+      .studio-grid {
+        --gap: .76em; --columns: 3; --pitch: 9.2em; --caption: 2.25em;
+        position: relative; flex: 1; min-height: 6em; display: grid; align-content: start;
+        grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: var(--pitch);
+        grid-template-rows: var(--lead,3px) repeat(var(--rows,1), var(--pitch)) var(--tail,3px);
+        gap: 0 var(--gap); padding-inline: .2em; overflow-x: hidden; overflow-y: auto;
+        overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable;
+        overflow-anchor: none; outline: none;
+      }
+      .studio-grid::before, .studio-grid::after { content: ""; grid-column: 1 / -1; }
+      .studio-grid::before { order: -1; }
+      .studio-grid::after { order: 9999; }
+      .studio-tile {
+        position: relative; width: 100%; height: var(--tile-height); align-self: start; display: grid;
+        grid-template-columns: auto minmax(0,1fr); grid-template-rows: minmax(0,1fr) var(--caption);
+        column-gap: .42em; align-items: center; text-align: start; border-radius: .72em;
+        appearance: none; cursor: pointer; padding: 0; container-type: inline-size;
+      }
+      .studio-tile > .art {
+        position: relative; width: 100%; height: 100%; display: grid; place-items: center;
+        grid-column: 1 / -1; border-radius: .68em; background: var(--reading); overflow: hidden;
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .studio-tile .art svg { color: var(--muted); width: 2em; height: 2em; }
+      .studio-tile .art:has(img[src]) svg { visibility: hidden; }
+      .studio-tile[data-no-cover] .art::before {
+        content: "暂无封面"; position: absolute; inset-inline: 0; bottom: .56em;
+        color: var(--muted); text-align: center; font-size: .9em;
+      }
+      .studio-grid[data-list] .studio-tile .art::before { display: none; }
+      .studio-tile img {
+        position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover;
+        transition: scale .14s var(--curve,ease-out);
+      }
+      .studio-tile img:not([src]) { visibility: hidden; }
+      .studio-tile:not([data-unavailable]):is(:hover,:focus-within) img { scale: 1.045; }
+      .studio-tile:not([data-unavailable]):active img { opacity: .7; scale: 1.01; transition-duration: 0s; }
+      .studio-tile:not([data-unavailable]):is(:hover,:focus-within) .art { box-shadow: 0 .35em .86em #0d122b25; }
+      .studio-tile .art::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--line); border-radius: inherit; }
+      .studio-tile[data-selected] .art { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .studio-tile[data-selected] strong { color: var(--accent); font-weight: 600; }
+      .studio-tile strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+      .studio-tile small { color: var(--muted); margin-left: .14em; }
+      .studio-tile .mark, .studio-tile .save {
+        position: absolute; top: .5em; display: inline-flex; align-items: center; justify-content: center;
+        gap: .36em; background: #0e1226bc; color: white; border-radius: 1.5em;
+      }
+      .studio-tile .mark { left: .55em; padding: .25em .58em; font-size: .87em; }
+      .studio-tile[data-current] .mark::before { content: ""; background: #6fe6b2; width: .66em; height: .66em; border-radius: 50%; }
+      .studio-tile .save {
+        opacity: 0; right: .55em; width: 2.16em; height: 2.16em; pointer-events: auto;
+        transition: opacity .12s, scale .14s, background-color .14s;
+      }
+      .studio-tile .save svg { width: 1.38em; height: 1.38em; }
+      .studio-tile .save:is(:hover,:focus-visible) { background: #0e1226e0; scale: 1.08; }
+      .studio-tile:is(:hover,:focus-within) .save, .studio-tile .save[aria-pressed=true] { opacity: 1; }
+      .studio-tile .save[aria-pressed=true] { color: #ff7893; }
+      .studio-tile .save[aria-pressed=true] svg { fill: currentColor; }
+      .studio-tile[data-pending] .art { outline: 2px solid var(--accent); }
+      .studio-tile[data-pending] .mark { color: var(--lift); background: var(--accent); }
+      .studio-grid[data-list] .studio-tile {
+        display: grid; grid-template-columns: 6.4em 1.6em minmax(0,1fr) auto 3em; grid-template-rows: 100%;
+        gap: .55em; color: inherit; padding-inline: .22em; background: var(--reading);
+      }
+      .studio-grid[data-list] .studio-tile:hover { background: var(--wash); }
+      .studio-grid[data-list] .art { grid-column: 1; height: calc(100% - .4em); }
+      .studio-grid[data-list] .save { opacity: 1; position: static; grid-column: 5; background: none; justify-self: center; color: var(--muted); }
+      .studio-grid[data-list] .save[aria-pressed=true] { color: var(--heart); }
+      .studio-grid[data-list] .mark { grid-column: 4; grid-row: 1; position: static; color: var(--accent); background: var(--wash); }
+      .studio-grid[data-stack] .studio-tile { overflow: hidden; }
+      .studio-grid[data-stack] .studio-tile:is(:hover,:focus-within) { z-index: 2; }
+      .studio-grid[data-stack] .art { grid-row: 1 / -1; }
+      .studio-grid[data-stack] .art::after { background: linear-gradient(#070e23d6, transparent 56%); }
+      .studio-grid[data-stack] .studio-tile strong {
+        position: absolute; top: .6em; left: .7em; right: 3.1em; color: white; text-shadow: 0 1px 4px #000a;
+      }
+      .studio-grid[data-stack] .studio-tile small { display: none; }
+      .studio-grid[data-stack] .studio-tile .mark { top: 2.7em; }
+      .studio-empty {
+        display: flex; flex-direction: column; gap: .9em; align-items: center; justify-content: center;
+        flex: 1; margin: 1.25em auto; padding: 1.6em; color: var(--muted); text-align: center;
+      }
+      .studio-empty svg { width: 2.6em; height: 2.6em; }
+      .studio-empty .item { color: var(--accent); background: var(--wash); }
+      @container workspace (min-width: 28em) {
+        .dock-content .studio-controls-group:not(.studio-rotation) { padding: 1.04em 1em; }
+        .studio-controls-group[data-columns] {
+          display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.1em; row-gap: .3em;
+        }
+        .studio-controls-group[data-columns] h3, .studio-controls-group[data-columns] .setting:has(select,[role=switch]) {
+          grid-column: 1 / -1;
+        }
+        .studio-controls-group[data-columns] .setting:has([data-setting=set-zoom]) { grid-column: 1 / -1; }
+        .studio-controls-group[data-wide] .setting:has([type=range]) {
+          grid-template-columns: 8.3em minmax(0,1fr) 5.9em; gap: 1em; min-height: 3.2em;
+        }
+        .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 2; grid-row: 1; }
+        .studio-controls-group[data-wide] .setting .value { grid-column: 3; justify-self: end; }
+      }
+      @container workspace (min-width: 46em) {
+        #studio-page-look { display: grid; align-items: start; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .9em; }
+        .studio-controls-group[data-wide] .setting:has([type=range]) { grid-template-columns: minmax(0,1fr) auto; gap: .15em; }
+        .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 1 / -1; grid-row: 2; }
+        .studio-controls-group[data-wide] .setting .value { grid-column: 2; }
+      }
+      @container workspace (max-width: 30em) {
+        .dock-content { padding-inline: .84em; }
+        .studio-bar { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: .42em; padding: .65em; }
+        .studio-current { grid-column: 2; }
+        .studio-poster { grid-row: 1 / 3; width: 6.6em; height: 4em; }
+        .studio-bar .item[data-playback] { grid-row: 1 / 3; grid-column: 3; }
+        .studio-bar > .item[data-icon=next] { grid-column: 4; grid-row: 1 / 3; }
+        .studio-bar .studio-refresh-actions { grid-column: 2; grid-row: 2; gap: .48em; }
+        .studio-refresh-actions .item[data-glyph] { width: 2em; height: 1.9em; }
+        .studio-current strong { font-size: 1em; }
+        .studio-current small { margin-top: .15em; }
+        .studio-tabs .item { gap: .28em; }
+        .studio-rotation .studio-management select { flex: 1 0 8em; }
+        .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+        .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) > select { grid-column: 1 / -1; }
+        .studio-rotation form > button[type=submit] { flex: 1 1 auto; }
+        .studio-filters:has(.search-field) { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto auto; }
+        .studio-filters .search-field { grid-column: 1 / -1; }
+        .studio-filters select { min-width: 0; }
+        .studio-filters .item[data-glyph] { width: 2.25em; }
+      }
+      @container workspace (max-width: 22em) {
+        .dock-content { padding: .5em; gap: .45em; }
+        .dock-heading .heading { font-size: 1.13em; }
+        .dock-heading .heading svg, .studio-tabs svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
+        .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
+        .dock-heading-actions .item:not(.dock-close) { font-size: .88em; }
+        .studio-bar { grid-template-columns: repeat(4,minmax(0,1fr)); justify-items: center; gap: .35em; padding: .5em; }
+        .studio-current { grid-column: 2 / -1; grid-row: 1; justify-self: stretch; }
+        .studio-poster { grid-column: 1; grid-row: 1; width: 100%; height: 3.3em; margin: 0; }
+        .studio-bar .item[data-playback] { grid-area: 2 / 1; width: 2.35em; height: 2.35em; }
+        .studio-bar > .item[data-icon=next] { grid-area: 2 / 2; }
+        .studio-bar .studio-refresh-actions { display: contents; }
+        .studio-bar .studio-refresh-actions .item { grid-row: 2; }
+        .studio-bar .item[data-glyph] { width: min(2.35em,100%); height: 2.35em; }
+        .studio-controls-group { padding: .55em; }
+        .studio-grid[data-list] .studio-tile { grid-template-columns: 4.1em minmax(0,1fr) auto 2.3em; }
+        .studio-grid[data-list] .studio-tile small { display: none; }
+        .studio-grid[data-list] .mark { grid-column: 3; }
+        .studio-grid[data-list] .save { grid-column: 4; }
+      }
+      @container workspace (max-width: 16em) {
+        .studio-tabs { gap: 0; }
+        .studio-tabs .item { font-size: .86em; padding-inline: 0; }
+        .studio-tabs .item:last-child { flex: 1.45; }
+        .studio-tabs .item[aria-selected=true] { background: var(--wash); box-shadow: inset 0 -2px var(--accent); }
+        .studio-tabs::after { display: none; }
+        .dock-heading-actions { flex-wrap: wrap; }
+        .dock-heading-actions .item:not(.dock-close) { flex: 1; min-width: 0; }
+        .studio-list-tools label { flex-wrap: wrap; }
+        .setting select { min-width: 0; max-width: 7.3em; }
+        .studio-filters:has(.search-field) { grid-template-columns: minmax(0,1fr) auto auto; }
+        .studio-filters .search-field { grid-column: 1 / 2; grid-row: 1; }
+        .studio-filters select { grid-row: 2; }
+        .studio-filters select[aria-label="内容分级"] { grid-column: 2 / -1; }
+        .studio-filters:has(.search-field) > button { grid-row: 1; }
+      }
+      @container workspace (max-height: 39em) {
+        .dock-content { padding-block: .42em; gap: .36em; }
+        .studio-bar { padding: .42em; }
+        .studio-poster { max-height: 3.85em; }
+        .studio-tabs .item { min-height: 2.64em; }
+        .studio-gallery { min-height: 11em; }
+      }
+      @container workspace (max-height: 24em) {
+        .dock-content > .dock-controls { min-height: 10em; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-bar {
+          display: flex; flex-wrap: nowrap; gap: .2em; padding: .32em;
+        }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-poster { display: none; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-current { padding-inline-start: .28em; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-bar .item[data-glyph] { width: 1.98em; height: 1.98em; }
+      }
+      @container workspace ((max-width: 24em) and (max-height: 38em)) or (max-height: 24em) {
+        .studio-gallery { min-height: 10em; }
+        .studio-gallery[data-tools], .studio-gallery:has(.studio-draft:not([hidden])) { min-height: 24em; }
+        .studio-gallery:not([data-tools]) > :is(.studio-rotation,form[aria-label="收藏轮播"]),
+        .studio-gallery:not([data-tools]) .studio-filters:has(.search-field) > select { display: none; }
+        .studio-gallery .studio-filters:has(.search-field) {
+          display: grid; grid-template-columns: minmax(0,1fr) repeat(3,auto); gap: .2em;
+        }
+        .studio-gallery .studio-filters .search-field { grid-column: 1; grid-row: 1; }
+        .studio-gallery .studio-filters select { grid-row: 2; margin-top: .32em; }
+        .studio-gallery .studio-filters select[aria-label="壁纸类型"] { grid-column: 1; }
+        .studio-gallery .studio-filters select[aria-label="内容分级"] { grid-column: 2 / -1; }
+        .studio-gallery .studio-filters .compact-tools { display: inline-flex; }
+        .studio-gallery .studio-filters .item[data-glyph] { width: 2.1em; }
+        .studio-gallery .studio-footer .item > span { display: none; }
+        .studio-gallery .studio-footer .item { padding: .44em; }
+        .studio-gallery .studio-footer { min-height: 2em; }
+      }
+      :is(button,input,select,summary,[role=button]):focus-visible {
+        outline: 2px solid var(--accent, Highlight); outline-offset: 1px;
+      }
+      .surface .value input:focus-visible { outline: none; }
+      .studio-tile:focus-visible { outline-offset: 0; }
+      .status, [role=tabpanel]:not(.studio-gallery) { animation: show-content .15s var(--curve); }
+      .item[data-feedback] svg, .save[data-feedback] svg { animation: saved .24s var(--curve); }
+      @keyframes open-popup { from { opacity: .94; translate: 0 -.2em; } }
+      @keyframes show-content { from { opacity: .66; translate: 0 .28em; } }
+      @keyframes saved { 42% { scale: 1.26; } }
+      @media (hover: none) { .studio-tile .save { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after, .studio-tile img { animation: none !important; transition: none !important; }
+        .studio-tile:hover img, .surface .item:active { scale: none !important; }
+        .setting input[type=range]::-webkit-slider-thumb { transition: none !important; scale: none !important; }
+      }
+      @media (forced-colors: active) {
+        .surface, .surface .item, .studio-tile, .surface [role=switch] { border: 1px solid ButtonText; }
+        .surface select, .surface input[type=range], .surface input[type=checkbox] { appearance: auto; }
+        .surface [role=switch]::before, .surface :is([role=switch],input[type=checkbox]):checked::before { background: ButtonText; }
+        .dock-content .dock-heading .dock-close:is(:hover,:focus-visible), .studio-tabs [aria-selected=true] {
+          background: Highlight; border-color: Highlight; color: HighlightText;
+        }
+        .studio-tile[data-selected] .art { outline-color: Highlight; }
+      }
     `;
     root.appendChild(style);
     const trigger = document.createElement("button");
@@ -351,11 +739,89 @@
     if (topLayer) panel.setAttribute("popover", "manual");
     root.appendChild(panel);
 
-    function button(container, label, handler) {
+    const symbols = {
+      tune: "M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0m5 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0m-7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+      photo: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 16l5.5-5.5 5 5 2.5-2.5 5 5m-4.5-9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+      studio: "M4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4ZM3 8h18m-12 0v12",
+      pause: "M6.5 5h3v14h-3zm8 0h3v14h-3z",
+      play: "M7 4.5 19 12 7 19.5Z",
+      next: "M18.5 5v14M5.5 5.5 15 12l-9.5 6.5Z",
+      focus: "M9 3H5a2 2 0 0 0-2 2v4m12-6h4a2 2 0 0 1 2 2v4M9 21H5a2 2 0 0 1-2-2v-4m12 6h4a2 2 0 0 0 2-2v-4m-5-3a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+      reset: "M3 5v5h5M3 10a9 9 0 1 1 1.5 7",
+      back: "m10 5-7 7 7 7M3 12h18",
+      close: "M6 6l12 12M18 6 6 18",
+      clear: "M3 6h18M9 6V3h6v3M5.5 6l1 13q.1 2 2.1 2h6.8q2 0 2.1-2l1-13M10 10v7m4-7v7",
+      refresh: "M4 10a8.2 8.2 0 0 1 14-4l2 2V3m0 5h-5M20 14a8.2 8.2 0 0 1-14 4l-2-2v5m0-5h5",
+      heart: "M12 21 4.1 13.3C-2 7 6.1.2 11 5.2l1 1.1 1-1.1C18-.1 26 7 19.8 13.3Z",
+      search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2.3 5.3L21 21",
+      cycle: "M18 2.5 21 6l-3 3M3 10V9q0-3 3-3h15M6 21.5 3 18l3-3m15-1v1q0 3-3 3H3",
+      clock: "M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+      plus: "M12 5v14M5 12h14",
+      edit: "M14.5 5.5l4 4M5 15 16.8 3.2a1.6 1.6 0 0 1 2.3 0l1.7 1.7a1.6 1.6 0 0 1 0 2.3L9 19l-5 1zM13 20h8",
+      list: "M4 5h1M9 5h11M4 12h1M9 12h11M4 19h1M9 19h11",
+      stack: "m12 2 10 5-10 5L2 7zm-10 10 10 5 10-5M2 17l10 5 10-5",
+      grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+      info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v5.5M12 7.3v.25",
+      external: "M13 4h7v7m0-7L10 14M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4",
+      scene: "M5 3.5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2v-10q0-2 2-2ZM7 13l3.4-3.6 2.5 2.4 4.2-4.3M12 17.5V21m-4.5 0h9",
+      video: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM10 8l6 4-6 4z",
+      palette: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+      crop: "M6 3v13q0 2 2 2h13M3 6h13q2 0 2 2v13",
+      sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.3 1.3m11.4 11.4L19 19M5 19l1.3-1.3M17.7 6.3 19 5",
+    };
+    function glyph(name) {
+      const ns = "http://www.w3.org/2000/svg";
+      const icon = document.createElementNS(ns, "svg");
+      for (const [key, value] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+        focusable: "false" })) icon.setAttribute(key, value);
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", symbols[name]);
+      if (name === "palette") {
+        const half = document.createElementNS(ns, "path");
+        half.setAttribute("d", "M12 3a9 9 0 1 0 0 18Z");
+        half.setAttribute("fill", "currentColor");
+        icon.appendChild(half);
+      }
+      icon.appendChild(path);
+      return icon;
+    }
+    function decorate(item, text, icon, iconOnly = false) {
+      if (iconOnly) {
+        item.setAttribute("data-glyph", "");
+        if (item.title !== text) item.title = text;
+      }
+      if (!document.createElementNS) { item.textContent = text; return item; }
+      if (item.dataset.icon === icon && item.textContent === text) return item;
+      const caption = document.createElement("span");
+      caption.textContent = text;
+      item.dataset.icon = icon;
+      item.replaceChildren(glyph(icon), caption);
+      return item;
+    }
+    function pulse(item) {
+      if (!item || item.hasAttribute("data-feedback") || ownerWindow?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      item.setAttribute("data-feedback", "");
+      const done = () => {
+        clearTimeout(timer);
+        delete item.studioEndPulse;
+        item.removeAttribute("data-feedback");
+        item.removeEventListener("animationend", done);
+        item.removeEventListener("animationcancel", done);
+      };
+      // An element removed before its first frame never gets animationend.
+      const timer = setTimeout(done, 400);
+      item.studioEndPulse = done;
+      item.addEventListener("animationend", done);
+      item.addEventListener("animationcancel", done);
+    }
+
+    function button(container, label, handler, icon, iconOnly = false) {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "item";
-      item.textContent = label;
+      if (icon) decorate(item, label, icon, iconOnly);
+      else item.textContent = label;
       item.addEventListener("click", handler);
       container.appendChild(item);
       return item;
@@ -367,9 +833,44 @@
       container.appendChild(line);
     }
 
-    const openSettings = button(menu, "个性化设置", () => setView("panel"));
+    const openSettings = button(menu, "个性化设置", () => setView("panel"), "tune");
+    openSettings.setAttribute("data-nav", "");
+    if (onWorkspace) {
+      const workspace = button(menu, "壁纸工作区", () => setView("workspace"), "photo");
+      workspace.setAttribute("data-nav", "");
+    }
+    menu.addEventListener("keydown", event => {
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const enabled = [...menu.querySelectorAll("button:not(:disabled)")];
+      if (!enabled.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const index = enabled.indexOf(root.activeElement);
+      const next = { ArrowDown: (index + 1) % enabled.length, ArrowUp: (index - 1 + enabled.length) % enabled.length,
+        Home: 0, End: enabled.length - 1 }[event.key];
+      enabled[next].focus();
+    });
+    // A cover request may still be returning when the workspace is reopened.
+    let workspaceTail = Promise.resolve();
+    let coverTail = Promise.resolve();
+    let deferredError = "";
+    const persistentActions = new Set(["favorite","auto","favorite-auto","playlist-playback","favorite-playback",
+      "save","import","select"]);
+    function reportDeferredError(error) {
+      deferredError = error?.message || "部分修改未保存，请刷新工作区重试。";
+      if (!menu.hidden) {
+        menuWorkspaceStatus.textContent = deferredError;
+        menuWorkspaceStatus.hidden = false;
+      } else if (!panel.hidden) status.textContent = deferredError;
+    }
+    function sendWorkspace(request, valid = () => true) {
+      const job = workspaceTail.then(() => valid() ? onWorkspace(request) : null);
+      workspaceTail = job.catch(() => {});
+      return job;
+    }
     const workspaceMenuButtons = [];
     const menuWorkspaceStatus = document.createElement("div");
+    menuWorkspaceStatus.className = "status";
     menuWorkspaceStatus.setAttribute("role", "status");
     menuWorkspaceStatus.hidden = true;
     function workspaceMenuButton(label, operation) {
@@ -377,7 +878,7 @@
         for (const control of workspaceMenuButtons) control.disabled = true;
         menuWorkspaceStatus.hidden = true;
         try {
-          await onWorkspace({ operation });
+          await sendWorkspace({ operation });
           if (!menu.hidden) {
             setView("closed");
             if (operation === "next-active") trigger.focus({ preventScroll: true });
@@ -388,7 +889,7 @@
         } finally {
           for (const control of workspaceMenuButtons) control.disabled = false;
         }
-      }));
+      }, operation === "show" ? "studio" : "next"));
     }
     if (onWorkspace) workspaceMenuButton("打开 Skin Studio", "show");
     separator(menu);
@@ -397,32 +898,64 @@
     const focusButton = button(menu, "专注模式", () => run(state.focused ? "unfocus" : "focus"));
     if (onWorkspace) menu.appendChild(menuWorkspaceStatus);
     separator(menu);
-    const restoreButton = button(menu, "恢复官方外观", () => run("restore"));
-    if (onWorkspace) {
-      separator(menu);
-      button(menu, "壁纸工作区", () => setView("workspace"));
-    }
+    const restoreButton = button(menu, "恢复官方外观", () => run("restore"), "reset");
     const heading = document.createElement("div");
     heading.className = "heading";
     heading.id = "studio-panel-heading";
-    heading.textContent = "个性化设置";
+    decorate(heading, "个性化设置", "tune");
     heading.tabIndex = -1;
     heading.setAttribute("role", "heading");
     heading.setAttribute("aria-level", "2");
     panel.appendChild(heading);
+    const resetValues = { "set-reveal": 100, "set-transparency": 30, "set-zoom": 100,
+      "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80,
+      "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
     function setting(label, kind, { options, min = 0, max = 100, unit = "%", container = panel } = {}) {
-      const row = document.createElement("label");
+      const row = document.createElement("div");
       row.className = "setting";
-      const title = document.createElement("span");
-      title.textContent = label;
-      row.appendChild(title);
-      const control = document.createElement(options ? "select" : "input");
+      const caption = document.createElement("label");
+      caption.textContent = label;
+      row.appendChild(caption);
+      const binary = options?.length === 2 && options.some(([, text]) => text === "开启");
+      const control = document.createElement(binary ? "button" : options ? "select" : "input");
+      control.id = "studio-setting-" + kind;
+      caption.htmlFor = control.id;
       control.setAttribute("aria-label", label);
       control.setAttribute("data-setting", kind);
-      const value = document.createElement("span");
-      value.className = "value";
-      value.setAttribute("aria-hidden", "true");
-      if (options) {
+      const commit = () => {
+        control.editing = false;
+        livePreviews.delete(kind);
+        void run({ kind, value: Number(control.value) });
+      };
+      const readout = document.createElement("input");
+      const suffix = document.createElement("span");
+      function paint(number, isDefault = false) {
+        if (binary) {
+          control.setAttribute("aria-checked", String(number === 1));
+          control.title = label + (number === 1 ? "已开启" : "已关闭");
+        }
+        const value = String(number);
+        if (control.value !== value) control.value = value;
+        if (options) return;
+        const progress = ((number - min) / (max - min)) * 100;
+        control.style?.setProperty("--level", progress + "%");
+        control.setAttribute("aria-valuetext", isDefault ? "默认" : value + unit);
+        readout.disabled = control.disabled;
+        if (root.activeElement !== readout) {
+          readout.value = isDefault ? "" : value;
+          const text = isDefault ? "" : unit.trim();
+          if (suffix.textContent !== text) suffix.textContent = text;
+        }
+        readout.setAttribute("aria-valuenow", value);
+      }
+      if (binary) {
+        control.type = "button";
+        control.setAttribute("role", "switch");
+        control.addEventListener("click", () => {
+          control.value = control.value === "1" ? "0" : "1";
+          commit();
+        });
+      } else if (options) {
         for (const [choice, title] of options) {
           const option = document.createElement("option");
           option.value = String(choice);
@@ -433,25 +966,87 @@
         control.type = "range";
         control.min = String(min);
         control.max = String(max);
-        control.addEventListener("input", () => {
+        control.title = "双击恢复到 " + (resetValues[kind] ?? 0) + unit;
+        const preview = () => {
           control.editing = true;
-          value.textContent = `${control.value}${unit}`;
-          if (!busy) onPreview?.({ kind, value: Number(control.value) });
-        });
-        control.addEventListener("blur", () => {
-          if (control.editing) onPreview?.(null);
+          const value = Number(control.value);
+          paint(value);
+          livePreviews.set(kind, { kind, value });
+          publishPreview();
+        };
+        const cancel = () => {
+          if (!control.editing) return;
           control.editing = false;
+          livePreviews.delete(kind);
+          publishPreview();
           refresh();
+        };
+        control.addEventListener("input", preview);
+        control.addEventListener("blur", cancel);
+        control.addEventListener("pointercancel", cancel);
+        control.addEventListener("dblclick", () => {
+          control.value = String(resetValues[kind] ?? 0);
+          commit();
         });
+        const value = document.createElement("span");
+        value.className = "value";
+        readout.type = "text";
+        readout.inputMode = "numeric";
+        readout.placeholder = "默认";
+        readout.setAttribute("role", "spinbutton");
+        readout.setAttribute("aria-label", label + "数值" + unit.trim());
+        readout.setAttribute("aria-valuemin", String(min));
+        readout.setAttribute("aria-valuemax", String(max));
+        readout.setAttribute("autocomplete", "off");
+        readout.maxLength = 3;
+        let changed = false;
+        readout.addEventListener("focus", () => {
+          changed = false;
+          readout.value = control.value;
+          suffix.textContent = unit.trim();
+          readout.select();
+        });
+        const updateNumber = () => {
+          changed = true;
+          if (!/^\d+$/.test(readout.value)) return;
+          const number = Number(readout.value);
+          if (number < min || number > max) return;
+          control.value = String(number);
+          preview();
+        };
+        readout.addEventListener("input", updateNumber);
+        readout.addEventListener("keydown", event => {
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            const step = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1);
+            readout.value = String(Math.min(max, Math.max(min, Number(control.value) + step)));
+            updateNumber();
+          } else if (event.key === "Enter" || event.key === "Escape") {
+            if (event.key === "Escape") changed = false;
+            readout.blur();
+            // Deactivated native windows can move focus without dispatching blur.
+            if (changed || control.editing) finishNumber();
+            control.focus({ preventScroll: true });
+          } else return;
+          event.stopPropagation();
+          event.preventDefault();
+        });
+        function finishNumber() {
+          if (changed && /^\d+$/.test(readout.value)) {
+            control.value = String(Math.max(min, Math.min(max, Number(readout.value))));
+            commit();
+          } else if (control.editing) cancel();
+          else refresh();
+          changed = false;
+        }
+        readout.addEventListener("blur", finishNumber);
+        value.appendChild(readout);
+        value.appendChild(suffix);
         row.appendChild(value);
       }
-      control.addEventListener("change", () => {
-        control.editing = false;
-        void run({ kind, value: Number(control.value) });
-      });
+      control.addEventListener("change", commit);
       row.appendChild(control);
       container.appendChild(row);
-      return { control, value, unit };
+      return { control, paint };
     }
     const reveal = setting("壁纸透出程度", "set-reveal");
     const fit = setting("壁纸适配", "set-fit", { options: [[0, "填满窗口"], [1, "完整显示"]] });
@@ -488,7 +1083,6 @@
       ["水平翻转", "flip", { options: [[0, "关闭"], [1, "开启"]] }, 0],
     ].map(([label, field, options, fallback]) =>
       [setting(label, `effect-${field}`, { ...options, container: playback }), field, fallback]);
-    separator(panel);
     const status = document.createElement("p");
     status.className = "status";
     status.setAttribute("role", "status");
@@ -497,7 +1091,8 @@
     menuStatus.className = "status";
     menuStatus.setAttribute("role", "status");
     menu.appendChild(menuStatus);
-    const returnButton = button(panel, "返回", () => setView("menu"));
+    const returnButton = button(panel, "返回", () => setView("menu"), "back");
+    returnButton.className = "item back";
 
     let dockHost = null;
     let dockTrigger = null;
@@ -588,6 +1183,10 @@
             button:hover, button[aria-pressed="true"] { background: var(--color-token-dropdown-background, Canvas);
               border-color: color-mix(in srgb, currentColor 16%, transparent); }
             button:focus-visible { outline: 2px solid Highlight; }
+            @media (prefers-reduced-motion: no-preference) {
+              svg { transition: scale .16s cubic-bezier(.2,.75,.22,1); }
+              button:active svg { scale: .83; transition-duration: .06s; }
+            }
             :host([data-studio-toolbar]) { position: relative; margin-inline-end: 0; }
             :host([data-studio-toolbar]) button { display: grid; place-items: center;
               width: var(--studio-toolbar-size, 1.75rem); height: var(--studio-toolbar-size, 1.75rem);
@@ -598,7 +1197,8 @@
             :host([data-studio-toolbar]) button:focus-visible {
               outline: 2px solid var(--color-ring, Highlight); outline-offset: -2px; }
             .toolbar-hint { position: fixed; inset: auto; margin: 0; border: 0; box-sizing: border-box; pointer-events: none;
-              width: max-content; padding: .25rem .65rem; border-radius: 999px; text-align: center;
+              width: max-content; padding: .32rem .72rem; border-radius: .55rem; text-align: center;
+              box-shadow: 0 .2rem .8rem #10163323, inset 0 0 0 1px color-mix(in srgb,currentColor 10%, transparent);
               font-family: inherit; font-size: .75rem; font-weight: 500; line-height: 1.35;
               background: var(--ds-wallpaper-popup, var(--color-token-dropdown-background, Canvas));
               color: var(--color-text-primary, CanvasText); }
@@ -620,11 +1220,11 @@
               stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round",
               "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" })) icon.setAttribute(name, value);
             const path = document.createElementNS(namespace, "path");
-            path.setAttribute("d", "M2 11.5l3.7-3.7 2.8 2.8 1.7-1.7 3.8 3.6");
+            path.setAttribute("d", "M1.8 11.9 5.6 8a.55.55 0 0 1 .8 0l2.4 2.4 1.2-1a.55.55 0 0 1 .75 0L14 12.5");
             const frame = document.createElementNS(namespace, "rect");
-            for (const [name, value] of Object.entries({ x: "1.5", y: "2.5", width: "13", height: "11", rx: "1.5" })) frame.setAttribute(name, value);
+            for (const [name, value] of Object.entries({ x: "1.5", y: "2.5", width: "13", height: "11", rx: "2.2" })) frame.setAttribute(name, value);
             const sun = document.createElementNS(namespace, "circle");
-            for (const [name, value] of Object.entries({ cx: "10.8", cy: "5.7", r: ".85", fill: "currentColor", stroke: "none" })) sun.setAttribute(name, value);
+            for (const [name, value] of Object.entries({ cx: "10.7", cy: "5.9", r: "1.06", fill: "currentColor", stroke: "none" })) sun.setAttribute(name, value);
             icon.append(frame, path, sun);
             dockTrigger.appendChild(icon);
             hint.className = "toolbar-hint";
@@ -695,6 +1295,7 @@
     }
 
     function panelLayout(docked) {
+      panel.toggleAttribute?.("data-floating", floatingWorkspace);
       panel.toggleAttribute?.("data-studio-docked", docked);
       if (docked === Boolean(dockControls)) return;
       if (docked) {
@@ -703,10 +1304,10 @@
         body.className = "dock-content";
         const header = document.createElement("div");
         header.className = "dock-heading";
-        heading.textContent = "壁纸设置";
+        decorate(heading, "壁纸工作区", "photo");
         const headingActions = document.createElement("div");
         headingActions.className = "dock-heading-actions";
-        const close = button(headingActions, "关闭", () => { setView("closed"); dockTrigger?.focus(); });
+        const close = button(headingActions, "关闭", () => { setView("closed"); dockTrigger?.focus(); }, "close", true);
         close.classList.add("dock-close");
         header.append(heading, headingActions);
         dockControls = document.createElement("div");
@@ -719,7 +1320,7 @@
         const body = dockControls.parentElement;
         dockWorkspace?.destroy();
         dockWorkspace = null;
-        heading.textContent = "个性化设置";
+        decorate(heading, "个性化设置", "tune");
         panel.append(heading, ...dockControls.children);
         body.remove();
         dockControls = null;
@@ -735,45 +1336,58 @@
         return node;
       };
       const originals = [...controls.children];
+      const advanced = [...playback.children];
       const banner = element("div", "studio-bar");
+      const poster = element("span", "studio-poster");
       const cover = element("img", "studio-current-cover");
       cover.alt = "";
+      cover.decoding = "async";
       cover.hidden = true;
+      poster.append(cover, glyph("photo"));
       const current = element("div", "studio-current");
       const title = element("strong", "", "当前壁纸");
       const detail = element("small", "", "正在读取…");
       current.append(title, detail);
-      banner.append(cover, current);
-      const pause = button(banner, "暂停壁纸", () => run(state.paused ? "resume" : "pause"));
-      const skip = button(banner, "下一张", () => void operation("next-active"));
+      banner.append(poster, current);
+      const pause = button(banner, state.paused ? "继续播放壁纸" : "暂停壁纸",
+        () => run(state.paused ? "resume" : "pause"), state.paused ? "play" : "pause", true);
+      pause.disabled = busy || !state.availableActions?.includes(state.paused ? "resume" : "pause");
+      pause.setAttribute("data-playback", "");
+      const skip = button(banner, "下一张", () => void operation("next-active"), "next", true);
       skip.setAttribute("aria-label", "下一张壁纸");
-      const clear = button(headingActions, "清除壁纸", () => void operation("clear"));
+      const clear = button(headingActions, "清除壁纸", () => void operation("clear"), "clear");
       clear.disabled = true;
       headingActions.insertBefore(clear, close);
       const refreshActions = element("div", "studio-refresh-actions");
       banner.appendChild(refreshActions);
-      button(refreshActions, "刷新", () => void operation("refresh"));
+      const reload = button(refreshActions, "刷新", () => void operation("refresh"), "refresh", true);
       const favorite = button(refreshActions, "♡ 收藏", () => {
         const item = snapshot.current;
-        if (item?.canFavorite) void operation("favorite", { id: item.id, enabled: !item.favorite });
-      });
+        if (item?.canFavorite) toggleFavorite(item.id, favorite);
+      }, "heart", true);
       favorite.disabled = true;
       const tabs = element("div", "studio-tabs");
       tabs.setAttribute("role", "tablist");
       tabs.setAttribute("aria-label", "壁纸工作区");
       const gallery = element("div", "studio-gallery");
-      const tools = element("div", "studio-filters");
+      const tools = element("div", "studio-filters studio-links");
       const properties = button(tools, "壁纸属性", () => {
         showingProperties = !showingProperties;
         renderLibrary();
-      });
-      button(tools, "Steam 创意工坊", () => void operation("workshop"));
+      }, "info");
+      const workshop = button(tools, "Steam 创意工坊", () => void operation("workshop"), "external");
+      for (const item of [workshop, properties]) {
+        item.title = item.textContent;
+        item.setAttribute("aria-label", item.title);
+      }
       const filters = element("div", "studio-filters");
       const search = element("input");
       search.type = "search";
-      search.placeholder = "搜索本地壁纸";
+      search.placeholder = "搜索壁纸";
       search.setAttribute("aria-label", "搜索本地壁纸");
-      filters.appendChild(search);
+      const searchBox = element("div", "search-field");
+      searchBox.append(glyph("search"), search);
+      filters.appendChild(searchBox);
       const choose = (parent, label, options) => {
         const control = element("select");
         control.setAttribute("aria-label", label);
@@ -788,12 +1402,19 @@
       const types = { scene: "场景", video: "视频", picture: "图片", web: "网页", slideshow: "幻灯片", application: "应用" };
       const collection = element("section", "studio-controls-group studio-rotation");
       const collectionRow = element("div", "studio-list-tools");
-      collection.append(element("h3", "", "播放列表与自动轮播"), collectionRow);
+      collection.appendChild(collectionRow);
       const allWallpapers = button(collectionRow, "全部", () => {
-        if (snapshot.selected) void operation("select", { id: "" });
-      });
+        if (snapshot.selected) {
+          setExpanded(true);
+          void operation("select", { id: "" });
+        }
+      }, "reset", true);
+      allWallpapers.title = "切换到全部壁纸";
       const galleryList = choose(collectionRow, "图库播放列表", [["", "全部"]]);
-      galleryList.addEventListener("change", () => void operation("select", { id: galleryList.value }));
+      galleryList.addEventListener("change", () => {
+        setExpanded(true);
+        void operation("select", { id: galleryList.value });
+      });
       const type = choose(filters, "壁纸类型", [["", "全部类型"], ...Object.entries(types)]);
       const rating = choose(filters, "内容分级", [["", "全部分级"], ["everyone", "全年龄"],
         ["pg13", "PG-13"], ["mature", "成人级"], ["", "未标注"]]);
@@ -803,10 +1424,11 @@
         const list = !grid.hasAttribute("data-list");
         grid.toggleAttribute("data-list", list);
         grid.removeAttribute("data-stack");
-        view.textContent = list ? "卡片" : "列表";
+        decorate(view, list ? "卡片" : "列表", list ? "grid" : "list", true);
         view.setAttribute("aria-pressed", String(list));
         stack.setAttribute("aria-pressed", "false");
-      });
+        layoutTiles(true);
+      }, "list", true);
       view.setAttribute("aria-pressed", "false");
       view.setAttribute("aria-label", "切换列表和卡片视图");
       const stack = button(filters, "叠放", () => {
@@ -815,12 +1437,29 @@
         grid.removeAttribute("data-list");
         stack.setAttribute("aria-pressed", String(enabled));
         view.setAttribute("aria-pressed", "false");
-        view.textContent = "列表";
-      });
+        decorate(view, "列表", "list", true);
+        layoutTiles(true);
+      }, "stack", true);
       stack.setAttribute("aria-pressed", "false");
+      const compactTools = button(filters, "筛选与轮播", () => {
+        compactTools.setAttribute("aria-expanded", String(gallery.toggleAttribute("data-tools")));
+      }, "tune", true);
+      compactTools.classList.add("compact-tools");
+      compactTools.setAttribute("aria-expanded", "false");
       const feedback = element("p", "", "正在扫描本地壁纸…");
       feedback.setAttribute("role", "status");
       const details = element("div", "studio-controls-group");
+      const empty = element("div", "studio-empty");
+      const reason = element("span");
+      const clearFilter = button(empty, "清除筛选", () => {
+        search.value = type.value = rating.value = "";
+        renderLibrary();
+        search.focus();
+      });
+      empty.prepend(glyph("search"), reason);
+      empty.hidden = true;
+      const footer = element("div", "studio-footer");
+      footer.append(feedback, tools);
       const draft = element("form", "studio-draft studio-list-tools");
       draft.hidden = true;
       const draftName = element("input");
@@ -832,6 +1471,7 @@
       minutes.type = "number";
       minutes.min = "1";
       minutes.max = "1440";
+      minutes.required = true;
       minutes.setAttribute("aria-label", "切换间隔（分钟）");
       const random = element("input");
       random.type = "checkbox";
@@ -841,15 +1481,38 @@
       const save = element("button", "item", "保存列表");
       save.type = "submit";
       draft.appendChild(save);
-      button(draft, "取消", () => { editing = null; draft.hidden = true; renderLibrary(); });
-      draft.addEventListener("submit", async (event) => {
+      const cancelDraft = button(draft, "取消", () => { editing = null; draft.hidden = true; renderLibrary(); });
+      const draftNote = element("span", "status");
+      draftNote.setAttribute("role", "status");
+      draft.appendChild(draftNote);
+      draft.addEventListener("submit", async event => {
         event.preventDefault();
-        if (!editing) return;
-        if (await operation("save", { id: editing.id, ids: [...editing.ids], name: draftName.value,
-          minutes: Number(minutes.value), shuffle: random.checked })) {
+        if (!editing || save.disabled) return;
+        if (!draftName.value.trim() || !editing.ids.size) {
+          draftNote.textContent = "请填写列表名称并选择至少一张壁纸。";
+          return;
+        }
+        const request = { id: editing.id, ids: [...editing.ids], name: draftName.value.trim(),
+          minutes: Number(minutes.value), shuffle: random.checked };
+        if (editing.editVersion) request.editVersion = editing.editVersion;
+        const buttons = [save, cancelDraft, draftName, minutes, random];
+        for (const control of buttons) control.disabled = true;
+        const saved = await operation("save", request);
+        if (closed) return;
+        for (const control of buttons) control.disabled = false;
+        if (saved) {
           editing = null;
           draft.hidden = true;
-          setTab("play");
+          if (activeTab === "library") setTab("play");
+        } else if (request.editVersion) {
+          await operation("status");
+          if (!closed && editing?.id === request.id &&
+              snapshot.lists?.find(list => list.id === request.id)?.editVersion !== request.editVersion) {
+            editing.id = "";
+            editing.editVersion = null;
+            save.textContent = "另存列表";
+            draftNote.textContent = "原列表已更改或删除。可将草稿另存为新列表。";
+          }
         }
       });
       const favoriteControls = element("form", "studio-list-tools");
@@ -882,25 +1545,40 @@
         const save = element("button", "item", "保存轮播设置");
         save.type = "submit";
         form.appendChild(save);
-        form.addEventListener("submit", event => {
+        const dirty = () => save.setAttribute("data-dirty", "");
+        minutes.addEventListener("input", dirty);
+        shuffle.addEventListener("change", dirty);
+        form.addEventListener("submit", async event => {
           event.preventDefault();
-          if (form.reportValidity()) commit({ minutes: Number(minutes.value), shuffle: shuffle.value === "true" });
+          const values = { minutes: Number(minutes.value), shuffle: shuffle.value === "true" };
+          if (!form.reportValidity()) return;
+          save.disabled = true;
+          try {
+            if (await commit(values) && !closed && Number(minutes.value) === values.minutes && (shuffle.value === "true") === values.shuffle) {
+              save.removeAttribute("data-dirty");
+              save.textContent = "已保存";
+              clearTimeout(save.studioTimer);
+              save.studioTimer = setTimeout(() => { save.textContent = "保存轮播设置"; }, 1450);
+            }
+          } finally { save.disabled = false; }
         });
         return { minutes, shuffle, save };
       }
       const { minutes: favoriteMinutes, shuffle: favoriteShuffle, save: favoriteSave } =
-        playbackFields(favoriteControls, "收藏", values => void operation("favorite-playback", values));
-      gallery.append(collection, tools, favoriteControls, draft, filters, details, grid, feedback);
+        playbackFields(favoriteControls, "收藏", values => operation("favorite-playback", values));
+      gallery.append(collection, favoriteControls, draft, filters, details, grid, empty, footer);
       const look = element("div", "");
       const play = element("div", "");
-      const group = (parent, label, rows = []) => {
+      const group = (parent, label, rows = [], icon = "cycle") => {
         const block = element("section", "studio-controls-group");
-        block.append(element("h3", "", label), ...rows.map(({ control }) => control.parentElement));
+        const heading = element("h3");
+        decorate(heading, label, icon);
+        block.append(heading, ...rows.map(({ control }) => control.parentElement));
         parent.appendChild(block);
         return block;
       };
-      group(look, "主题与界面", [palette, transparency, scaling]);
-      group(look, "玻璃材质", [glass, blur, gloss, glassSidebar, glassTitlebar]);
+      group(look, "主题与界面", [palette, transparency, scaling], "palette").setAttribute("data-wide", "");
+      group(look, "玻璃材质", [glass, blur, gloss, glassSidebar, glassTitlebar], "stack").setAttribute("data-wide", "");
       const rotation = group(play, "播放列表与自动轮播");
       rotation.classList.add("studio-rotation");
       const rotationControls = element("div", "studio-list-tools");
@@ -908,7 +1586,7 @@
       const standardForm = element("form", "studio-list-tools");
       rotation.appendChild(standardForm);
       const standardFields = playbackFields(standardForm, "列表", values =>
-        void operation("playlist-playback", { ...values, id: lists.value }));
+        operation("playlist-playback", { ...values, id: lists.value }));
       const lists = choose(rotationControls, "播放列表", [["", "全部"]]);
       lists.addEventListener("change", () => void operation("select", { id: lists.value }));
       const auto = element("input");
@@ -920,15 +1598,17 @@
       auto.addEventListener("change", async () => {
         if (!await operation("auto", { enabled: auto.checked }) && !closed) paintLists();
       });
-      const nextWallpaper = button(rotationControls, "下一张", () => void operation("next"));
-      button(rotationControls, "新建", () => startEdit(null));
-      const edit = button(rotationControls, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)));
-      const imports = choose(rotationControls, "导入 Steam 列表", [["", "导入 Steam 列表"]]);
+      const nextWallpaper = button(rotationControls, "下一张", () => void operation("next"), "next");
+      const management = element("div", "studio-list-tools studio-management");
+      rotation.appendChild(management);
+      const newList = button(management, "新建", () => startEdit(null), "plus");
+      const edit = button(management, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)), "edit");
+      const imports = choose(management, "导入 Steam 列表", [["", "导入 Steam 列表"]]);
       imports.addEventListener("change", () => { if (imports.value) void operation("import", { id: imports.value }); });
-      group(play, "实时渲染", [fps]);
-      group(play, "画面滤镜", effects.slice(0, 4).map(([row]) => row));
-      group(play, "构图与适配", [fit, zoom, x, y, effects[5][0]]);
-      group(play, "明暗与透出", [reveal, effects[4][0]]);
+      group(play, "实时渲染", [fps], "scene");
+      group(play, "画面滤镜", effects.slice(0, 4).map(([row]) => row), "tune").setAttribute("data-columns", "");
+      group(play, "构图与适配", [fit, zoom, x, y, effects[5][0]], "crop").setAttribute("data-columns", "");
+      group(play, "明暗与透出", [reveal, effects[4][0]], "sun").setAttribute("data-columns", "");
       controls.replaceChildren(look, play);
       controls.before(banner, tabs);
       body.append(gallery, status);
@@ -939,7 +1619,8 @@
         ["play", "播放", play], ["look", "外观", look],
         ["favorites", "收藏", gallery], ["library", "壁纸库", gallery],
       ];
-      const tabButtons = tabEntries.map(([key, label]) => button(tabs, label, () => setTab(key)));
+      const tabButtons = tabEntries.map(([key, label], i) =>
+        button(tabs, label, () => setTab(key), ["video", "palette", "heart", "grid"][i]));
       tabButtons.forEach((tab, index) => {
         const [key, , page] = tabEntries[index];
         tab.id = `studio-tab-${key}`;
@@ -957,16 +1638,39 @@
           tabButtons[target].focus();
         });
       });
+      const expand = button(collectionRow, "轮播设置", () => setExpanded(standardForm.hidden), "clock");
+      const expandFavorite = button(favoriteControls, "轮播设置", () => setExpanded(favoriteMinutes.parentElement.hidden), "clock");
+      favoriteControls.insertBefore(expandFavorite, favoriteMinutes.parentElement);
+      const expanded = { library: false, favorites: false };
+      function setExpanded(show) {
+        if (show) {
+          gallery.setAttribute("data-tools", "");
+          compactTools.setAttribute("aria-expanded", "true");
+        }
+        if (favoritesOnly) {
+          expanded.favorites = show;
+          for (const item of [favoriteMinutes.parentElement, favoriteShuffle, favoriteSave]) item.hidden = !show;
+          expandFavorite.setAttribute("aria-expanded", String(show));
+        } else {
+          expanded.library = show;
+          standardForm.hidden = !show;
+          expand.setAttribute("aria-expanded", String(show));
+        }
+      }
       let snapshot = {};
       let editing = null;
       let showingProperties = false;
       let favoritesOnly = false;
-      let visibleCollection = false;
       let closed = false;
       let pending = false;
-      let pendingSelection = null;
+      const queued = new Map();
+      const favoriteIntents = new Map();
+      let applyingId = "";
+      let activeTab = "";
+      const scrollPositions = new Map();
+      const galleryViews = new Map();
       let nextStatusCheck = 0;
-      let serial = Promise.resolve();
+      let workspaceError = "";
       let coverTimer;
       let loadingCovers = false;
       let hintTimer;
@@ -977,71 +1681,155 @@
           if (hintedId !== null) { hintedId = null; onHint?.(null); }
           return;
         }
-        if (id === hintedId || editing && !favoritesOnly) return;
+        if (id === hintedId || (editing && !favoritesOnly)) return;
         hintTimer = setTimeout(() => {
+          if (closed || gallery.hidden || document.hidden || !tiles.has(id)) return;
           hintedId = id;
           onHint?.(id);
         }, 350);
       }
+      // Bound both the retained data URLs and the number of decoder-backed <img>s.
+      // The current wallpaper may have a higher fidelity poster than the gallery.
       const cache = new Map();
       const tiles = new Map();
       const visible = new Set();
-      const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) visible.add(entry.target.dataset.id);
-          else visible.delete(entry.target.dataset.id);
+      const pool = [];
+      // Keep a bounded set of image-free slots across successive search edits.
+      const spare = [];
+      let cacheChars = 0;
+      let coverEpoch = 0;
+      let currentPoster = null;
+      let metrics = null;
+      let matched = [];
+      let marked = new Set();
+      let drawFrame = 0;
+      let selectedIndex = 0;
+      function remember(id, data) {
+        if (cache.has(id)) {
+          cacheChars -= cache.get(id).length;
+          cache.delete(id);
         }
-        queueCovers();
-      }, { root: grid, rootMargin: "90px" }) : null;
+        cache.set(id, data);
+        cacheChars += data.length;
+        while (cache.size > 96 || cacheChars > 6 * 1024 * 1024) {
+          const oldest = cache.keys().next().value;
+          cacheChars -= cache.get(oldest).length;
+          cache.delete(oldest);
+        }
+      }
       function send(operation, fields = {}) {
-        const job = serial.then(() => closed ? null : onWorkspace({ operation, ...fields }));
-        serial = job.catch(() => {});
-        return job;
+        if (operation === "covers") {
+          const job = coverTail.then(() => {
+            if (closed || document.hidden) return null;
+            const ids = fields.ids.filter(id => visible.has(id) || id === snapshot.current?.id);
+            if (!ids.length) return null;
+            return (onCovers ?? onWorkspace)({ operation, ...fields, ids });
+          });
+          coverTail = job.catch(() => {});
+          return job;
+        }
+        return sendWorkspace({ operation, ...fields }, () => persistentActions.has(operation) || !closed);
+      }
+      function assignImage(image, data) {
+        if (data && image.getAttribute("src") !== data) image.src = data;
+        else if (!data && image.hasAttribute("src")) image.removeAttribute("src");
       }
       function queueCovers() {
-        if (coverTimer || loadingCovers || closed) return;
+        if (coverTimer || loadingCovers || closed || pending || document.hidden) return;
+        const current = snapshot.current;
+        const needCurrent = current?.cover && current.id && currentPoster?.id !== current.id;
+        const shouldLoad = id => !cache.has(id) && !tiles.get(id)?.studioLoaded;
+        if (!needCurrent && ![...visible].some(shouldLoad)) return;
         coverTimer = setTimeout(async () => {
           coverTimer = null;
-          if (closed || pending) return;
-          const current = snapshot.current?.cover ? snapshot.current.id : null;
-          const ids = [...new Set([current, ...visible])].filter(id => id && !cache.has(id)).slice(0, 10);
+          if (closed || pending || document.hidden) return;
+          const current = snapshot.current;
+          const id = current?.cover && currentPoster?.id !== current.id ? current.id : null;
+          const ids = [...new Set([id, ...visible].filter(key => key && (key === id || shouldLoad(key))))].slice(0, 10);
           if (!ids.length) return;
           loadingCovers = true;
+          const epoch = coverEpoch;
           try {
-            const request = current && ids.includes(current) ? { ids, currentId: current } : { ids };
-            const loaded = await send("covers", request) ?? {};
-            if (closed) return;
-            for (const id of ids) cache.set(id, loaded[id] || "");
-            for (const id of ids) {
-              const data = cache.get(id);
-              const thumb = tiles.get(id)?.querySelector("img");
-              if (data && thumb && thumb.getAttribute("src") !== data) thumb.src = data;
+            const loaded = await send("covers", id ? { ids, currentId: id } : { ids }) ?? {};
+            if (closed || epoch !== coverEpoch) return;
+            for (const key of ids) {
+              const data = loaded[key] || "";
+              if (key === id && snapshot.current?.id === key) currentPoster = { id: key, data };
+              if (!visible.has(key)) continue;
+              if (key !== id || data) remember(key, data);
+              const tile = tiles.get(key);
+              if (!tile || !tile.studioHasCover) continue;
+              assignImage(tile.parts.image, data);
+              tile.studioLoaded = Boolean(data) || key !== id;
+              tile.toggleAttribute("data-no-cover", !data);
             }
-            paintCurrent();
-          } catch { return; }
-          finally { loadingCovers = false; }
-          queueCovers();
-        }, 80);
+            if (id && snapshot.current?.id === id) paintPoster();
+          } catch {
+            if (!closed) {
+              // Failed IO must not turn into a tight retry loop. A refresh retries.
+              if (id && snapshot.current?.id === id) currentPoster = { id, data: "" };
+              for (const key of ids) if (visible.has(key)) remember(key, "");
+            }
+          } finally {
+            loadingCovers = false;
+            queueCovers();
+          }
+        }, needCurrent ? 12 : 58);
+      }
+      function paintPoster() {
+        const id = snapshot.current?.id;
+        const image = currentPoster?.id === id ? currentPoster?.data : cache.get(id);
+        cover.hidden = !image;
+        assignImage(cover, image);
+      }
+      function isFavorite(id) {
+        if (favoriteIntents.has(id)) return favoriteIntents.get(id);
+        if (id === snapshot.current?.id && typeof snapshot.current.favorite === "boolean") return snapshot.current.favorite;
+        return marked.has(id);
+      }
+      function toggleFavorite(id, control) {
+        const enabled = !isFavorite(id);
+        favoriteIntents.set(id, enabled);
+        if (enabled) pulse(control);
+        paintFavorite(id);
+        void operation("favorite", { id, enabled });
+      }
+      function paintFavorite(id) {
+        const active = isFavorite(id);
+        if (snapshot.current?.id === id) {
+          decorate(favorite, active ? "♥ 已收藏" : "♡ 收藏", "heart", true);
+          favorite.setAttribute("aria-pressed", String(active));
+          favorite.title = active ? "取消收藏当前壁纸" : "收藏当前壁纸";
+          favorite.setAttribute("aria-label", favorite.title);
+        }
+        const tile = tiles.get(id);
+        if (!tile) return;
+        const save = tile.parts.save;
+        save.setAttribute("aria-pressed", String(active));
+        save.title = (active ? "取消收藏" : "收藏") + "  ·  F";
+        save.setAttribute("aria-label", (active ? "取消收藏 " : "收藏 ") + tile.studioWallpaper.title);
       }
       function paintCurrent() {
         const item = snapshot.current;
-        title.textContent = item?.title || "当前无壁纸";
+        const name = item?.title || "当前无壁纸";
+        if (title.textContent !== name) title.textContent = title.title = name;
         const mode = item?.mode === "scene-live" ? "实时渲染" : item?.mode === "preview" ? "静态预览" : item?.type;
-        detail.textContent = [mode, state.paused ? "已暂停" : item?.title ? "已应用" : ""].filter(Boolean).join(" · ");
-        pause.textContent = state.paused ? "继续播放壁纸" : "暂停壁纸";
         const hasWallpaper = Boolean(item?.title && item.title !== "无壁纸");
+        const summary = [hasWallpaper && (state.focused ? "专注模式" : state.paused ? "已暂停" : "使用中"), mode].filter(Boolean).join(" · ");
+        const line = workspaceError || summary;
+        if (detail.textContent !== line) detail.textContent = detail.title = line;
+        detail.toggleAttribute("data-error", Boolean(workspaceError));
+        detail.removeAttribute("data-wait");
+        decorate(pause, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause", true);
+        pause.disabled = busy || !state.availableActions?.includes(state.paused ? "resume" : "pause");
         const rotating = snapshot.rotating || snapshot.favoriteRotating;
-        clear.textContent = rotating ? (hasWallpaper ? "清除壁纸并停止轮播" : "停止轮播") : "清除壁纸";
+        decorate(clear, rotating ? (hasWallpaper ? "清除壁纸并停止轮播" : "停止轮播") : "清除壁纸", "clear");
         clear.disabled = !hasWallpaper && !rotating;
-        const favoriteLabel = item?.favorite ? "♥ 已收藏" : "♡ 收藏";
-        if (favorite.textContent !== favoriteLabel) favorite.textContent = favoriteLabel;
+        clear.title = clear.textContent;
+        clear.setAttribute("aria-label", clear.title);
         favorite.disabled = !item?.canFavorite;
-        favorite.setAttribute("aria-pressed", String(Boolean(item?.favorite)));
-        favorite.setAttribute("aria-label", item?.favorite ? "取消收藏当前壁纸" : "收藏当前壁纸");
-        const image = cache.get(item?.id);
-        cover.hidden = !image;
-        if (image && cover.getAttribute("src") !== image) cover.src = image;
-        else if (!image) cover.removeAttribute("src");
+        paintFavorite(item?.id);
+        paintPoster();
       }
       function favoriteIds() {
         return snapshot.favoritePlaylist?.wallpaperIds ?? [];
@@ -1049,180 +1837,443 @@
       function selectedMembers() {
         return snapshot.lists?.find(list => list.id === snapshot.selected)?.wallpaperIds;
       }
-      function includeInCollection(item, favorites, members) {
-        return favoritesOnly ? favorites.has(item.id) : !members || members.has(item.id);
+      function createTile() {
+        const tile = element("div", "studio-tile");
+        tile.tabIndex = -1;
+        tile.setAttribute("role", "group");
+        const image = element("img");
+        image.alt = "";
+        image.decoding = "async";
+        const art = element("span", "art");
+        art.append(glyph("photo"), image);
+        const kind = element("small");
+        const title = element("strong");
+        const mark = element("span", "mark");
+        const hit = element("button", "tile-hit");
+        const save = element("button", "save");
+        hit.type = save.type = "button";
+        save.appendChild(glyph("heart"));
+        save.tabIndex = -1;
+        hit.setAttribute("aria-keyshortcuts", "F");
+        tile.append(art, kind, title, mark, hit, save);
+        tile.parts = { image, kind, title, mark, hit, save };
+        const warm = () => { if (tile.studioWallpaper?.canApply) hintWallpaper(tile.dataset.id); };
+        tile.addEventListener("pointerenter", warm);
+        tile.addEventListener("pointerleave", () => { if (!tile.matches(":focus-within")) hintWallpaper(null); });
+        tile.addEventListener("focusin", warm);
+        tile.addEventListener("focusout", () => { if (!tile.matches(":hover")) hintWallpaper(null); });
+        tile.addEventListener("pointerdown", () => { tile.pressedId = tile.dataset.id; });
+        tile.addEventListener("click", event => {
+          const item = tile.studioWallpaper;
+          if (!item?.canApply || (event.detail && tile.pressedId !== item.id)) return;
+          clearTimeout(hintTimer);
+          if (event.target === save) {
+            toggleFavorite(item.id, save);
+          } else if (editing && !favoritesOnly) {
+            if (draft.querySelector("button[type=submit]").disabled) return;
+            if (!editing.ids.has(item.id) && editing.ids.size >= 1000) {
+              draftNote.textContent = "已选满 1000 张，请先移除一些壁纸。";
+              return;
+            }
+            draftNote.textContent = "";
+            if (!editing.ids.delete(item.id)) editing.ids.add(item.id);
+            updateTileState(tile);
+            feedback.textContent = "已选 " + editing.ids.size + " 张";
+          } else void operation("apply", { id: item.id, title: item.title });
+        });
+        return tile;
       }
+      function updateTileState(tile) {
+        if (!tile) return;
+        const item = tile.studioWallpaper;
+        const { mark, hit, save } = tile.parts;
+        const choosing = editing && !favoritesOnly;
+        const current = item.id === snapshot.current?.id;
+        const selected = choosing ? editing.ids.has(item.id) : current;
+        const working = applyingId === item.id;
+        tile.toggleAttribute("data-selected", selected);
+        tile.toggleAttribute("data-current", current && !choosing && !working);
+        tile.toggleAttribute("data-pending", working);
+        hit.setAttribute("aria-pressed", String(selected));
+        const note = !item.canApply ? "不可用" : working ? "应用中" : choosing ? selected ? "已选" : "" : current ? "使用中" : "";
+        mark.hidden = !note;
+        if (mark.textContent !== note) mark.textContent = note;
+        save.hidden = Boolean(choosing) || !item.canApply;
+        paintFavorite(item.id);
+      }
+      function bindTile(tile, item, index) {
+        const same = tile.dataset.id === item.id;
+        const { image, title, kind, hit } = tile.parts;
+        if (!same || (tile.studioHasCover && !item.cover)) {
+          if (tile.dataset.id === hintedId) hintWallpaper(null);
+          assignImage(image, null);
+          tile.studioLoaded = false;
+          tile.removeAttribute("data-no-cover");
+          if (!same) {
+            tile.parts.save.studioEndPulse?.();
+            if (tile.matches(":focus-within")) grid.focus({ preventScroll: true });
+          }
+        }
+        tile.studioWallpaper = item;
+        tile.studioIndex = index;
+        tile.studioHasCover = Boolean(item.cover);
+        if (!same) tile.dataset.id = item.id;
+        if (title.textContent !== item.title) title.textContent = item.title;
+        const typeName = types[item.type] ?? "图片";
+        if (kind.title !== typeName) {
+          kind.title = typeName;
+          kind.replaceChildren(glyph(item.type === "scene" ? "scene" : item.type === "video" ? "video" : "photo"));
+        }
+        hit.title = item.title + " · " + typeName + (item.canApply ? "" : " · 不可用");
+        hit.setAttribute("aria-label", hit.title);
+        hit.disabled = !item.canApply;
+        hit.tabIndex = index === selectedIndex ? 0 : -1;
+        tile.toggleAttribute("data-unavailable", !item.canApply);
+        updateTileState(tile);
+      }
+      function layoutTiles(keepAnchor = false) {
+        if (closed || gallery.hidden || grid.hidden) return;
+        // Complete layout reads before changing the CSS tracks. A full redraw
+        // otherwise forces the browser to reflow both old and new results.
+        const { clientWidth, clientHeight, scrollTop } = grid;
+        if (!clientWidth) return;
+        const em = parseFloat(ownerWindow.getComputedStyle(grid).fontSize);
+        const width = clientWidth - em * .4;
+        const list = grid.hasAttribute("data-list");
+        const stack = grid.hasAttribute("data-stack");
+        const gap = em * .76;
+        let columns = list ? 1 : Math.max(1, Math.floor((width + gap) / ((stack ? 13 : 10.35) * em + gap)));
+        if (!list && !stack && columns === 1 && width >= em * 14 && clientHeight < width * 9 / 16 + 2.5 * em)
+          columns = 2;
+        const art = ((width - gap * (columns - 1)) / columns) * 9 / 16;
+        const height = list ? em * 4.05 : stack ? art : art + em * 2.25;
+        const pitch = Math.round(stack ? Math.max(2.85 * em, art * .46) : height + em * .43);
+        const anchor = keepAnchor && metrics ? scrollTop / metrics.pitch * metrics.columns : null;
+        grid.style.setProperty("--columns", String(columns));
+        grid.style.setProperty("--pitch", pitch + "px");
+        grid.style.setProperty("--tile-height", height + "px");
+        metrics = { columns, pitch, overlap: Math.max(0, height - pitch), height: clientHeight };
+        if (anchor !== null) {
+          const top = Math.round(anchor / columns * pitch);
+          drawTiles(top);
+          grid.scrollTop = top;
+        } else drawTiles(scrollTop);
+      }
+      function drawTiles(top, force = true) {
+        // Only keep the full grid for small collections. A filter returning
+        // 100 results in a large collection must not grow the viewport pool.
+        const small = matched.length <= 24 || (snapshot.items?.length ?? 0) <= 128;
+        const canDraw = !closed && !gallery.hidden && !grid.hidden && metrics;
+        if (!canDraw && !(small && !closed && matched.length <= 24)) return;
+        const { columns, height, pitch, overlap } = metrics ?? { columns: 1, height: 0, pitch: 1, overlap: 0 };
+        const rows = Math.ceil(matched.length / columns);
+        const row = Math.max(0, Math.floor((top - overlap) / pitch));
+        const span = Math.ceil((height + overlap) / pitch) + 1;
+        const count = small ? rows : Math.min(rows, span + 4);
+        const first = small ? 0 : Math.max(0, Math.min(row - 2, rows - count));
+        const start = first * columns;
+        const capacity = Math.min(matched.length, count * columns);
+        const stop = Math.min(start + capacity, matched.length);
+        if (!force && metrics?.row === row) return;
+        if (metrics) metrics.row = row;
+        if (canDraw) {
+          grid.style.setProperty("--lead", (first * pitch + 3) + "px");
+          grid.style.setProperty("--rows", String(Math.max(1, count)));
+          grid.style.setProperty("--tail", ((rows - first - count) * pitch + overlap + 3) + "px");
+        }
+        // A ring of keyed slots keeps overlap rows intact while scrolling. CSS order
+        // changes the visible origin without removing nodes from the live grid.
+        while (pool.length > capacity) {
+          const tile = pool.pop();
+          if (tile.dataset.id === hintedId) hintWallpaper(null);
+          tile.remove();
+          if (spare.length >= 48) continue;
+          assignImage(tile.parts.image, null);
+          tile.studioWallpaper = null;
+          tile.studioLoaded = false;
+          tile.pressedId = null;
+          tile.parts.save.studioEndPulse?.();
+          spare.push(tile);
+        }
+        if (pool.length < capacity) {
+          const batch = document.createDocumentFragment();
+          while (pool.length < capacity) {
+            const tile = spare.pop() ?? createTile();
+            pool.push(tile);
+            batch.appendChild(tile);
+          }
+          grid.appendChild(batch);
+        }
+        tiles.clear();
+        visible.clear();
+        for (let index = start; index < start + capacity; index++) {
+          const tile = pool[index % capacity];
+          if (index >= stop) {
+            tile.hidden = true;
+            assignImage(tile.parts.image, null);
+            tile.studioLoaded = false;
+            continue;
+          }
+          const item = matched[index];
+          tiles.set(item.id, tile);
+          if (tile.hidden) tile.hidden = false;
+          const order = index - start;
+          if (tile.studioOrder !== order) {
+            tile.studioOrder = order;
+            tile.style.order = String(order);
+          }
+          if (force || tile.studioWallpaper !== item || tile.studioIndex !== index) bindTile(tile, item, index);
+          if (!item.cover) continue;
+          const near = canDraw && !document.hidden && index >= (row - 1) * columns && index < (row + span + 1) * columns;
+          if (!near) {
+            if (tile.studioLoaded) assignImage(tile.parts.image, null);
+            tile.studioLoaded = false;
+            continue;
+          }
+          visible.add(item.id);
+          if (!tile.studioLoaded && cache.has(item.id)) {
+            const data = cache.get(item.id);
+            remember(item.id, data);
+            assignImage(tile.parts.image, data);
+            tile.studioLoaded = true;
+            tile.toggleAttribute("data-no-cover", !data);
+          }
+        }
+        if (!canDraw) return;
+        // Scrolling may recycle the tab stop. Leave one visible, enabled entry
+        // so Tab and Shift+Tab both reach the viewport, even after a large jump.
+        const from = row * columns;
+        const end = Math.min(stop, (row + span) * columns);
+        if (selectedIndex < from || selectedIndex >= end || !matched[selectedIndex]?.canApply) {
+          const previous = tiles.get(matched[selectedIndex]?.id);
+          if (previous) previous.parts.hit.tabIndex = -1;
+          selectedIndex = from;
+          while (selectedIndex < end && !matched[selectedIndex]?.canApply) selectedIndex++;
+          if (selectedIndex < end) tiles.get(matched[selectedIndex].id).parts.hit.tabIndex = 0;
+          else selectedIndex = Math.min(from, matched.length - 1);
+        }
+        grid.tabIndex = matched[selectedIndex]?.canApply ? -1 : 0;
+        queueCovers();
+      }
+      function scheduleTiles() {
+        if (closed || drawFrame || !metrics || gallery.hidden) return;
+        if (!grid.contains(root.activeElement)) hintWallpaper(null);
+        drawFrame = ownerWindow.requestAnimationFrame(() => {
+          drawFrame = 0;
+          if (metrics && !gallery.hidden && !grid.hidden) drawTiles(grid.scrollTop, false);
+        });
+      }
+      const tileResize = new ownerWindow.ResizeObserver(() => layoutTiles(true));
+      tileResize.observe(grid, { box: "border-box" });
+      grid.addEventListener("scroll", scheduleTiles, { passive: true });
+      grid.tabIndex = -1;
+      grid.setAttribute("role", "group");
+      grid.setAttribute("aria-label", "壁纸列表，方向键浏览，Enter 应用，F 收藏");
+      grid.addEventListener("focusin", event => {
+        const index = event.target.closest(".studio-tile")?.studioIndex;
+        if (index == null || selectedIndex === index || !matched[index]) return;
+        const previous = tiles.get(matched[selectedIndex]?.id);
+        if (previous) previous.parts.hit.tabIndex = -1;
+        selectedIndex = index;
+        tiles.get(matched[index].id).parts.hit.tabIndex = 0;
+      });
+      grid.addEventListener("keydown", event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || !metrics || !matched.length) return;
+        const index = event.target.closest(".studio-tile")?.studioIndex ?? selectedIndex;
+        const item = matched[index];
+        if (!item) return;
+        if (event.key.toLowerCase() === "f" && (!editing || favoritesOnly) && item.canApply) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) toggleFavorite(item.id, tiles.get(item.id)?.parts.save);
+          return;
+        }
+        const { pitch, height, columns } = metrics;
+        const page = Math.max(1, Math.floor(height / pitch)) * columns;
+        const target = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + columns,
+          ArrowUp: index - columns, PageDown: index + page, PageUp: index - page, Home: 0, End: matched.length - 1 }[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        let next = Math.max(0, Math.min(matched.length - 1, target));
+        const step = event.key === "End" ? -1 : event.key === "Home" || next > index ? 1 : -1;
+        while (matched[next] && !matched[next].canApply) next += step;
+        if (!matched[next]) return;
+        const top = Math.floor(next / columns) * pitch;
+        if (top < grid.scrollTop) grid.scrollTop = top;
+        else if (top + pitch + metrics.overlap > grid.scrollTop + height)
+          grid.scrollTop = Math.max(0, top + pitch + metrics.overlap - height + 3);
+        drawTiles(grid.scrollTop, false);
+        tiles.get(matched[next].id)?.parts.hit.focus({ preventScroll: true });
+      });
+      const searchText = new WeakMap();
       function renderLibrary() {
         properties.setAttribute("aria-pressed", String(showingProperties));
+        compactTools.toggleAttribute("data-filtered", Boolean(type.value || rating.value || (!favoritesOnly && snapshot.selected)));
         collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
         details.hidden = !showingProperties;
+        feedback.hidden = showingProperties;
         filters.hidden = grid.hidden = showingProperties;
+        empty.hidden = true;
         if (showingProperties) {
+          dropPosters();
           const item = snapshot.items?.find(row => row.id === snapshot.current?.id);
           details.replaceChildren(element("h3", "", snapshot.current?.title || "当前无壁纸"));
           if (item) details.append(element("p", "", [types[item.type], item.source === "workshop" ? "Steam 创意工坊" : "本地",
             item.live ? "支持实时渲染" : item.applyMode === "preview" ? "静态封面" : ""].filter(Boolean).join(" · ")));
-          button(details, "调整取景与滤镜", () => setTab("play"));
+          button(details, "调整取景与滤镜", () => setTab("play"), "tune");
           return;
         }
+        // The manager exposes up to 5,000 projects. A closed library needs
+        // neither the search index nor its individual card controls.
+        if (gallery.hidden && (snapshot.items?.length ?? 0) > 24) return;
         const filter = search.value.trim().toLocaleLowerCase();
-        const favorites = new Set(favoriteIds());
-        const idsInList = selectedMembers();
-        const members = !editing && idsInList ? new Set(idsInList) : null;
-
-        const items = (snapshot.items ?? []).filter(item =>
-          (!type.value || item.type === type.value) && (!rating.value || (item.rating || "unknown") === rating.value) &&
-          includeInCollection(item, favorites, members) &&
-          item.title.toLocaleLowerCase().includes(filter));
-        const ids = new Set(items.map(item => item.id));
-        for (const [id, tile] of tiles) {
-          if (ids.has(id)) continue;
-          observer?.unobserve(tile);
-          visible.delete(id);
-          tiles.delete(id);
-          tile.remove();
+        const typeFilter = type.value, ratingFilter = rating.value;
+        const members = !editing && !favoritesOnly && selectedMembers() ? new Set(selectedMembers()) : null;
+        const previousId = matched[selectedIndex]?.id;
+        matched = (snapshot.items ?? []).filter(item => {
+          if ((typeFilter && item.type !== typeFilter) || (ratingFilter && (item.rating || "unknown") !== ratingFilter) ||
+              (favoritesOnly ? !marked.has(item.id) : members && !members.has(item.id))) return false;
+          if (!filter) return true;
+          if (!searchText.has(item)) searchText.set(item, item.title.toLocaleLowerCase());
+          return searchText.get(item).includes(filter);
+        });
+        selectedIndex = matched.findIndex(item => item.canApply && item.id === previousId);
+        if (selectedIndex < 0) selectedIndex = Math.max(0, matched.findIndex(item => item.canApply));
+        if (snapshot.items) feedback.textContent = editing && !favoritesOnly ? "已选 " + editing.ids.size + " 张"
+          : matched.length + " 张壁纸";
+        if (!matched.length && snapshot.items) {
+          empty.hidden = false;
+          grid.hidden = true;
+          clearFilter.hidden = !(filter || type.value || rating.value);
+          reason.textContent = !clearFilter.hidden ? "没有符合条件的壁纸"
+            : favoritesOnly ? "还没有收藏。点击壁纸右上角的心形即可收藏。"
+            : members ? "此列表还没有壁纸，可在播放页编辑列表。" : "未找到可用的本地壁纸，请在 Studio 中添加壁纸。";
+          drawTiles(0);
+        } else if (gallery.hidden) drawTiles(0);
+        else layoutTiles();
+      }
+      function syncOptions(select, options, selected) {
+        if (!options) return;
+        // Keep the open dropdown and native keyboard focus through a status poll.
+        let index = 1;
+        for (const { id, name } of options) {
+          const option = select.options[index] ?? select.appendChild(element("option"));
+          if (option.value !== id) option.value = id;
+          if (option.textContent !== name) option.textContent = name;
+          index++;
         }
-        for (let index = 0; index < items.length; index++) {
-          const item = items[index];
-          let tile = tiles.get(item.id);
-          const created = !tile;
-          if (!tile) {
-            tile = element("button", "studio-tile");
-            tile.type = "button";
-            tile.dataset.id = item.id;
-            const image = element("img");
-            image.alt = "";
-            image.decoding = "async";
-            tile.append(image, element("small"), element("strong"));
-            tile.addEventListener("pointerenter", () => {
-              if (tile.studioWallpaper?.canApply) hintWallpaper(tile.studioWallpaper.id);
-            });
-            tile.addEventListener("pointerleave", () => {
-              if (!tile.matches(":focus")) hintWallpaper(null);
-            });
-            tile.addEventListener("focus", () => {
-              if (tile.studioWallpaper?.canApply) hintWallpaper(tile.studioWallpaper.id);
-            });
-            tile.addEventListener("blur", () => {
-              if (!tile.matches(":hover")) hintWallpaper(null);
-            });
-            tile.addEventListener("click", () => {
-              clearTimeout(hintTimer);
-              const selected = tile.studioWallpaper;
-              if (editing && !favoritesOnly) {
-                if (!editing.ids.delete(selected.id)) editing.ids.add(selected.id);
-                tile.setAttribute("aria-pressed", String(editing.ids.has(selected.id)));
-                feedback.textContent = `已选 ${editing.ids.size} 张`;
-              } else void operation("apply", { id: selected.id, title: selected.title });
-            });
-            tiles.set(item.id, tile);
-          }
-          tile.studioWallpaper = item;
-          tile.title = item.title;
-          tile.disabled = !item.canApply;
-          const selected = String(editing && !favoritesOnly ? editing.ids.has(item.id) : item.id === snapshot.current?.id);
-          if (tile.getAttribute("aria-pressed") !== selected) tile.setAttribute("aria-pressed", selected);
-          const image = tile.querySelector("img");
-          const data = cache.get(item.id);
-          if (data && image.getAttribute("src") !== data) image.src = data;
-          const label = tile.querySelector("small");
-          const title = tile.querySelector("strong");
-          const labelText = types[item.type] ?? "图片";
-          if (label.textContent !== labelText) label.textContent = labelText;
-          if (title.textContent !== item.title) title.textContent = item.title;
-          if (grid.children[index] !== tile) grid.insertBefore(tile, grid.children[index] ?? null);
-          if (created || tile.studioHasCover !== Boolean(item.cover)) {
-            tile.studioHasCover = Boolean(item.cover);
-            if (tile.studioHasCover) {
-              if (observer) observer.observe(tile);
-              else visible.add(item.id);
-            } else {
-              observer?.unobserve(tile);
-              visible.delete(item.id);
-            }
-          }
-        }
-        if (snapshot.items) feedback.textContent = editing && !favoritesOnly ? `已选 ${editing.ids.size} 张`
-          : favoritesOnly && favorites.size === 0 ? "应用壁纸后可以添加收藏" : `${items.length} 张壁纸`;
-        queueCovers();
+        while (select.options.length > index) select.lastChild.remove();
+        if (select.value !== (selected ?? "")) select.value = selected ?? "";
       }
       function paintLists() {
-        for (const [select, options, selected] of [[lists, snapshot.lists, snapshot.selected], [galleryList, snapshot.lists, snapshot.selected], [imports, snapshot.imported, ""]]) {
-          if (!options) continue;
-          while (select.options.length > 1) select.lastChild.remove();
-          for (const item of options) {
-            const option = element("option", "", item.name);
-            option.value = item.id;
-            select.appendChild(option);
-          }
-          select.value = selected ?? "";
-        }
-        allWallpapers.setAttribute("aria-pressed", String(!snapshot.selected));
-        auto.checked = Boolean(snapshot.rotating);
+        const choice = queued.get("select")?.fields.id ?? snapshot.selected;
+        syncOptions(lists, snapshot.lists, choice);
+        syncOptions(galleryList, snapshot.lists, choice);
+        syncOptions(imports, snapshot.imported, "");
+        allWallpapers.hidden = !choice;
+        auto.checked = queued.get("auto")?.fields.enabled ?? Boolean(snapshot.rotating);
         autoText.data = snapshot.favoriteRotating ? "切换到列表轮播" : "自动轮播";
-        edit.disabled = !snapshot.selected;
+        edit.disabled = Boolean(editing) || !snapshot.selected;
         nextWallpaper.disabled = !(snapshot.canRotateStandard ??
           (snapshot.selected ? snapshot.lists?.find(list => list.id === snapshot.selected)?.wallpaperIds?.length
             : snapshot.items?.some(item => item.canApply)));
         auto.disabled = !auto.checked && nextWallpaper.disabled;
-        const selectedList = snapshot.lists?.find(list => list.id === snapshot.selected);
+        const selectedList = snapshot.lists?.find(list => list.id === choice);
         const changedList = standardForm.dataset.playlist !== lists.value;
-        standardForm.dataset.playlist = lists.value;
-        if (changedList || root.activeElement !== standardFields.minutes)
-          standardFields.minutes.value = String(snapshot.standardMinutes ?? selectedList?.intervalMinutes ?? 5);
-        if (changedList || root.activeElement !== standardFields.shuffle)
-          standardFields.shuffle.value = String(Boolean(snapshot.standardShuffle ?? selectedList?.shuffle));
+        if (changedList) {
+          standardForm.dataset.playlist = lists.value;
+          standardFields.save.removeAttribute("data-dirty");
+        }
+        if (!standardFields.save.hasAttribute("data-dirty")) {
+          if (changedList || root.activeElement !== standardFields.minutes)
+            standardFields.minutes.value = String(snapshot.standardMinutes ?? selectedList?.intervalMinutes ?? 5);
+          if (changedList || root.activeElement !== standardFields.shuffle)
+            standardFields.shuffle.value = String(Boolean(snapshot.standardShuffle ?? selectedList?.shuffle));
+        }
         const favorites = snapshot.favoritePlaylist;
-        favoriteAuto.checked = Boolean(snapshot.favoriteRotating);
+        favoriteAuto.checked = queued.get("favorite-auto")?.fields.enabled ?? Boolean(snapshot.favoriteRotating);
         favoriteAutoText.data = snapshot.rotating ? "切换到收藏轮播" : "收藏自动轮播";
         favoriteAuto.setAttribute("aria-label", favoriteAutoText.data);
         favoriteAuto.disabled = favoriteNext.disabled = !favorites?.wallpaperIds?.length;
         favoriteSave.disabled = !favorites;
-        if (document.activeElement !== favoriteMinutes && root.activeElement !== favoriteMinutes)
-          favoriteMinutes.value = String(favorites?.intervalMinutes ?? 5);
-        if (document.activeElement !== favoriteShuffle && root.activeElement !== favoriteShuffle)
-          favoriteShuffle.value = String(Boolean(favorites?.shuffle));
+        if (!favoriteSave.hasAttribute("data-dirty")) {
+          if (root.activeElement !== favoriteMinutes) favoriteMinutes.value = String(favorites?.intervalMinutes ?? 5);
+          if (root.activeElement !== favoriteShuffle) favoriteShuffle.value = String(Boolean(favorites?.shuffle));
+        }
+      }
+      function cancelQueued(key) {
+        const job = queued.get(key);
+        queued.delete(key);
+        job?.resolve(false);
       }
       function setTab(key) {
+        if (activeTab === key) return;
         const showGallery = key === "library" || key === "favorites";
-        const switchedCollection = showGallery && (key === "favorites") !== visibleCollection;
-        if (!showGallery || switchedCollection) pendingSelection = null;
+        if (!gallery.hidden && activeTab) {
+          galleryViews.set(activeTab, { query: search.value, type: type.value, rating: rating.value,
+            top: grid.scrollTop, index: selectedIndex });
+          cancelQueued("apply");
+          hintWallpaper(null);
+          if (!showGallery) dropPosters();
+          visible.clear();
+        } else if (activeTab) scrollPositions.set(activeTab, controls.scrollTop);
+        activeTab = key;
         if (showGallery) {
           favoritesOnly = key === "favorites";
-          visibleCollection = favoritesOnly;
+          const view = galleryViews.get(key);
+          showingProperties = false;
+          search.value = view?.query ?? "";
+          type.value = view?.type ?? "";
+          rating.value = view?.rating ?? "";
         }
         if (key === "library") {
-          collectionRow.appendChild(autoLabel);
+          collectionRow.insertBefore(autoLabel, expand);
           collection.appendChild(standardForm);
+          setExpanded(expanded.library);
         } else if (key === "play") {
           rotationControls.insertBefore(autoLabel, nextWallpaper);
-          rotation.appendChild(standardForm);
-        }
-        collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
+          rotation.insertBefore(standardForm, management);
+          standardForm.hidden = false;
+          decorate(newList, editing ? "继续编辑" : "新建", editing ? "edit" : "plus");
+          edit.disabled = Boolean(editing) || !snapshot.selected;
+        } else if (key === "favorites") setExpanded(expanded.favorites);
+        collection.hidden = favoritesOnly || Boolean(editing);
         gallery.hidden = !showGallery;
-        if (!showGallery) hintWallpaper(null);
         look.hidden = key !== "look";
         play.hidden = key !== "play";
         tabButtons.forEach((tab, position) => {
           const selected = key === tabEntries[position][0];
           tab.setAttribute("aria-selected", String(selected));
           tab.tabIndex = selected ? 0 : -1;
-          if (selected) tabEntries[position][2].setAttribute("aria-labelledby", tab.id);
+          if (selected) {
+            tabs.style.setProperty("--tab-offset", (position * 100) + "%");
+            tabEntries[position][2].setAttribute("aria-labelledby", tab.id);
+          }
         });
         controls.hidden = showGallery;
         if (showGallery) {
           tools.hidden = favoritesOnly;
           favoriteControls.hidden = !favoritesOnly;
           draft.hidden = !editing || favoritesOnly;
-          if (switchedCollection) {
-            showingProperties = false;
+          renderLibrary();
+          const view = galleryViews.get(key);
+          if (view) {
+            grid.scrollTop = view.top;
+            if (matched[view.index]?.canApply) selectedIndex = view.index;
+            drawTiles(grid.scrollTop);
+          } else if (grid.scrollTop) {
             grid.scrollTop = 0;
-            renderLibrary();
+            drawTiles(0, false);
           }
-        }
+        } else controls.scrollTop = scrollPositions.get(key) ?? 0;
       }
       function startEdit(list) {
-        editing = { id: list?.id ?? "", ids: new Set(list?.wallpaperIds ?? []) };
+        if (save.disabled) return;
+        if (editing) { setTab("library"); draftName.focus(); return; }
+        editing = { id: list?.id ?? "", editVersion: list?.editVersion, ids: new Set(list?.wallpaperIds ?? []) };
+        save.textContent = "保存列表";
+        draftNote.textContent = "";
         draftName.value = list?.name ?? "";
         draftName.readOnly = false;
         minutes.value = String(list?.intervalMinutes ?? 5);
@@ -1233,78 +2284,165 @@
         renderLibrary();
         draftName.focus();
       }
-      async function operation(kind, fields) {
-        if (closed) return false;
-        if (pending) {
-          if (kind === "apply") pendingSelection = fields;
-          return false;
+      function operation(kind, fields = {}) {
+        if (closed) return Promise.resolve(false);
+        const key = ["favorite", "playlist-playback", "save"].includes(kind) ? kind + ":" + fields.id : kind;
+        if (!pending) return execute(kind, fields);
+        if (kind === "status" || ["next", "next-active", "favorite-next", "refresh"].includes(kind)) {
+          return Promise.resolve(false);
         }
+        if (queued.size >= 32 && !queued.has(key)) {
+          if (kind === "favorite") {
+            favoriteIntents.delete(fields.id);
+            paintFavorite(fields.id);
+          }
+          detail.textContent = "还有操作在保存，请稍后再试。";
+          return Promise.resolve(false);
+        }
+        cancelQueued(key);
+        if (kind === "apply") {
+          const previous = applyingId;
+          applyingId = fields.id;
+          updateTileState(tiles.get(previous));
+          updateTileState(tiles.get(applyingId));
+          detail.textContent = "正在准备 · " + fields.title;
+        }
+        return new Promise(resolve => queued.set(key, { kind, fields, resolve }));
+      }
+      function updateSnapshot(kind, result) {
+        const previousId = snapshot.current?.id;
+        const previousMembers = selectedMembers();
+        const oldSelection = snapshot.selected;
+        const updates = Object.fromEntries(Object.entries(result).filter(([, value]) => value !== null));
+        if (Object.hasOwn(result, "selected")) updates.selected = result.selected;
+        snapshot = { ...snapshot, ...updates };
+        const favorites = favoriteIds();
+        const favoritesChanged = favorites.length !== marked.size || favorites.some(id => !marked.has(id));
+        if (favoritesChanged) marked = new Set(favorites);
+        const members = selectedMembers();
+        const listChanged = snapshot.selected !== oldSelection || members?.length !== previousMembers?.length ||
+          members?.some((id, index) => id !== previousMembers[index]);
+        const currentChanged = previousId !== snapshot.current?.id;
+        if (kind === "refresh") {
+          cache.clear();
+          cacheChars = 0;
+          coverEpoch++;
+          currentPoster = null;
+          for (const tile of tiles.values()) tile.studioLoaded = false;
+        } else if (currentChanged || !snapshot.current?.cover) currentPoster = null;
+        if (Array.isArray(result.items) || listChanged || (showingProperties && currentChanged) ||
+            (favoritesOnly && favoritesChanged)) {
+          if (listChanged) grid.scrollTop = 0;
+          renderLibrary();
+        } else if (favoritesChanged) {
+          for (const id of tiles.keys()) paintFavorite(id);
+        }
+        if (currentChanged) {
+          updateTileState(tiles.get(previousId));
+          updateTileState(tiles.get(snapshot.current?.id));
+        }
+      }
+      async function execute(kind, fields) {
+        if (closed) return false;
         pending = true;
-        skip.disabled = true;
+        skip.disabled = nextWallpaper.disabled = favoriteNext.disabled = reload.disabled = true;
         banner.setAttribute("aria-busy", "true");
-        if (kind !== "status") detail.textContent = fields?.title ? `正在准备 · ${fields.title}` : "正在处理…";
+        if (kind !== "status") {
+          workspaceError = "";
+          detail.removeAttribute("data-error");
+          detail.setAttribute("data-wait", "");
+          detail.textContent = fields.title ? "正在准备 · " + fields.title : kind === "list" ? "正在读取…" : "正在处理…";
+        }
+        if (kind === "apply") {
+          applyingId = fields.id;
+          updateTileState(tiles.get(applyingId));
+        }
         try {
           const result = await send(kind, fields);
           if (closed) return false;
-          if (result) {
-            const previousId = snapshot.current?.id;
-            const previousFavorites = JSON.stringify(favoriteIds());
-            const previousMembers = JSON.stringify(selectedMembers());
-            const previousLists = JSON.stringify([snapshot.lists, snapshot.selected, snapshot.rotating,
-              snapshot.favoritePlaylist, snapshot.favoriteRotating, snapshot.standardMinutes, snapshot.standardShuffle]);
-            const updates = Object.fromEntries(Object.entries(result).filter(([, value]) => value !== null));
-            if (Object.hasOwn(result, "selected")) updates.selected = result.selected;
-            snapshot = { ...snapshot, ...updates };
-            if (kind === "refresh") cache.clear();
-            else if (snapshot.current?.id && previousId !== snapshot.current.id) cache.delete(snapshot.current.id);
-            paintCurrent();
-            if (kind !== "status" || previousLists !== JSON.stringify([snapshot.lists, snapshot.selected, snapshot.rotating,
-                snapshot.favoritePlaylist, snapshot.favoriteRotating, snapshot.standardMinutes, snapshot.standardShuffle]))
-              paintLists();
-            if (Array.isArray(result.items) || previousMembers !== JSON.stringify(selectedMembers()) || (showingProperties && previousId !== snapshot.current?.id) ||
-              (favoritesOnly && previousFavorites !== JSON.stringify(favoriteIds()))) {
-              renderLibrary();
-              if (kind === "list") tiles.get(snapshot.current?.id)?.scrollIntoView({ block: "nearest" });
-            } else if ((!editing || favoritesOnly) && previousId !== snapshot.current?.id) {
-              tiles.get(previousId)?.setAttribute("aria-pressed", "false");
-              tiles.get(snapshot.current?.id)?.setAttribute("aria-pressed", "true");
-            }
-          } else paintCurrent();
+          if (result && typeof result === "object") updateSnapshot(kind, result);
           return true;
         } catch (error) {
-          if (!closed) {
-            detail.textContent = error.message;
-            paintLists();
-          }
+          if (!closed) workspaceError = error.message || "未能更新壁纸，请重试。";
+          else if (persistentActions.has(kind)) reportDeferredError(error);
           return false;
         } finally {
           pending = false;
-          skip.disabled = false;
-          banner.removeAttribute("aria-busy");
-          nextStatusCheck = Date.now() + 5500;
-          const next = pendingSelection;
-          pendingSelection = null;
-          if (next && next.id !== snapshot.current?.id) void operation("apply", next);
-          queueCovers();
+          if (kind === "favorite" && !queued.has("favorite:" + fields.id)) favoriteIntents.delete(fields.id);
+          if (!closed) {
+            skip.disabled = reload.disabled = false;
+            banner.removeAttribute("aria-busy");
+            nextStatusCheck = Date.now() + 5500;
+            const previous = applyingId;
+            applyingId = queued.get("apply")?.fields.id ?? "";
+            if (previous && previous !== applyingId) updateTileState(tiles.get(previous));
+            if (kind === "favorite") paintFavorite(fields.id);
+            paintCurrent();
+            paintLists();
+            if (queued.size) {
+              const [key, job] = queued.entries().next().value;
+              queued.delete(key);
+              void execute(job.kind, job.fields).then(job.resolve);
+            } else queueCovers();
+          }
         }
       }
       for (const control of [search, type, rating]) control.addEventListener("input", () => {
         grid.scrollTop = 0;
+        hintWallpaper(null);
         renderLibrary();
       });
+      function dropPosters() {
+        for (const id of visible) {
+          const tile = tiles.get(id);
+          if (!tile) continue;
+          assignImage(tile.parts.image, null);
+          tile.studioLoaded = false;
+        }
+        visible.clear();
+      }
+      const resumeCovers = () => {
+        if (document.hidden) {
+          hintWallpaper(null);
+          dropPosters();
+        } else {
+          if (!gallery.hidden) layoutTiles();
+          queueCovers();
+        }
+      };
+      document.addEventListener("visibilitychange", resumeCovers);
       setTab("play");
       void operation("list");
       return {
         refresh() {
-          if (!snapshot.items || pending) return;
+          if (pending) return;
           paintCurrent();
-          if (!editing && Date.now() >= nextStatusCheck) void operation("status");
+          if (snapshot.items && !editing && !document.hidden && Date.now() >= nextStatusCheck) void operation("status");
         },
         destroy() {
           closed = true;
           clearTimeout(coverTimer);
+          clearTimeout(standardFields.save.studioTimer);
+          clearTimeout(favoriteSave.studioTimer);
+          if (drawFrame) ownerWindow.cancelAnimationFrame(drawFrame);
+          document.removeEventListener("visibilitychange", resumeCovers);
+          // Closing cancels a pending preview choice. Confirmed mutations retain
+          // their order and are acknowledged before a newly opened view's list.
+          for (const [key, job] of queued) {
+            if (persistentActions.has(job.kind) && !destroyed) {
+              queued.delete(key);
+              void sendWorkspace({ operation: job.kind, ...job.fields }, () => !destroyed)
+                .then(() => job.resolve(true), error => { reportDeferredError(error); job.resolve(false); });
+            } else cancelQueued(key);
+          }
           hintWallpaper(null);
-          observer?.disconnect();
+          tileResize.disconnect();
+          cache.clear();
+          visible.clear();
+          tiles.clear();
+          pool.length = spare.length = 0;
+          currentPoster = null;
+          playback.replaceChildren(...advanced);
           controls.replaceChildren(...originals);
         },
       };
@@ -1312,7 +2450,15 @@
 
     let state = {};
     let busy = false;
-    let requested = null;
+    // One write can be in flight. Keep the most recent intent for every independent setting.
+    const pendingSettings = new Map();
+    const livePreviews = new Map();
+    const writes = new Map();
+    function publishPreview() {
+      if (destroyed || !onPreview) return;
+      const layers = [...pendingSettings.values(), ...livePreviews.values()];
+      onPreview(layers.at(-1) ?? null, layers);
+    }
     let destroyed = false;
     let unsubscribe;
     let positionFrame = null;
@@ -1340,7 +2486,8 @@
       const topEdge = viewport?.offsetTop ?? 0;
       const width = viewport?.width ?? window.innerWidth;
       const bottomEdge = topEdge + (viewport?.height ?? window.innerHeight);
-      const local = (length) => localPixels(surface, length);
+      const scale = surface.currentCSSZoom || 1;
+      const local = (length) => `${length / scale}px`;
       if (topLayer && dockMode && surface === panel && dockTarget) {
         const dock = dockTarget.getBoundingClientRect();
         const left = Math.max(leftEdge, dock.left);
@@ -1380,13 +2527,20 @@
     let floatingWorkspace = false;
     function setView(view) {
       floatingWorkspace = topLayer && view === "workspace" && !dockTarget;
+      dockMode = Boolean((view === "workspace" || (!onWorkspace && view === "panel")) && (dockTarget || floatingWorkspace));
       if (view === "workspace") view = "panel";
-      dockMode = Boolean(view === "panel" && (dockTarget || floatingWorkspace));
       if (topLayer) panelLayout(dockMode);
       for (const [surface, visible] of [[menu, view === "menu"], [panel, view === "panel"]]) {
         if (!visible && topLayer && surface.matches(":popover-open")) surface.hidePopover();
         surface.hidden = !visible;
         if (visible && topLayer && !surface.matches(":popover-open")) surface.showPopover();
+      }
+      if (deferredError && view !== "closed") {
+        if (view === "menu") {
+          menuWorkspaceStatus.textContent = deferredError;
+          menuWorkspaceStatus.hidden = false;
+        } else status.textContent = deferredError;
+        deferredError = "";
       }
       dockTrigger?.setAttribute("aria-pressed", String(dockMode));
       trigger.setAttribute("aria-expanded", view === "closed" ? "false" : "true");
@@ -1401,16 +2555,17 @@
       const next = getState();
       state = next && typeof next === "object" ? next : {};
       updateNotice.update(state.codexUpdate ?? state.preferences?.codexUpdate);
-      const glassEnabled = requested?.kind === "glass-enabled" ? requested.value === 1 : state.glass?.enabled !== false;
+      const glassEnabled = Boolean(pendingSettings.get("glass-enabled")?.value ?? state.glass?.enabled ?? true);
       host.setAttribute("data-studio-workspace-glass", glassEnabled && !state.focused ? "on" : "off");
       const shell = document.documentElement?.getAttribute("data-dream-shell");
       if (shell === "light" || shell === "dark") host.setAttribute("data-studio-scheme", shell);
+      for (const surface of [panel, menu]) surface.toggleAttribute?.("data-wallpaper", Boolean(shell));
       const actions = Array.isArray(state.availableActions) ? state.availableActions : [];
       const pauseAction = state.paused ? "resume" : "pause";
       const focusAction = state.focused ? "unfocus" : "focus";
-      pauseButton.textContent = state.paused ? "继续播放壁纸" : "暂停壁纸";
+      decorate(pauseButton, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause");
       pauseButton.disabled = busy || !actions.includes(pauseAction);
-      focusButton.textContent = state.focused ? "退出专注模式" : "开启专注模式";
+      decorate(focusButton, state.focused ? "退出专注模式" : "开启专注模式", "focus");
       focusButton.disabled = busy || !actions.includes(focusAction);
       restoreButton.disabled = busy || !actions.includes("restore");
       for (const [item, kind, stored, fallback] of [
@@ -1430,17 +2585,13 @@
         [y, "set-y", Math.round((state.framing?.y ?? .5) * 100), 50],
         ...effects.map(([item, field, fallback]) => [item, `effect-${field}`, state.effects?.[field], fallback]),
       ]) {
-        const fitted = requested?.kind === "set-fit" ? requested.value : state.fit;
-        item.control.disabled = !actions.includes(kind) || (["set-zoom", "set-x", "set-y"].includes(kind) && fitted === 1);
-        if (kind.startsWith("glass-") && kind !== "glass-enabled" &&
-            !(requested?.kind === "glass-enabled" ? requested.value === 1 : state.glass?.enabled ?? true)) {
-          item.control.disabled = true;
-        }
-        const selected = requested?.kind === kind ? requested.value : stored;
+        const fitted = pendingSettings.get("set-fit")?.value ?? state.fit;
+        item.control.disabled = !actions.includes(kind) || (["set-zoom", "set-x", "set-y"].includes(kind) && fitted === 1) ||
+          (kind.startsWith("glass-") && kind !== "glass-enabled" && !glassEnabled);
         if (!item.control.editing) {
-          const displayed = kind === "set-zoom" && fitted === 1 ? 100 : selected ?? fallback;
-          item.control.value = String(displayed);
-          item.value.textContent = selected == null && kind === "set-transparency" ? "默认" : `${displayed}${item.unit}`;
+          const selected = pendingSettings.get(kind)?.value ?? stored;
+          item.paint(kind === "set-zoom" && fitted === 1 ? 100 : selected ?? fallback,
+            selected == null && kind === "set-transparency");
         }
       }
       host.setAttribute("data-studio-scale", scaling.control.value);
@@ -1450,24 +2601,38 @@
 
     async function run(action) {
       if (destroyed) return;
+      const key = typeof action === "string" ? action : action.kind;
+      if (!state.availableActions?.includes(key)) return;
+      if (typeof action === "object") pendingSettings.set(key, action);
+      writes.set(key, action);
+      publishPreview();
       if (busy) { refresh(); return; }
-      const actions = Array.isArray(state.availableActions) ? state.availableActions : [];
-      if (!actions.includes(typeof action === "string" ? action : action.kind)) return;
-      if (typeof action === "object") requested = action;
       busy = true;
       status.textContent = menuStatus.textContent = "";
-      refresh();
-      try {
-        await onAction(action);
-      } catch {
-        status.textContent = menuStatus.textContent = "操作未完成，请重试。";
-      } finally {
-        busy = false;
-        requested = null;
+      while (writes.size && !destroyed) {
+        const [kind, next] = writes.entries().next().value;
+        writes.delete(kind);
         refresh();
+        try {
+          await onAction(next);
+        } catch {
+          if (!writes.has(kind)) status.textContent = menuStatus.textContent = "操作未完成，请重试。";
+        } finally {
+          if (pendingSettings.get(kind) === next) pendingSettings.delete(kind);
+          if (typeof next === "object") publishPreview();
+        }
       }
+      busy = false;
+      refresh();
     }
 
+    trigger.addEventListener("keydown", event => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setView("menu");
+      if (event.key === "ArrowUp") [...menu.querySelectorAll("button:not(:disabled)")].at(-1)?.focus();
+    });
     trigger.addEventListener("click", () => setView(menu.hidden && panel.hidden ? "menu" : "closed"));
     function onKeyDown(event) {
       if (event.key === "Escape" && (!menu.hidden || !panel.hidden)) {
@@ -1478,6 +2643,7 @@
       }
     }
     function onPointerDown(event) {
+      if (menu.hidden && panel.hidden) return;
       if (event.composedPath().includes(host) || event.composedPath().includes(dockHost)) return;
       if (!dockMode || floatingWorkspace || event.composedPath().includes(dockRow)) setView("closed");
     }
@@ -1504,6 +2670,9 @@
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        writes.clear();
+        pendingSettings.clear();
+        livePreviews.clear();
         dockWorkspace?.destroy();
         document.removeEventListener("pointerdown", onPointerDown);
         document.defaultView?.removeEventListener("resize", scheduleSurfacePosition);

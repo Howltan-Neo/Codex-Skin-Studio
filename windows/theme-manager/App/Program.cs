@@ -1,4 +1,5 @@
 using CodexDreamSkin.Manager;
+using Microsoft.Win32;
 using System.Globalization;
 
 namespace DreamSkin.ThemeManager;
@@ -11,21 +12,16 @@ internal static class Program
         using var instance = new SingleInstance();
         if (!instance.IsPrimary) return;
         ApplicationConfiguration.Initialize();
+        StudioTheme.Current = StudioTheme.Resolve(0);
         using var form = new ManagerForm();
-        using var activationTimer = new System.Windows.Forms.Timer { Interval = 150 };
-        activationTimer.Tick += (_, _) =>
-        {
-            if (!instance.TakeActivationRequest()) return;
-            if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
-            form.Show();
-            form.Activate();
-        };
-        form.Shown += (_, _) => activationTimer.Start();
-        Application.Run(form);
+        RegisteredWaitHandle? notification = null;
+        form.Shown += (_, _) => notification ??= instance.Listen(() => form.Post(form.BringBack));
+        try { Application.Run(form); }
+        finally { notification?.Unregister(null); }
     }
 }
 
-internal sealed class ManagerForm : Form
+internal sealed partial class ManagerForm : Form
 {
     internal static bool UsesChinese(string? language, CultureInfo culture) => language?.Trim().ToLowerInvariant() switch
     {
@@ -33,140 +29,290 @@ internal sealed class ManagerForm : Form
         "en" or "en-us" => false,
         _ => culture.TwoLetterISOLanguageName == "zh"
     };
-    private readonly bool chinese = UsesChinese(Environment.GetEnvironmentVariable("DREAMSKIN_LANG"), CultureInfo.CurrentUICulture);
-    private readonly ThemeStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexSkinStudio"));
-    private readonly Label activeLabel = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
-    private readonly Label valueLabel = new() { AutoSize = true };
-    private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
-    private readonly TrackBar slider = new() { Minimum = 0, Maximum = 100, TickFrequency = 10, LargeChange = 10, Dock = DockStyle.Fill, AutoSize = false, Height = 44 };
-    private readonly ActionButton follow = new(ActionGlyph.Reset) { AutoSize = true };
-    private readonly ActionButton delete = new(ActionGlyph.Trash) { AutoSize = true };
-    private readonly ListBox themes = new() { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true, DisplayMember = nameof(ThemeRow.Title) };
-    private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 1500 };
-    private readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 250 };
-    private SavedTheme? active;
-    private string? pendingId;
-    private int? pendingValue;
-    private bool refreshing;
-    private bool dialogOpen;
-    private bool editing;
-    private string Copy(string en, string zh) => chinese ? zh : en;
-    private sealed record ThemeRow(SavedTheme Theme, string Title);
 
-    public ManagerForm()
+    private readonly bool chinese = UsesChinese(Environment.GetEnvironmentVariable("DREAMSKIN_LANG"), CultureInfo.CurrentUICulture);
+    private string Copy(string en, string zh) => chinese ? zh : en;
+    private readonly ThemeStore store;
+    private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 180 };
+    private readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 180 };
+    private readonly List<FileSystemWatcher> watchers = [];
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private SavedTheme? active;
+    private (string Id, int? Value)? pending;
+    private int revision, retries;
+    private bool rendering, reading, saving, dialogOpen, dirty = true, watchDirty = true, closing, storeReady;
+    private bool CanRead => !IsDisposed && !Disposing && Visible && WindowState != FormWindowState.Minimized &&
+        !dialogOpen && !closing && !slider.Capture && !valueLabel.HasChildren && pending == null && !saving;
+    private sealed record Snapshot(SavedTheme? Active, IReadOnlyList<SavedTheme> Rows, double? Override, int Theme);
+
+    public ManagerForm() : this(new ThemeStore(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexSkinStudio"))) { }
+
+    internal ManagerForm(ThemeStore themeStore)
     {
-        Text = Copy("DreamSkin · Theme Manager", "DreamSkin · 主题管理");
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(600, 520);
-        MinimumSize = new Size(460, 440);
-        StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Segoe UI", 10);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 8 };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.Resize += (_, _) =>
-        {
-            var width = Math.Max(200, layout.ClientSize.Width - layout.Padding.Horizontal - 12);
-            activeLabel.MaximumSize = status.MaximumSize = new Size(width, 0);
-        };
-        for (int i = 0; i < 8; i++) layout.RowStyles.Add(new RowStyle(i == 5 ? SizeType.Percent : SizeType.AutoSize, i == 5 ? 100 : 0));
-        layout.Controls.Add(activeLabel, 0, 0);
-        layout.Controls.Add(valueLabel, 0, 1);
-        layout.Controls.Add(slider, 0, 2);
-        follow.Text = Copy("Follow theme", "跟随主题");
-        follow.Margin = new Padding(0, 0, 0, 20);
-        layout.Controls.Add(follow, 0, 3);
-        layout.Controls.Add(new Label { AutoSize = true, Text = Copy("Saved themes", "已保存主题") }, 0, 4);
-        themes.AccessibleName = Copy("Saved themes", "已保存主题");
-        layout.Controls.Add(themes, 0, 5);
-        delete.Text = Copy("Move to Recycle Bin…", "移到回收站…");
-        delete.Margin = new Padding(0, 10, 0, 10);
-        layout.Controls.Add(delete, 0, 6);
-        layout.Controls.Add(status, 0, 7);
-        Controls.Add(layout);
-        slider.AccessibleName = Copy("Transparency", "透明度");
-        slider.MouseDown += (_, _) => editing = true;
-        slider.MouseUp += (_, _) => { editing = false; if (pendingId != null) SavePending(); };
+        store = themeStore;
+        BuildWindow();
         slider.ValueChanged += (_, _) =>
         {
-            if (refreshing || active == null) return;
-            valueLabel.Text = Copy($"Transparency: {slider.Value}%", $"透明度：{slider.Value}%");
-            pendingId = active.Id;
-            pendingValue = slider.Value;
-            saveTimer.Stop(); saveTimer.Start();
+            if (rendering || active == null) return;
+            valueLabel.Text = $"{slider.Value}%";
+            pending = (active.Id, slider.Value);
+            saveTimer.Stop();
+            revision++;
+            UpdateDelete();
+            SetStatus(Copy("Release to save", "调整完成后自动保存"));
         };
-        follow.Click += (_, _) => { if (active != null) { pendingId = active.Id; pendingValue = null; SavePending(); } };
-        saveTimer.Tick += (_, _) => SavePending();
-        themes.SelectedIndexChanged += (_, _) => UpdateDelete();
+        slider.ValueCommitted += (_, _) =>
+        {
+            if (pending != null) { saveTimer.Stop(); saveTimer.Start(); }
+            else if (dirty) Schedule();
+        };
+        slider.MouseCaptureChanged += (_, _) => { if (!slider.Capture && dirty) Schedule(); };
+        valueLabel.ControlRemoved += (_, _) => { if (dirty) Schedule(); };
+        follow.Click += async (_, _) =>
+        {
+            if (active == null) return;
+            pending = (active.Id, null);
+            await SavePendingAsync();
+        };
+        saveTimer.Tick += async (_, _) => await SavePendingAsync();
+        themes.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateDelete();
+            if (!rendering && storeReady && !saving && pending == null) ShowSelectionHint();
+        };
         delete.Click += (_, _) => DeleteSelected();
-        refreshTimer.Tick += (_, _) => { if (!editing && !dialogOpen && pendingId == null) RefreshStore(); };
-        Shown += (_, _) => { RefreshStore(); refreshTimer.Start(); };
-        FormClosing += (_, _) => { if (pendingId != null) SavePending(); };
-        FormClosed += (_, _) => { refreshTimer.Dispose(); saveTimer.Dispose(); };
+        refreshTimer.Tick += async (_, _) => { refreshTimer.Stop(); await RefreshStoreAsync(); };
+        Shown += async (_, _) =>
+        {
+            SystemEvents.UserPreferenceChanged += SystemThemeChanged;
+            await RefreshStoreAsync();
+        };
+        Activated += (_, _) => { if (!reading) Schedule(); };
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Minimized) { refreshTimer.Stop(); dirty = true; }
+            else if (dirty) Schedule();
+        };
+        FormClosing += ClosingWindow;
     }
 
-    private void RefreshStore()
+    internal void Post(Action work)
     {
-        refreshing = true;
+        if (!IsHandleCreated || IsDisposed || Disposing) return;
+        try { BeginInvoke(() => { if (!IsDisposed && !Disposing) work(); }); }
+        catch (InvalidOperationException) { /* Window closed during the notification. */ }
+    }
+
+    internal void BringBack()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        Activate();
+        Schedule();
+    }
+
+    private void SystemThemeChanged(object sender, UserPreferenceChangedEventArgs args) => Post(Schedule);
+
+    private void Schedule()
+    {
+        dirty = true;
+        if (!CanRead || reading) return;
+        refreshTimer.Stop();
+        refreshTimer.Interval = retries == 0 ? 180 : 650;
+        refreshTimer.Start();
+    }
+
+    // Watch just the three small settings locations. Do not subscribe to
+    // scene profiles, video caches or the installed runtime tree.
+    private void BindChanges()
+    {
+        foreach (var watcher in watchers) watcher.Dispose();
+        watchers.Clear();
+        watchDirty = false;
+        void Watch(string path, bool nested, params string[] filters)
+        {
+            SafeFiles.CheckPath(path);
+            if (!Directory.Exists(path)) { if (path == store.Root) watchDirty = true; return; }
+            var watcher = new FileSystemWatcher(path)
+            {
+                IncludeSubdirectories = nested,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName
+            };
+            watchers.Add(watcher);
+            foreach (string filter in filters) watcher.Filters.Add(filter);
+            void Changed(object sender, FileSystemEventArgs e)
+            {
+                bool directory = path == store.Root && e.Name is ("active-theme" or "themes");
+                Post(() => { watchDirty |= directory; Schedule(); });
+            }
+            watcher.Changed += Changed;
+            watcher.Renamed += Changed;
+            watcher.Created += Changed;
+            watcher.Deleted += Changed;
+            watcher.Error += (_, _) => Post(() => { watchDirty = true; Schedule(); });
+            watcher.EnableRaisingEvents = true;
+        }
         try
         {
-            using var lease = new OperationLease();
-            var selected = (themes.SelectedItem as ThemeRow)?.Theme.Directory;
-            active = store.Active();
-            var saved = store.List();
-            var value = active == null ? null : store.Override(active.Id);
-            activeLabel.Text = active == null ? Copy("No active theme", "暂无当前主题") : Copy($"Current theme: {active.Name}", $"当前主题：{active.Name}");
-            slider.Enabled = follow.Enabled = active != null;
-            slider.Value = (int)Math.Round(value ?? active?.AuthoredTransparency ?? 30, MidpointRounding.AwayFromZero);
-            valueLabel.Text = Copy($"Transparency: {slider.Value}%", $"透明度：{slider.Value}%") + (value == null ? Copy(" · Following theme", " · 跟随主题") : "");
-            var rows = saved.Select(t => new ThemeRow(t, t.Name + ((active != null && ThemeStore.SameThemeId(t.Id, active.Id)) ? Copy(" (Current)", "（当前）") : ""))).ToArray();
-            if (!themes.Items.Cast<ThemeRow>().SequenceEqual(rows))
-            {
-                themes.BeginUpdate();
-                try
-                {
-                    themes.Items.Clear(); themes.Items.AddRange(rows);
-                    if (selected != null) themes.SelectedItem = rows.FirstOrDefault(r => r.Theme.Directory == selected);
-                }
-                finally { themes.EndUpdate(); }
-            }
-            status.Text = saved.Count == 0 ? Copy("Import a theme from the DreamSkin tray to get started.", "从 DreamSkin 托盘导入主题后即可管理。") : Copy("Choose another theme in the tray before deleting the current theme.", "如需删除当前主题，请先在托盘切换到其他主题。");
-            UpdateDelete();
+            Watch(store.Root, false, "active-theme", "themes", "theme-preferences.json", "manager-settings.json");
+            Watch(Path.Combine(store.Root, "active-theme"), false, "theme.json");
+            Watch(store.SavedRoot, false);
+            Watch(store.SavedRoot, true, "theme.json");
         }
-        catch (Exception ex) { slider.Enabled = follow.Enabled = delete.Enabled = false; status.Text = ErrorText(ex); }
-        finally { refreshing = false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or StoreException or ArgumentException)
+        {
+            // Activation still reloads removable, missing or inaccessible paths.
+            watchDirty = true;
+        }
     }
 
-    private void UpdateDelete() => delete.Enabled = themes.SelectedItem is ThemeRow row && (active == null || !ThemeStore.SameThemeId(row.Theme.Id, active.Id));
+    private Snapshot ReadSnapshot()
+    {
+        using var lease = new OperationLease();
+        var selected = store.Active();
+        var saved = store.List();
+        var transparency = selected == null ? null : store.Override(selected.Id);
+        int preference = 0;
+        try
+        {
+            var path = Path.Combine(store.Root, "manager-settings.json");
+            if (File.Exists(path)) preference = SafeFiles.ReadObject(path)["InterfaceTheme"]?.GetValue<int>() ?? 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.Text.Json.JsonException or StoreException or FormatException) { /* Use the system palette. */ }
+        return new Snapshot(selected, saved, transparency, preference);
+    }
 
-    private void SavePending()
+    private async Task RefreshStoreAsync()
+    {
+        if (reading || !CanRead) { dirty = true; return; }
+        refreshTimer.Stop();
+        reading = true;
+        dirty = false;
+        int version = revision;
+        if (watchDirty) BindChanges();
+        try
+        {
+            await gate.WaitAsync();
+            Snapshot data;
+            try { data = await Task.Run(ReadSnapshot); }
+            finally { gate.Release(); }
+            if (version != revision || !CanRead) { dirty = true; return; }
+            retries = 0;
+            Present(data);
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed || Disposing || version != revision) return;
+            if (ex.Message == "busy" && retries++ < 4) { dirty = true; return; }
+            retries = 0;
+            storeReady = slider.Enabled = follow.Enabled = delete.Enabled = false;
+            SetStatus(ErrorText(ex), true);
+        }
+        finally
+        {
+            reading = false;
+            if (dirty && !IsDisposed) Schedule();
+        }
+    }
+
+    private async Task SavePendingAsync()
     {
         saveTimer.Stop();
-        var id = pendingId;
-        if (id == null) return;
-        pendingId = null;
-        try { using var lease = new OperationLease(); store.SetTransparency(id, pendingValue); RefreshStore(); }
-        catch (Exception ex) { RefreshStore(); ShowError(ex); }
+        if (saving || pending == null || IsDisposed) return;
+        saving = true;
+        delete.Enabled = false;
+        try
+        {
+            while (pending is { } request)
+            {
+                pending = null;
+                revision++;
+                await gate.WaitAsync();
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        using var lease = new OperationLease();
+                        store.SetTransparency(request.Id, request.Value);
+                    });
+                }
+                finally { gate.Release(); }
+                if (IsDisposed || slider.Capture) return;
+            }
+            SetStatus(Copy("Changes saved", "已保存"));
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed) return;
+            closing = false;
+            Enabled = true;
+            SetStatus(ErrorText(ex), true);
+        }
+        finally
+        {
+            saving = false;
+            if (!IsDisposed)
+            {
+                if (closing && pending == null) Close();
+                else if (pending != null && !slider.Capture) saveTimer.Start();
+                else Schedule();
+            }
+        }
     }
+
+    private void ClosingWindow(object? sender, FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.WindowsShutDown || pending == null && !saving) return;
+        e.Cancel = true;
+        closing = true;
+        Enabled = false;
+        if (!saving) _ = SavePendingAsync();
+    }
+
+    private void UpdateDelete() => delete.Enabled = !saving && pending == null && storeReady &&
+        themes.SelectedItem is SavedTheme row && (active == null || !ThemeStore.SameThemeId(row.Id, active.Id));
 
     private void DeleteSelected()
     {
-        if (themes.SelectedItem is not ThemeRow row) return;
+        if (themes.SelectedItem is not SavedTheme row || !delete.Enabled) return;
         dialogOpen = true;
+        revision++;
         try
         {
-            var prompt = Copy($"Move “{row.Theme.Name}” to the Recycle Bin?\n\nYou can restore it from the Recycle Bin. Your source ZIP is kept.", $"将“{row.Theme.Name}”移到回收站？\n\n可从回收站恢复，原始 ZIP 文件会保留。");
-            if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            var title = new StringInfo(row.Name.ReplaceLineEndings(" "));
+            var name = title.LengthInTextElements > 44 ? title.SubstringByTextElements(0, 43) + "…" : title.String;
+            if (!StudioPrompt.Ask(this, Text,
+                Copy("Move this theme to the Recycle Bin?", "将这个主题移到回收站？"),
+                $"“{name}”\n" + Copy("The original ZIP is kept. You can restore the theme from the Recycle Bin.",
+                    "原始 ZIP 文件会保留。需要时可从回收站恢复主题。"),
+                Copy("Move to bin", "移到回收站"), ActionGlyph.Trash, Copy("Cancel", "取消"))) return;
             using var lease = new OperationLease();
-            store.ValidateDeletion(row.Theme);
-            RecycleBin.MoveDirectory(row.Theme.Directory, Handle);
-            RefreshStore();
+            store.ValidateDeletion(row);
+            RecycleBin.MoveDirectory(row.Directory, Handle);
+            SetStatus(Copy("Moved to the Recycle Bin", "已移到回收站"));
         }
-        catch (Exception ex) { RefreshStore(); ShowError(ex); }
-        finally { dialogOpen = false; }
+        catch (Exception ex) { SetStatus(ErrorText(ex), true); }
+        finally { dialogOpen = false; Schedule(); }
     }
 
-    private void ShowError(Exception ex) => MessageBox.Show(this, ErrorText(ex), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !IsDisposed)
+        {
+            SystemEvents.UserPreferenceChanged -= SystemThemeChanged;
+            foreach (var watcher in watchers) watcher.Dispose();
+            watchers.Clear();
+            saveTimer.Dispose();
+            refreshTimer.Dispose();
+            tips.Dispose();
+            ClearGlyphs();
+            Icon?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
     private string ErrorText(Exception ex) => ex.Message switch
     {
         "busy" => Copy("Another DreamSkin operation is running. Try again when it finishes.", "DreamSkin 正在执行其他操作，请完成后重试。"),

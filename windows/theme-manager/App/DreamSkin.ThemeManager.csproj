@@ -9,10 +9,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>DreamSkin.ThemeManager</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>../../assets/codex-dream-skin.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/DreamSkin.ThemeManager.Core.csproj" />
     <Compile Include="../../shared/ActionButton.cs" Link="ActionButton.cs" />
+    <Compile Include="../../app/CodexDreamSkin.Manager/StudioTheme.cs" Link="StudioTheme.cs" />
+    <Compile Include="../../app/CodexDreamSkin.Manager/StudioVisualControls.cs" Link="StudioVisualControls.cs" />
+    <Compile Include="../../app/CodexDreamSkin.Manager/StudioReadout.cs" Link="StudioReadout.cs" />
+    <Compile Include="../../app/CodexDreamSkin.Manager/StudioPrompt.cs" Link="StudioPrompt.cs" />
   </ItemGroup>
 </Project>

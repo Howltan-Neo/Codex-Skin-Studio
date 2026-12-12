@@ -34,12 +34,21 @@ internal enum ActionGlyph
   Heart,
   HeartFilled,
   Appearance,
+  Sidebar,
+  Expand,
+  Timer,
+  Compare,
+  Tune,
 }
 
 internal sealed class ActionButton : Button
 {
   private ActionGlyph _glyph;
   private bool _pointerInside;
+  private System.Windows.Forms.Timer? _motion;
+  private long _transition;
+  private float _hover, _fromHover;
+  private bool _inMotion;
   private bool _pressed;
   private bool _spacePressed;
   private bool _studioMaterial;
@@ -54,6 +63,13 @@ internal sealed class ActionButton : Button
     set { if (_studioMaterial != value) { _studioMaterial = value; UpdateImage(); } }
   }
   public bool StudioNavigation { get; set; }
+  private string? _detail;
+  public string? StudioDetail
+  {
+    get => _detail;
+    set { if (_detail != value) { _detail = value; Invalidate(); } }
+  }
+  public Font? StudioDetailFont { get; set; }
   public bool StudioIconOnly
   {
     get => _iconOnly;
@@ -96,8 +112,53 @@ internal sealed class ActionButton : Button
     }
   }
 
-  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _pointerInside = true; Invalidate(); }
-  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _pointerInside = false; Invalidate(); }
+  private void SetHover(bool inside)
+  {
+    if (_pointerInside == inside) return;
+    _pointerInside = inside;
+    if (!StudioMaterial || !Visible || SystemInformation.HighContrast || !SystemInformation.IsMenuAnimationEnabled)
+    {
+      _hover = inside ? 1 : 0;
+      Invalidate();
+      return;
+    }
+    if (_motion is null)
+    {
+      _motion = new System.Windows.Forms.Timer { Interval = 13 };
+      _motion.Tick += (_, _) => AdvanceHover();
+    }
+    _fromHover = _hover;
+    _transition = System.Diagnostics.Stopwatch.GetTimestamp();
+    _inMotion = true;
+    _motion.Start();
+    Invalidate();
+  }
+
+  private void AdvanceHover()
+  {
+    var t = Math.Clamp(System.Diagnostics.Stopwatch.GetElapsedTime(_transition).TotalMilliseconds / 106, 0, 1);
+    if (!Visible || !Enabled || t >= 1)
+    {
+      _hover = _pointerInside ? 1 : 0;
+      _inMotion = false;
+      _motion?.Stop();
+    }
+    else _hover = _fromHover + ((_pointerInside ? 1 : 0) - _fromHover) * (float)(1 - Math.Pow(1 - t, 3));
+    Invalidate();
+  }
+
+  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHover(true); }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); SetHover(false); }
+  protected override void OnVisibleChanged(EventArgs e)
+  {
+    if (!Visible)
+    {
+      _motion?.Stop();
+      _pointerInside = _pressed = _spacePressed = _inMotion = false;
+      _hover = 0;
+    }
+    base.OnVisibleChanged(e);
+  }
   protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
   protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
   protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
@@ -154,42 +215,57 @@ internal sealed class ActionButton : Button
     if (favorite) fill = Blend(BackColor, red, .12f);
     if (!Enabled) fill = Blend(fill, Parent?.BackColor ?? fill, .7f);
     else if (_spacePressed || (_pressed && _pointerInside)) fill = Blend(fill, ForeColor, .14f);
-    else if (_pointerInside) fill = _selected ? Blend(fill, ForeColor, .05f) : FlatAppearance.MouseOverBackColor;
+    else if (_pointerInside || _inMotion)
+    {
+      var target = _selected ? Blend(fill, ForeColor, .05f) : FlatAppearance.MouseOverBackColor;
+      fill = Blend(fill, target, _hover);
+    }
     if (SystemInformation.HighContrast)
       fill = (_selected || _pointerInside) && Enabled ? SystemColors.Highlight : SystemColors.Control;
-    using var shape = Round(bounds, Math.Min(Math.Min(bounds.Width, bounds.Height), (int)(17 * scale)));
+    using var shape = Round(bounds, Math.Min(Math.Min(bounds.Width, bounds.Height), (int)((StudioNavigation ? 15 : 14) * scale)));
     using var brush = new SolidBrush(fill);
     graphics.FillPath(brush, shape);
-    if (Focused && ShowFocusCues || FlatAppearance.BorderSize > 0 || _selected)
+    if (Focused && ShowFocusCues || FlatAppearance.BorderSize > 0)
     {
-      var highlighted = Focused && ShowFocusCues || _selected;
+      var highlighted = Focused && ShowFocusCues;
       var highlight = StudioFocusColor.IsEmpty ? ForeColor : StudioFocusColor;
       if (favorite && !SystemInformation.HighContrast && !(Focused && ShowFocusCues)) highlight = Blend(fill, red, .55f);
-      using var rim = new Pen(highlighted ? highlight : FlatAppearance.BorderColor);
+      using var rim = new Pen(highlighted ? highlight : FlatAppearance.BorderColor, highlighted ? Math.Max(1.5f, 1.5f * scale) : 1f);
       graphics.DrawPath(rim, shape);
     }
     var ink = Enabled ? ForeColor : Blend(ForeColor, fill, .55f);
     if (SystemInformation.HighContrast)
       ink = !Enabled ? SystemColors.GrayText : fill == SystemColors.Highlight ? SystemColors.HighlightText : SystemColors.ControlText;
     else if (StudioNavigation && _selected) ink = StudioFocusColor;
-    var padding = (int)Math.Round((StudioNavigation ? 9 : 5) * scale);
+    if (StudioNavigation && _selected && !_iconOnly && !SystemInformation.HighContrast)
+    {
+      using var stripe = new SolidBrush(ink);
+      int h = (int)Math.Round(15 * scale);
+      using var marker = Round(new Rectangle((int)(2 * scale), (Height - h) / 2, (int)Math.Ceiling(2.8f * scale), h), Math.Max(2, (int)(2 * scale)));
+      graphics.FillPath(stripe, marker);
+    }
+    if (_pressed && _pointerInside || _spacePressed) graphics.TranslateTransform(0, 1);
+    var summary = !string.IsNullOrEmpty(_detail) && !_iconOnly;
+    var padding = (int)Math.Round((StudioNavigation || summary ? 12 : 5) * scale);
     var iconWidth = _studioIcon?.Width ?? 0;
     const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-    var gap = _iconOnly ? 0 : IconGap;
+    var gap = _iconOnly ? 0 : StudioNavigation || summary ? (int)Math.Round(10 * scale) : IconGap;
     var textWidth = _iconOnly ? 0 : TextRenderer.MeasureText(graphics, Text, Font, Size.Empty, flags).Width;
-    var start = StudioNavigation && !_iconOnly ? padding : Math.Max(0, (Width - iconWidth - textWidth - gap) / 2);
+    var start = (StudioNavigation || summary) && !_iconOnly ? padding : Math.Max(0, (Width - iconWidth - textWidth - gap) / 2);
     if (!_iconOnly) start = Math.Max(start, padding);
     if (_studioIcon is { } icon)
     {
       var y = (Height - icon.Height) / 2;
-      if (SystemInformation.HighContrast || StudioNavigation && _selected || favorite)
+      if (SystemInformation.HighContrast || StudioNavigation && _selected || favorite || summary)
       {
         if (favorite && Enabled && !SystemInformation.HighContrast) ink = red;
-        var key = (_glyph, ink.ToArgb(), DeviceDpi);
+        var glyphInk = summary && !SystemInformation.HighContrast && Enabled && !StudioFocusColor.IsEmpty
+          ? StudioFocusColor : ink;
+        var key = (_glyph, glyphInk.ToArgb(), DeviceDpi);
         if (_tintedIcon == null || _tintKey != key)
         {
           _tintedIcon?.Dispose();
-          _tintedIcon = DrawGlyph(_glyph, ink, DeviceDpi);
+          _tintedIcon = DrawGlyph(_glyph, glyphInk, DeviceDpi);
           _tintKey = key;
         }
         graphics.DrawImageUnscaled(_tintedIcon, start, y);
@@ -200,8 +276,17 @@ internal sealed class ActionButton : Button
     if (_iconOnly) return;
     var left = start + iconWidth + gap;
     var right = Width - padding;
-    TextRenderer.DrawText(graphics, Text, Font, new Rectangle(left, 0, Math.Max(0, right - left), Height),
-      ink, flags | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    const TextFormatFlags label = flags | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+    var width = Math.Max(0, right - left);
+    if (summary)
+    {
+      var sub = StudioDetailFont ?? Font;
+      int line = Math.Min(Height / 2, (int)Math.Round(20 * scale));
+      var secondary = SystemInformation.HighContrast ? ink : Blend(ink, fill, .29f);
+      TextRenderer.DrawText(graphics, Text, Font, new Rectangle(left, Height / 2 - line, width, line), ink, label);
+      TextRenderer.DrawText(graphics, _detail, sub, new Rectangle(left, Height / 2, width, line), secondary, label);
+    }
+    else TextRenderer.DrawText(graphics, Text, Font, new Rectangle(left, 0, width, Height), ink, label);
   }
 
   private static Color Blend(Color start, Color end, float amount) => Color.FromArgb(
@@ -241,6 +326,7 @@ internal sealed class ActionButton : Button
   {
     if (disposing)
     {
+      _motion?.Dispose();
       _studioIcon?.Dispose();
       _tintedIcon?.Dispose();
       var previous = Image;
@@ -289,6 +375,26 @@ internal sealed class ActionButton : Button
     void Folder() => Line(new(2, 14), new(2, 4), new(7, 4), new(9, 6), new(16, 6));
     switch (glyph)
     {
+      case ActionGlyph.Sidebar:
+        graphics.DrawRectangle(pen, 2.2f, 3f, 13.6f, 12f);
+        graphics.DrawLine(pen, 7, 3, 7, 15);
+        break;
+      case ActionGlyph.Expand:
+        Line(new(7, 2.5f), new(2.5f, 2.5f), new(2.5f, 7));
+        Line(new(11, 2.5f), new(15.5f, 2.5f), new(15.5f, 7));
+        Line(new(7, 15.5f), new(2.5f, 15.5f), new(2.5f, 11));
+        Line(new(11, 15.5f), new(15.5f, 15.5f), new(15.5f, 11));
+        break;
+      case ActionGlyph.Compare:
+        Line(new(6.2f, 3.5f), new(2, 3.5f), new(2, 14.5f), new(6.2f, 14.5f));
+        Line(new(11.8f, 3.5f), new(16, 3.5f), new(16, 14.5f), new(11.8f, 14.5f));
+        graphics.DrawLine(pen, 9, 1.5f, 9, 16.5f);
+        graphics.DrawLine(pen, 12, 6.5f, 12, 11.5f);
+        break;
+      case ActionGlyph.Timer:
+        graphics.DrawEllipse(pen, 2, 2, 14, 14);
+        Line(new(9, 5), new(9, 9.3f), new(12.3f, 11));
+        break;
       case ActionGlyph.Play:
         graphics.DrawEllipse(pen, 2, 2, 14, 14);
         graphics.FillPolygon(solid, [new PointF(7.5f, 5.6f), new PointF(12.6f, 9), new PointF(7.5f, 12.4f)]);
@@ -342,6 +448,14 @@ internal sealed class ActionButton : Button
         break;
       case ActionGlyph.Apply:
         Line(new(3.5f, 9), new(7, 12.5f), new(14.5f, 5));
+        break;
+      case ActionGlyph.Tune:
+        Line(new(2, 5.5f), new(4.5f, 5.5f));
+        Line(new(8.5f, 5.5f), new(16, 5.5f));
+        Line(new(2, 12.5f), new(9.5f, 12.5f));
+        Line(new(13.5f, 12.5f), new(16, 12.5f));
+        graphics.DrawEllipse(pen, 4.5f, 3.5f, 4, 4);
+        graphics.DrawEllipse(pen, 9.5f, 10.5f, 4, 4);
         break;
       case ActionGlyph.Adjust:
         Line(new(5, 2), new(5, 13), new(16, 13));

@@ -38,12 +38,21 @@ const workspaceOperations = new Set(["list", "refresh", "status", "covers", "app
 
 export function requestStudioWorkspace(request) {
   if (!workspaceOperations.has(request?.operation)) throw new Error("壁纸操作无效");
+  return sendStudioRequest(request, false);
+}
+
+export function requestStudioCovers(request) {
+  if (request?.operation !== "covers") throw new Error("封面操作无效");
+  return sendStudioRequest(request, true);
+}
+
+function sendStudioRequest(request, coversOnly) {
   const payload = Buffer.from(JSON.stringify(request), "utf8");
   if (payload.length < 1 || payload.length > 50_000) throw new Error("壁纸请求超出限制");
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32LE(payload.length);
   return new Promise((resolve, reject) => {
-    const socket = createConnection(String.raw`\\.\pipe\CodexSkinStudio.Workspace.v1`);
+    const socket = createConnection(coversOnly ? String.raw`\\.\pipe\CodexSkinStudio.Covers.v1` : String.raw`\\.\pipe\CodexSkinStudio.Workspace.v1`);
     let parts = [];
     let total = 0;
     let settled = false;
@@ -351,9 +360,23 @@ export function disposeVideoStage(session) {
   return session.evaluate(`window.${stageKey}?.dispose?.()`);
 }
 
-export function mountControls(session, source, preferences) {
-  const version = createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
-  return session.evaluate(`(() => {
+// The source includes the complete UI and its styles. Reuse an existing mount while
+// its version, window, menubar and native action row are still current.
+const mountedControls = new WeakMap();
+export async function mountControls(session, source, preferences) {
+  const previous = mountedControls.get(session);
+  if (previous?.source === source) {
+    const current = await session.evaluate(`(() => {
+      const view = window.${controlsKey};
+      if (!view || view.version !== ${JSON.stringify(previous.version)} || !view.isCurrent()) return false;
+      view.update(${JSON.stringify(preferences)});
+      return true;
+    })()`);
+    if (current) return true;
+  }
+  const version = previous?.source === source ? previous.version
+    : createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
+  const ready = await session.evaluate(`(() => {
     const key = ${JSON.stringify(controlsKey)};
     const version = ${JSON.stringify(version)};
     const visible = (element) => {
@@ -394,37 +417,56 @@ export function mountControls(session, source, preferences) {
     })();
     let selected = preferences;
     let pending = null;
-    let workspace = null;
+    const channels = { workspace: null, covers: null };
+    function submit(channel, request) {
+      return new Promise((resolve, reject) => {
+        if (channels[channel]) { reject(new Error('正在处理上一个壁纸操作')); return; }
+        const timer = setTimeout(() => {
+          channels[channel] = null;
+          reject(new Error('Studio 管理器响应超时'));
+        }, 38000);
+        channels[channel] = { request, resolve, reject, timer, sent: false };
+        console.debug('skin-studio:request-ready');
+      });
+    }
     let hint;
-    let preview = null;
+    const preview = new Map();
     let previewFrame = 0;
     const defaults = ${JSON.stringify(glassDefaults)};
     const effectDefaults = ${JSON.stringify(effectDefaults)};
     const fields = ${JSON.stringify(glassFields)};
     const syncGlass = () => {
       const glass = { ...(selected.glass ?? defaults) };
-      const field = fields[preview?.kind];
-      if (field) glass[field] = typeof defaults[field] === 'boolean' ? Boolean(preview.value) : preview.value;
-      window.${rendererKey}?.setStudioGlass?.(glass);
-      window.${rendererKey}?.setStudioPaletteMode?.(selected.paletteMode ?? 0);
       const effects = { ...(selected.effects ?? effectDefaults) };
-      if (preview?.kind.startsWith('effect-')) effects[preview.kind.slice(7)] = preview.value;
+      for (const [kind, value] of preview) {
+        const field = fields[kind];
+        if (field) glass[field] = typeof defaults[field] === 'boolean' ? Boolean(value) : value;
+        if (kind.startsWith('effect-')) effects[kind.slice(7)] = value;
+      }
+      window.${rendererKey}?.setStudioGlass?.(glass);
+      window.${rendererKey}?.setStudioPaletteMode?.(preview.get('palette-mode') ?? selected.paletteMode ?? 0);
       window.${rendererKey}?.setStudioEffects?.(effects);
     };
+    let wasFraming = false;
     const paint = () => {
       previewFrame = 0;
       syncGlass();
-      if (!Number.isFinite(selected.reveal)) return;
-      if (preview && !['set-reveal', 'set-transparency', 'set-zoom', 'set-x', 'set-y'].includes(preview.kind)) return;
+      const isFraming = ['set-reveal','set-transparency','set-fit','set-zoom','set-x','set-y'].some(key => preview.has(key));
+      if (!Number.isFinite(selected.reveal) || (!isFraming && !wasFraming)) return;
+      wasFraming = isFraming;
       let framing = selected.framing;
-      if (preview?.kind === 'set-zoom') framing = { x: .5, y: .5, ...framing, mode: 'cover', zoom: preview.value / 100 };
-      if (preview?.kind === 'set-x' || preview?.kind === 'set-y') {
-        framing = { x: .5, y: .5, zoom: 1, ...framing, mode: 'cover', [preview.kind.at(-1)]: preview.value / 100 };
+      if (['set-fit','set-zoom','set-x','set-y'].some(key => preview.has(key))) {
+        framing = { x: .5, y: .5, zoom: 1, ...framing, mode: preview.get('set-fit') === 1 ? 'contain' : 'cover' };
+        for (const field of ['x', 'y', 'zoom']) {
+          const key = 'set-' + field;
+          if (preview.has(key)) framing[field] = preview.get(key) / 100;
+        }
+        if (framing.mode === 'contain') framing.zoom = 1;
       }
       window.${rendererKey}?.setWallpaperPresentation?.({
         framing,
-        opacity: (preview?.kind === 'set-reveal' ? preview.value : selected.reveal) / 100,
-        transparency: (preview?.kind === 'set-transparency' ? preview.value : selected.transparency) ?? null,
+        opacity: (preview.get('set-reveal') ?? selected.reveal) / 100,
+        transparency: preview.get('set-transparency') ?? selected.transparency ?? null,
       }, true);
     };
     syncGlass();
@@ -438,21 +480,13 @@ export function mountControls(session, source, preferences) {
           ...(Number.isFinite(selected.reveal) ? ['set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
       }),
-      onPreview(action) {
-        preview = action;
+      onPreview(action, layers = action ? [action] : []) {
+        preview.clear();
+        for (const layer of layers) preview.set(layer.kind, layer.value);
         if (!previewFrame) previewFrame = requestAnimationFrame(paint);
       },
-      onWorkspace(request) {
-        return new Promise((resolve, reject) => {
-          if (workspace) { reject(new Error('正在处理上一个壁纸操作')); return; }
-          const timer = setTimeout(() => {
-            workspace = null;
-            reject(new Error('Studio 管理器响应超时'));
-          }, 38000);
-          workspace = { request, resolve, reject, timer, sent: false };
-          console.debug('skin-studio:request-ready');
-        });
-      },
+      onWorkspace: request => submit('workspace', request),
+      onCovers: request => submit('covers', request),
       onHint(id) {
         hint = id;
         console.debug('skin-studio:request-ready');
@@ -461,8 +495,6 @@ export function mountControls(session, source, preferences) {
         if (pending) { reject(new Error('正在应用上一项设置')); return; }
         const timer = setTimeout(() => {
           pending = null;
-          preview = null;
-          paint();
           reject(new Error('外观服务未响应'));
         }, 15000);
         pending = {action, timer, resolve, reject, sent: false};
@@ -480,14 +512,17 @@ export function mountControls(session, source, preferences) {
     window[key] = {
       anchor,
       version,
-      take() {
+      take(receipt) {
         if (!pending || pending.sent) return null;
         pending.sent = true;
+        pending.receipt = receipt;
         return pending.action;
       },
-      takeWorkspace() {
+      takeWorkspace(channel = 'workspace', receipt = null) {
+        const workspace = channels[channel];
         if (!workspace || workspace.sent) return null;
         workspace.sent = true;
+        workspace.receipt = receipt;
         return workspace.request;
       },
       takeHint() {
@@ -495,10 +530,10 @@ export function mountControls(session, source, preferences) {
         hint = undefined;
         return value === undefined ? null : { id: value };
       },
-      finishWorkspace(value, error) {
-        if (!workspace) return;
-        const previous = workspace;
-        workspace = null;
+      finishWorkspace(value, error, channel = 'workspace', receipt = null) {
+        const previous = channels[channel];
+        if (!previous || (receipt !== null && previous.receipt !== receipt)) return;
+        channels[channel] = null;
         clearTimeout(previous.timer);
         if (error) previous.reject(new Error(error));
         else previous.resolve(value);
@@ -507,51 +542,59 @@ export function mountControls(session, source, preferences) {
         const current = locate();
         return current?.anchor === anchor && current.before === placement.before && view.isMounted();
       },
-      update(value, applied = false, error = null) {
+      update(value, applied = false, error = null, receipt = null) {
+        if (applied && receipt !== null && pending?.receipt !== receipt) return;
         selected = value;
         window.${rendererKey}?.setStudioPlayback?.(value);
-        if (applied) {
-          const hadPreview = preview !== null;
-          preview = null;
-          if (previewFrame) cancelAnimationFrame(previewFrame);
-          previewFrame = 0;
-          if (hadPreview && error) paint();
-          settle(error);
-        }
-        syncGlass();
+        if (applied) settle(error);
+        if (preview.size) {
+          if (!previewFrame) previewFrame = requestAnimationFrame(paint);
+        } else syncGlass();
         view.refresh();
       },
       destroy() {
         if (previewFrame) cancelAnimationFrame(previewFrame);
-        if (preview) { preview = null; paint(); }
+        if (preview.size || wasFraming) { preview.clear(); paint(); }
         settle('外观服务已关闭');
         this.finishWorkspace(null, '壁纸工作区已关闭');
+        this.finishWorkspace(null, '封面读取已停止', 'covers');
         view.destroy();
         delete window[key];
       },
     };
     return true;
   })()`);
+  if (ready) mountedControls.set(session, { source, version });
+  else mountedControls.delete(session);
+  return ready;
 }
 
-export async function readControlAction(session) {
+// The watch loop issues one receipt per poll. A reply that outlives a
+// timeout, a remount or a page navigation must not complete a newer job.
+export async function readControlAction(session, receipt = null) {
   const pending = await session.evaluate(`(() => {
     const controls = window.${controlsKey};
     if (!controls?.isCurrent()) return null;
-    const workspace = controls.takeWorkspace();
+    const receipt = ${JSON.stringify(receipt)};
+    const workspace = controls.takeWorkspace('workspace', receipt);
+    const covers = controls.takeWorkspace('covers', receipt);
     const hint = controls.takeHint?.();
-    return {action: controls.take(), ...(workspace ? { workspace } : {}), ...(hint ? { hint } : {})};
+    return {action: controls.take(receipt), ...(workspace ? { workspace } : {}), ...(covers ? { covers } : {}), ...(hint ? { hint } : {})};
   })()`);
   return pending ? { action: normalizeAction(pending.action), ...(pending.workspace ? { workspace: pending.workspace } : {}),
-    ...(pending.hint ? { hint: pending.hint } : {}) } : null;
+    ...(pending.covers ? { covers: pending.covers } : {}), ...(pending.hint ? { hint: pending.hint } : {}) } : null;
 }
 
-export function finishStudioWorkspace(session, value, error = null) {
-  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)})`);
+export function finishStudioWorkspace(session, value, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)}, "workspace", ${JSON.stringify(receipt)})`);
 }
 
-export function updateControls(session, preferences, applied = false, error = null) {
-  return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)})`);
+export function finishStudioCovers(session, value, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.finishWorkspace(${JSON.stringify(value ?? null)}, ${JSON.stringify(error)}, "covers", ${JSON.stringify(receipt)})`);
+}
+
+export function updateControls(session, preferences, applied = false, error = null, receipt = null) {
+  return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)}, ${JSON.stringify(receipt)})`);
 }
 
 // A cold switch starts the trusted metadata process while Chromium renders.

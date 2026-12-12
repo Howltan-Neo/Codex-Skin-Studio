@@ -50,7 +50,7 @@ internal sealed class StudioUpdateDialog : Form
       ?? throw new InvalidOperationException("缺少 Studio 图标。");
     using var icon = new Icon(stream, 64, 64);
     _brand = icon.ToBitmap();
-    _title.Font = StudioTypography.For(17, FontStyle.Bold);
+    _title.Font = StudioTypography.For(16, FontStyle.Bold);
     _detail.Font = _status.Font = StudioTypography.For(9.25f, FontStyle.Regular);
     foreach (var label in new[] { _title, _detail, _status })
     {
@@ -84,7 +84,7 @@ internal sealed class StudioUpdateDialog : Form
     CancelButton = _dismiss;
     _dismiss.DialogResult = DialogResult.None;
     _title.Text = "正在检查更新…";
-    _detail.Text = $"当前版本  v{StudioUpdateInstaller.Current}";
+    _detail.Text = VersionLabel;
     _notes.SetContent(ReadCurrentNotes());
     Arrange();
     Shown += async (_, _) =>
@@ -104,9 +104,15 @@ internal sealed class StudioUpdateDialog : Form
     };
   }
 
+  private static readonly bool LocalWorkspace = typeof(StudioUpdateDialog).Assembly
+    .GetManifestResourceNames().Contains("Studio.WorkspaceNotes.md", StringComparer.Ordinal);
+  private static string VersionLabel => $"当前版本  v{StudioUpdateInstaller.Current}" +
+    (LocalWorkspace ? "   ·   本地体验版" : "");
+
   private static string ReadCurrentNotes()
   {
-    using var stream = typeof(StudioUpdateDialog).Assembly.GetManifestResourceStream("Studio.ReleaseNotes.md");
+    using var stream = typeof(StudioUpdateDialog).Assembly.GetManifestResourceStream(
+      LocalWorkspace ? "Studio.WorkspaceNotes.md" : "Studio.ReleaseNotes.md");
     if (stream == null) return "";
     using var reader = new StreamReader(stream);
     return reader.ReadToEnd();
@@ -126,16 +132,17 @@ internal sealed class StudioUpdateDialog : Form
   private void Arrange()
   {
     var area = Screen.FromControl(Owner ?? this).WorkingArea;
-    var width = Math.Min(Px(474), area.Width - Px(16));
+    var width = Math.Max(1, Math.Min(Px(492), area.Width - Px(16)));
     var height = Math.Min(Px(_notes.Expanded ? 482 : 300), area.Height - Px(16));
-    int edge = Px(24), cta = Px(126), bottom = height - Px(62);
+    height = Math.Max(1, height);
+    int edge = Px(24), cta = Math.Min(Px(126), Math.Max(Px(60), width / 3)), bottom = height - Px(62);
     SuspendLayout();
     ClientSize = new Size(width, height);
-    _title.SetBounds(edge, Px(51), width - edge * 2 - Px(118), Px(40));
-    _detail.SetBounds(edge, Px(91), width - edge * 2 - Px(118), Px(24));
+    _title.SetBounds(edge, Px(51), Math.Max(0, width - edge * 2), Px(40));
+    _detail.SetBounds(edge, Px(91), Math.Max(0, width - edge * 2), Px(24));
     _dismiss.SetBounds(width - Px(47), Px(9), Px(32), Px(32));
-    _notes.SetBounds(edge, Px(133), width - edge * 2, Math.Max(Px(56), bottom - Px(153)));
-    _status.SetBounds(edge, bottom - Px(3), width - edge * 2 - cta - Px(12), Px(46));
+    _notes.SetBounds(edge, Px(130), Math.Max(0, width - edge * 2), Math.Max(0, bottom - Px(146)));
+    _status.SetBounds(edge, bottom - Px(3), Math.Max(0, width - edge * 2 - cta - Px(12)), Px(46));
     foreach (var item in new[] { _apply, _close })
       item.SetBounds(width - edge - cta, bottom, cta, Px(40));
     _close.Visible = _download != null;
@@ -145,8 +152,10 @@ internal sealed class StudioUpdateDialog : Form
         Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
     if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
     {
-      using var outline = ActionButton.Round(ClientRectangle, Px(24));
+      using var outline = ActionButton.Round(ClientRectangle, Px(16));
+      var previous = Region;
       Region = new Region(outline);
+      previous?.Dispose();
     }
     ResumeLayout();
     Invalidate();
@@ -171,22 +180,6 @@ internal sealed class StudioUpdateDialog : Form
     g.DrawImage(_brand, new Rectangle(Px(24), Px(15), Px(21), Px(21)));
     TextRenderer.DrawText(g, "Codex Skin Studio", _brandFont, new Rectangle(Px(53), Px(10), Px(194), Px(30)),
       _theme.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-    if (!SystemInformation.HighContrast)
-    {
-      // The two fine ribbons echo the Studio icon. They never run behind text.
-      var save = g.Save();
-      g.TranslateTransform(Width - Px(144), Px(50));
-      g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
-      var violet = _theme.IsDark ? Color.FromArgb(196, 160, 255) : Color.FromArgb(116, 89, 220);
-      var blue = _theme.IsDark ? Color.FromArgb(111, 215, 247) : Color.FromArgb(32, 153, 205);
-      for (var i = 0; i < 21; ++i)
-      {
-        float t = i / 20f;
-        using var pen = new Pen(Color.FromArgb(105 + i * 5, StudioTheme.Mix(violet, blue, t)), .85f);
-        g.DrawBezier(pen, 5, 45, 44, 101 - 79*t, 78, -52 + 80*t, 121, 19);
-      }
-      g.Restore(save);
-    }
     if (_progress >= 0)
     {
       var bar = new Rectangle(_status.Left, _status.Bottom + Px(1), _status.Width, Px(4));
@@ -200,7 +193,7 @@ internal sealed class StudioUpdateDialog : Form
       g.Restore(saved);
     }
     using var border = new Pen(_theme.Edge);
-    using var shape = ActionButton.Round(new Rectangle(0, 0, Width - 1, Height - 1), Px(18));
+    using var shape = ActionButton.Round(new Rectangle(0, 0, Width - 1, Height - 1), Px(14));
     g.DrawPath(border, shape);
   }
 
@@ -218,8 +211,8 @@ internal sealed class StudioUpdateDialog : Form
     var current = StudioUpdateInstaller.Current;
     if (_release is not { } release)
     {
-      _title.Text = "已是最新版本";
-      _detail.Text = $"当前版本  v{current}";
+      _title.Text = LocalWorkspace ? "暂无可用更新" : "已是最新版本";
+      _detail.Text = VersionLabel;
       _notes.SetContent(ReadCurrentNotes());
       _status.Text = "每 6 小时自动检查更新。";
       _apply.Text = "重新检查";
@@ -242,7 +235,7 @@ internal sealed class StudioUpdateDialog : Form
   {
     _checking = true;
     _title.Text = "正在检查更新…";
-    _detail.Text = $"当前版本   v{StudioUpdateInstaller.Current}";
+    _detail.Text = VersionLabel;
     _status.Text = "";
     _status.ForeColor = _theme.Muted;
     _apply.Enabled = false;

@@ -105,6 +105,20 @@ async function run() {
   await new Promise(requestAnimationFrame);
   const source = scene.canvas;
   if (!source?.width || !source.height) return;
+  if (root.dataset.inspector === "1") {
+    // Studio alone requests this small, muted preview. One frame may be
+    // in flight. The wallpaper's encoder and playback settings stay separate.
+    scene.setFps(15);
+    try {
+      while (!abort.signal.aborted) {
+        const start = performance.now();
+        const frame = await canvasBlob(source, .88);
+        if (!frame || frame.size > 1_500_000 || !(await submit("./poster", frame, "image/jpeg")).ok) break;
+        await sleep(Math.max(0, 1000 / 15 - (performance.now() - start)));
+      }
+    } finally { scene.pause(); }
+    return;
+  }
   for (const quality of [.93, .82, .7]) {
     const poster = await canvasBlob(source, quality);
     if (poster && poster.size <= 1_500_000) {

@@ -14,9 +14,9 @@ internal static class Program
   [STAThread]
   private static int Main(string[] args)
   {
-    // Let the compositor scale the workbench as one surface across monitors.
-    // Reflowing its native controls and WPF preview during a move blocks input.
-    Application.SetHighDpiMode(HighDpiMode.SystemAware);
+    // Align native controls and the hosted WPF canvas to the destination
+    // monitor. Per-monitor metrics are recomputed only at the DPI boundary.
+    Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
     Application.EnableVisualStyles();
     Application.SetCompatibleTextRenderingDefault(false);
 

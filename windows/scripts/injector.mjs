@@ -8,7 +8,8 @@ import { readImageMetadata } from "./image-metadata.mjs";
 import { relayStudioScene } from "./studio-scene-relay.mjs";
 import {
   applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, prepareImage,
-  finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences, requestStudioWorkspace, requestStudioHint, studioDefaults, updateControls,
+  finishStudioCovers, finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences,
+  requestStudioCovers, requestStudioWorkspace, requestStudioHint, studioDefaults, updateControls,
 } from "./studio-session.mjs";
 import {
   normalizeThemeColor,
@@ -2099,6 +2100,7 @@ async function runWatch(options) {
   let preferences = studioDefaults;
   let codexUpdate = null;
   let nextUpdateRead = 0;
+  let controlReceipt = 0;
   // Wake the normal, identity-checked loop on input or an atomic theme swap.
   // Remember events received during an audit and coalesce bursts into one pass.
   let signalled = false;
@@ -2216,12 +2218,18 @@ async function runWatch(options) {
           const values = () => ({ ...studioControlValues(preferences, theme), codexUpdate });
           try {
             await mountControls(session, controlsSource, values());
-            const pending = await readControlAction(session);
+            const receipt = ++controlReceipt;
+            const pending = await readControlAction(session, receipt);
             if (pending?.hint) requestStudioHint(pending.hint.id);
             if (pending?.workspace) {
               void Promise.resolve().then(() => requestStudioWorkspace(pending.workspace))
-                .then((value) => finishStudioWorkspace(session, value),
-                  (error) => finishStudioWorkspace(session, null, error.message)).catch(() => {});
+                .then((value) => finishStudioWorkspace(session, value, null, receipt),
+                  (error) => finishStudioWorkspace(session, null, error.message, receipt)).catch(() => {});
+            }
+            if (pending?.covers) {
+              void Promise.resolve().then(() => requestStudioCovers(pending.covers))
+                .then(value => finishStudioCovers(session, value, null, receipt),
+                  error => finishStudioCovers(session, null, error.message, receipt)).catch(() => {});
             }
             if (pending?.action) {
               try {
@@ -2233,9 +2241,17 @@ async function runWatch(options) {
                   updated.fit = pending.action.value;
                   if (updated.fit === 1) updated.zoom = 100;
                 }
-                if (pending.action.kind === "set-zoom") updated.zoom = pending.action.value;
-                await updateControls(session, updated, true);
-              } catch { await updateControls(session, values(), true, "无法保存外观设置"); }
+                // Keep the acknowledged crop visible until the theme file is reloaded.
+                if (["set-fit", "set-zoom", "set-x", "set-y"].includes(pending.action.kind)) {
+                  const field = pending.action.kind.slice(4);
+                  const framing = { x: .5, y: .5, zoom: 1, ...updated.framing, mode: updated.fit === 1 ? "contain" : "cover" };
+                  if (field !== "fit") framing[field] = pending.action.value / 100;
+                  if (framing.mode === "contain") framing.zoom = 1;
+                  updated.framing = framing;
+                  updated.zoom = Math.round(framing.zoom * 100);
+                }
+                await updateControls(session, updated, true, null, receipt);
+              } catch { await updateControls(session, values(), true, "无法保存外观设置", receipt); }
             }
           } catch { /* A disconnected tab will be removed by the target check below. */ }
         }

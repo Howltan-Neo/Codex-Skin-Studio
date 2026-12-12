@@ -27,8 +27,11 @@ public static class SafeFiles
     {
         CheckPath(path);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (stream.Length > limit) throw new StoreException("invalidData");
-        var bytes = new byte[limit + 1];
+        // Most theme manifests are a few KiB. Allocate for the actual file
+        // and probe one extra byte so a growing file still fails closed.
+        var expected = stream.Length;
+        if (expected > limit || expected >= int.MaxValue) throw new StoreException("invalidData");
+        var bytes = new byte[(int)expected + 1];
         int length = 0;
         while (length < bytes.Length)
         {
@@ -36,7 +39,7 @@ public static class SafeFiles
             if (count == 0) break;
             length += count;
         }
-        if (length > limit) throw new StoreException("invalidData");
+        if (length != expected) throw new StoreException("invalidData");
         return JsonNode.Parse(bytes.AsSpan(0, length)) as JsonObject ?? throw new StoreException("invalidData");
     }
 

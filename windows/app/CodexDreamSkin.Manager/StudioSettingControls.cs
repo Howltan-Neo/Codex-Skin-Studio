@@ -3,42 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace CodexDreamSkin.Manager;
 
-internal sealed class StudioSurface : Panel
-{
-  public StudioSurface()
-  {
-    BackColor = StudioTheme.Current.Surface;
-    DoubleBuffered = true;
-    ResizeRedraw = true;
-  }
-
-  protected override void OnPaintBackground(PaintEventArgs e)
-  {
-    if (SystemInformation.HighContrast || Width < 16 || Height < 16)
-    {
-      base.OnPaintBackground(e);
-      return;
-    }
-    var theme = StudioTheme.Current;
-    var g = e.Graphics;
-    var radius = Math.Min(Math.Min(Width, Height) - 5, 32 * DeviceDpi / 96);
-    g.Clear(Parent?.BackColor ?? theme.Canvas);
-    g.SmoothingMode = SmoothingMode.AntiAlias;
-    g.PixelOffsetMode = PixelOffsetMode.Half;
-    var area = new Rectangle(1, 1, Width - 4, Height - 5);
-    var shadow = area;
-    shadow.Offset(1, 2);
-    using var shadowShape = ActionButton.Round(shadow, radius);
-    using var tint = new SolidBrush(Color.FromArgb(theme.IsDark ? 58 : 16, theme.Ink));
-    g.FillPath(tint, shadowShape);
-    using var shape = ActionButton.Round(area, radius);
-    using var face = new SolidBrush(BackColor);
-    using var rim = new Pen(theme.Sheen);
-    g.FillPath(face, shape);
-    g.DrawPath(rim, shape);
-  }
-}
-
 internal sealed class StudioPaneDivider : Control
 {
   private readonly System.Windows.Forms.Timer _dragFrame = new() { Interval = 15 };
@@ -145,10 +109,47 @@ internal sealed class StudioPaneDivider : Control
   protected override void OnPaint(PaintEventArgs e)
   {
     base.OnPaint(e);
-    if (!_dragging && !_hovered && !Focused) return;
+    if (!_dragging && !_hovered && !(Focused && ShowFocusCues)) return;
     var height = Math.Min(Height, 64 * DeviceDpi / 96);
     using var pen = new Pen(StudioTheme.Current.Accent, Math.Max(1, 2 * DeviceDpi / 96));
     e.Graphics.DrawLine(pen, Width / 2, (Height - height) / 2, Width / 2, (Height + height) / 2);
+  }
+}
+
+// The Win32 cue banner uses the system gray even on a dark custom surface.
+// Keep the native edit and IME, painting only the empty hint in theme ink.
+internal sealed class StudioTextField : TextBox
+{
+  private string _hint = "";
+  private bool _composing;
+  internal bool SearchShortcut { get; set; }
+  internal string Hint
+  {
+    get => _hint;
+    set { if (_hint != value) { _hint = value; Invalidate(); } }
+  }
+
+  protected override void WndProc(ref Message m)
+  {
+    const int Paint = 0x0f, PrintClient = 0x318, BeginComposition = 0x10d, EndComposition = 0x10e;
+    if (m.Msg == BeginComposition) { _composing = true; Invalidate(); }
+    base.WndProc(ref m);
+    if (m.Msg == EndComposition) { _composing = false; Invalidate(); }
+    if (m.Msg is not (Paint or PrintClient) || _composing || TextLength != 0 ||
+        string.IsNullOrEmpty(_hint) || !IsHandleCreated || IsDisposed) return;
+    using var g = m.WParam == 0 ? CreateGraphics() : Graphics.FromHdc(m.WParam);
+    var area = ClientRectangle;
+    var ink = SystemInformation.HighContrast ? SystemColors.WindowText : StudioTheme.Current.Muted;
+    const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+      TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+    if (SearchShortcut && !Focused && Width >= LogicalToDeviceUnits(201))
+    {
+      TextRenderer.DrawText(g, "Ctrl + F", StudioTypography.For(8.3f, FontStyle.Regular),
+        area, ink, flags | TextFormatFlags.Right);
+      area.Width -= LogicalToDeviceUnits(58);
+    }
+    area.X += 1;
+    TextRenderer.DrawText(g, _hint, Font, area, ink, flags | TextFormatFlags.EndEllipsis);
   }
 }
 
@@ -156,6 +157,8 @@ internal sealed class StudioInput : Panel
 {
   private readonly TextBox _input;
   private readonly ActionGlyph? _icon;
+  private readonly ClearSearchButton? _clear;
+  private bool _hasClearButton;
   private Bitmap? _glyph;
 
   public StudioInput(TextBox input, ActionGlyph? icon = null)
@@ -169,18 +172,43 @@ internal sealed class StudioInput : Panel
     _input.BorderStyle = BorderStyle.None;
     _input.BackColor = BackColor;
     _input.ForeColor = StudioTheme.Current.Ink;
-    _input.GotFocus += (_, _) => Invalidate();
-    _input.LostFocus += (_, _) => Invalidate();
+    _input.GotFocus += (_, _) => { _input.Invalidate(); Invalidate(); };
+    _input.LostFocus += (_, _) => { _input.Invalidate(); Invalidate(); };
     Controls.Add(_input);
+    if (icon == ActionGlyph.Search)
+    {
+      if (input is StudioTextField field) field.SearchShortcut = true;
+      _hasClearButton = input.TextLength > 0;
+      _clear = new ClearSearchButton { AccessibleName = "清空搜索", Visible = _hasClearButton };
+      _clear.Click += (_, _) => { _input.Clear(); _input.Focus(); };
+      _input.TextChanged += OnSearchTextChanged;
+      Controls.Add(_clear);
+    }
+  }
+
+  private void OnSearchTextChanged(object? sender, EventArgs e)
+  {
+    if (_clear is null) return;
+    var visible = _input.TextLength > 0;
+    if (_hasClearButton == visible) return;
+    _hasClearButton = visible;
+    _clear.Visible = visible;
+    PerformLayout();
   }
 
   protected override void OnLayout(LayoutEventArgs e)
   {
     base.OnLayout(e);
     var start = (_icon is null ? 10 : 34) * DeviceDpi / 96;
-    var end = 10 * DeviceDpi / 96;
+    var end = (_hasClearButton ? 32 : 10) * DeviceDpi / 96;
     _input.SetBounds(start, Math.Max(0, (Height - _input.PreferredHeight) / 2),
       Math.Max(0, Width - start - end), _input.PreferredHeight);
+    if (_clear is not null)
+    {
+      var size = Math.Min(Height - 4, 25 * DeviceDpi / 96);
+      _clear.SetBounds(Math.Max(start, Width - size - 5 * DeviceDpi / 96), (Height - size) / 2,
+        Math.Max(0, size), Math.Max(0, size));
+    }
   }
 
   protected override void OnMouseDown(MouseEventArgs e)
@@ -212,7 +240,7 @@ internal sealed class StudioInput : Panel
     g.SmoothingMode = SmoothingMode.AntiAlias;
     g.PixelOffsetMode = PixelOffsetMode.Half;
     var area = new Rectangle(1, 1, Width - 3, Height - 3);
-    using var path = ActionButton.Round(area, Math.Min(area.Height, 28 * DeviceDpi / 96));
+    using var path = ActionButton.Round(area, Math.Min(area.Height, 16 * DeviceDpi / 96));
     using var fill = new SolidBrush(contrast ? SystemColors.Window : BackColor);
     using var line = new Pen(contrast ? SystemColors.WindowText :
       _input.Focused ? StudioTheme.Current.Accent : StudioTheme.Current.Edge);
@@ -234,14 +262,66 @@ internal sealed class StudioInput : Panel
 
   protected override void Dispose(bool disposing)
   {
-    if (disposing) _glyph?.Dispose();
+    if (disposing)
+    {
+      _input.TextChanged -= OnSearchTextChanged;
+      _glyph?.Dispose();
+    }
     base.Dispose(disposing);
+  }
+
+  private sealed class ClearSearchButton : Button
+  {
+    private bool _hovered;
+    private bool _pressed;
+    public ClearSearchButton()
+    {
+      FlatStyle = FlatStyle.Flat;
+      FlatAppearance.BorderSize = 0;
+      TabStop = true;
+      Cursor = Cursors.Hand;
+      AccessibleRole = AccessibleRole.PushButton;
+      SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+    protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+      if (Width < 4 || Height < 4) return;
+      var g = e.Graphics;
+      var theme = StudioTheme.Current;
+      g.Clear(SystemInformation.HighContrast ? SystemColors.Window : Parent?.BackColor ?? theme.Raised);
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      var scale = DeviceDpi / 96f;
+      if ((_hovered || _pressed) && Enabled)
+      {
+        using var shape = ActionButton.Round(new Rectangle(1, 1, Width - 3, Height - 3),
+          Math.Min(Math.Min(Width, Height) - 3, (int)(12 * scale)));
+        using var fill = new SolidBrush(SystemInformation.HighContrast ? SystemColors.Highlight : _pressed ? theme.Selection : theme.Hover);
+        g.FillPath(fill, shape);
+      }
+      var ink = SystemInformation.HighContrast ? _hovered || _pressed ? SystemColors.HighlightText : SystemColors.WindowText : theme.Muted;
+      using var pen = new Pen(ink, 1.5f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+      var x = Width / 2f;
+      var y = Height / 2f;
+      var r = 3.5f * scale;
+      g.DrawLine(pen, x - r, y - r, x + r, y + r);
+      g.DrawLine(pen, x + r, y - r, x - r, y + r);
+      if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -2, -2));
+    }
   }
 }
 
 internal sealed class StudioTab : RadioButton
 {
   private bool _hovered;
+  private bool _pressed;
 
   public ActionGlyph Glyph { get; init; }
   private Bitmap? _icon;
@@ -259,7 +339,7 @@ internal sealed class StudioTab : RadioButton
     FlatStyle = FlatStyle.Flat;
     Cursor = Cursors.Hand;
     DoubleBuffered = true;
-    Margin = new Padding(1, 2, 1, 3);
+    Margin = Padding.Empty;
   }
 
   protected override void OnCheckedChanged(EventArgs e)
@@ -270,6 +350,10 @@ internal sealed class StudioTab : RadioButton
 
   protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
   protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+  protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
   protected override void OnPaint(PaintEventArgs e)
   {
@@ -282,11 +366,28 @@ internal sealed class StudioTab : RadioButton
       g.SmoothingMode = SmoothingMode.AntiAlias;
       g.PixelOffsetMode = PixelOffsetMode.Half;
       var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
-      using var shape = ActionButton.Round(bounds, Math.Min(bounds.Height, 24 * DeviceDpi / 96));
-      using var fill = new SolidBrush(Checked ? theme.Selection : _hovered ? theme.Hover : theme.Raised);
-      g.FillPath(fill, shape);
+      if (Enabled && (_hovered || _pressed))
+      {
+        bounds.Inflate(-2 * DeviceDpi / 96, -3 * DeviceDpi / 96);
+        bounds.Height = Math.Max(1, bounds.Height - 2 * DeviceDpi / 96);
+        if (bounds.Width > 4 && bounds.Height > 4)
+        {
+          using var shape = ActionButton.Round(bounds, Math.Min(bounds.Height, 14 * DeviceDpi / 96));
+          using var fill = new SolidBrush(_pressed && _hovered ? theme.Selection : theme.Hover);
+          g.FillPath(fill, shape);
+        }
+      }
+      var line = Math.Max(1, DeviceDpi / 96);
+      using var baseline = new SolidBrush(theme.Edge);
+      g.FillRectangle(baseline, 0, Height - line, Width, line);
+      if (Checked)
+      {
+        var thickness = Math.Max(2, (int)Math.Round(2 * DeviceDpi / 96d));
+        using var selectedLine = new SolidBrush(Enabled ? theme.Accent : theme.Muted);
+        g.FillRectangle(selectedLine, 0, Height - thickness, Width, thickness);
+      }
     }
-    var ink = Checked ? theme.Accent : theme.Muted;
+    var ink = Enabled && Checked ? theme.Accent : theme.Muted;
     var key = (ink.ToArgb(), DeviceDpi);
     if (_icon is null || _iconKey != key)
     {
@@ -295,28 +396,41 @@ internal sealed class StudioTab : RadioButton
       _iconKey = key;
     }
     const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-    var width = TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags).Width;
+    var textWidth = TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags).Width;
     var gap = 4 * DeviceDpi / 96;
-    var withIcon = (Parent?.ClientSize.Width ?? Width * 3) >= 222 * DeviceDpi / 96;
-    var x = (Width - width - (withIcon ? _icon.Width + gap : 0)) / 2;
+    var withIcon = Width >= textWidth + _icon.Width + gap + 8 * DeviceDpi / 96;
+    var available = Math.Max(0, Width - (withIcon ? _icon.Width + gap : 0) - 4 * DeviceDpi / 96);
+    var width = Math.Min(textWidth, available);
+    var x = Math.Max(0, (Width - width - (withIcon ? _icon.Width + gap : 0)) / 2);
     if (withIcon)
     {
       g.DrawImageUnscaled(_icon, x, (Height - _icon.Height) / 2);
       x += _icon.Width + gap;
     }
-    TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, width, Height), ink, flags);
+    TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, width, Height), ink, flags | TextFormatFlags.EndEllipsis);
     if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -3, -3));
   }
 }
 
 internal sealed class StudioCheckBox : CheckBox
 {
+  private bool _hovered;
+  private bool _pressed;
   public StudioCheckBox()
   {
     DoubleBuffered = true;
     AutoSize = true;
     Cursor = Cursors.Hand;
   }
+
+  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+  protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+  protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
   protected override void OnPaint(PaintEventArgs e)
   {
@@ -330,11 +444,16 @@ internal sealed class StudioCheckBox : CheckBox
     var size = (int)(13 * scale);
     var box = new Rectangle(1, (Height - size) / 2, size, size);
     using var shape = ActionButton.Round(box, (int)(6 * scale));
-    using var face = new SolidBrush(Enabled && Checked ? theme.Accent : theme.Raised);
-    using var edge = new Pen(Checked && Enabled ? theme.Accent : theme.Edge);
+    using var face = new SolidBrush(Enabled && Checked ? theme.Accent : Enabled && (_hovered || _pressed) ? theme.Hover : theme.Raised);
+    using var edge = new Pen(Enabled && (Checked || _hovered || Focused) ? theme.Accent : theme.Edge);
     g.FillPath(face, shape);
     g.DrawPath(edge, shape);
-    if (Checked)
+    if (CheckState == CheckState.Indeterminate)
+    {
+      using var ink = new Pen(Enabled ? theme.OnAccent : theme.Muted, 1.5f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+      g.DrawLine(ink, box.X + 3 * scale, box.Y + 6.5f * scale, box.X + 10 * scale, box.Y + 6.5f * scale);
+    }
+    else if (Checked)
     {
       using var ink = new Pen(Enabled ? theme.OnAccent : theme.Muted, 1.5f * scale);
       g.DrawLines(ink, [new PointF(box.X + 3 * scale, box.Y + 7 * scale),
@@ -343,6 +462,115 @@ internal sealed class StudioCheckBox : CheckBox
     TextRenderer.DrawText(g, Text, Font, Rectangle.FromLTRB(box.Right + (int)(5 * scale), 0, Width, Height),
       Enabled ? theme.Ink : theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
     if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, 0, -1));
+  }
+}
+
+// Retain CheckBox's keyboard, automation and Checked/Click ordering while
+// presenting a compact switch that fills the settings row.
+internal sealed class StudioToggle : CheckBox
+{
+  private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
+  private long _animationStart;
+  private float _from;
+  private float _position;
+  private bool _hovered;
+  private bool _pressed;
+
+  internal StudioToggle()
+  {
+    AutoSize = false;
+    Height = 32;
+    Cursor = Cursors.Hand;
+    SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    _animation.Tick += (_, _) => AdvanceAnimation();
+    AccessibleRole = AccessibleRole.CheckButton;
+  }
+
+  protected override void OnCheckedChanged(EventArgs e)
+  {
+    base.OnCheckedChanged(e);
+    _animation.Stop();
+    if (!IsHandleCreated || !Visible || SystemInformation.HighContrast || !System.Windows.SystemParameters.ClientAreaAnimation)
+    {
+      _position = Checked ? 1 : 0;
+      Invalidate();
+      return;
+    }
+    _from = _position;
+    _animationStart = Environment.TickCount64;
+    _animation.Start();
+    Invalidate();
+  }
+
+  private void AdvanceAnimation()
+  {
+    if (!Visible || IsDisposed)
+    {
+      _animation.Stop();
+      _position = Checked ? 1 : 0;
+      return;
+    }
+    var t = Math.Clamp((Environment.TickCount64 - _animationStart) / 130f, 0, 1);
+    var eased = 1 - (1 - t) * (1 - t);
+    _position = _from + ((Checked ? 1f : 0f) - _from) * eased;
+    if (t >= 1) _animation.Stop();
+    Invalidate();
+  }
+
+  protected override void OnVisibleChanged(EventArgs e)
+  {
+    base.OnVisibleChanged(e);
+    if (!Visible) { _animation.Stop(); _position = Checked ? 1 : 0; }
+  }
+
+  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+  protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+  protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+  protected override void OnPaint(PaintEventArgs e)
+  {
+    if (SystemInformation.HighContrast) { base.OnPaint(e); return; }
+    var theme = StudioTheme.Current;
+    var g = e.Graphics;
+    g.Clear(Parent?.BackColor ?? theme.Surface);
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    g.PixelOffsetMode = PixelOffsetMode.Half;
+    var scale = DeviceDpi / 96f;
+    var switchWidth = Math.Min(Width, (int)Math.Round(34 * scale));
+    var switchHeight = Math.Min(Height, (int)Math.Round(19 * scale));
+    if (switchWidth < 8 || switchHeight < 8) return;
+    var area = new Rectangle(Math.Max(0, Width - switchWidth - 1), (Height - switchHeight) / 2,
+      switchWidth - 1, switchHeight - 1);
+    var active = Checked ? theme.Accent : _hovered ? theme.Hover : theme.Edge;
+    if (!Enabled) active = theme.Edge;
+    else if (_pressed && _hovered) active = StudioTheme.Mix(active, theme.Ink, .12f);
+    using var track = ActionButton.Round(area, Math.Max(2, Math.Min(area.Width, area.Height)));
+    using var trackBrush = new SolidBrush(active);
+    g.FillPath(trackBrush, track);
+    var inset = 2.5f * scale;
+    var diameter = Math.Max(2, area.Height - inset * 2);
+    var travel = Math.Max(0, area.Width - 2 * inset - diameter);
+    var x = area.Left + inset + travel * _position;
+    var y = area.Top + (area.Height - diameter) / 2f;
+    using var knob = new SolidBrush(Enabled ? (Checked ? theme.OnPrimary : theme.IsDark ? theme.Muted : theme.Surface) : theme.Muted);
+    g.FillEllipse(knob, x, y, diameter, diameter);
+    var labelWidth = Math.Max(0, area.Left - (int)(8 * scale));
+    TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, labelWidth, Height),
+      Enabled ? theme.Ink : theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+      TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -1, -1));
+  }
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) _animation.Dispose();
+    base.Dispose(disposing);
   }
 }
 
@@ -360,6 +588,28 @@ internal sealed class StudioMenu : ContextMenuStrip
       ? new Padding(1, 2, 1, 2)
       : new Padding(3 * DeviceDpi / 96, 5 * DeviceDpi / 96, 3 * DeviceDpi / 96, 5 * DeviceDpi / 96);
     base.OnOpening(e);
+    if (!e.Cancel && !SystemInformation.HighContrast)
+    {
+      void SpaceItems(ToolStripItemCollection items)
+      {
+        foreach (ToolStripItem item in items)
+        {
+          if (item is not ToolStripMenuItem entry) continue;
+          if (entry.AutoSize)
+          {
+            int vertical = LogicalToDeviceUnits(5);
+            entry.Padding = new Padding(3, vertical, 5, vertical);
+          }
+          if (entry.HasDropDownItems)
+          {
+            entry.DropDown.Renderer = Renderer;
+            entry.DropDown.Font = Font;
+            SpaceItems(entry.DropDownItems);
+          }
+        }
+      }
+      SpaceItems(Items);
+    }
     UpdateOutline();
   }
 
@@ -410,16 +660,44 @@ internal sealed class StudioMenu : ContextMenuStrip
       if (SystemInformation.HighContrast) base.OnRenderImageMargin(e);
     }
 
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast) { base.OnRenderSeparator(e); return; }
+      int gap = 8 * (e.ToolStrip?.DeviceDpi ?? 96) / 96;
+      using var line = new Pen(StudioTheme.Current.Edge);
+      e.Graphics.DrawLine(line, gap, e.Item.Height / 2, e.Item.Width - gap, e.Item.Height / 2);
+    }
+
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+      if (SystemInformation.HighContrast || e.Direction is not (ArrowDirection.Right or ArrowDirection.Left))
+      {
+        base.OnRenderArrow(e);
+        return;
+      }
+      var area = e.ArrowRectangle;
+      float scale = (e.Item?.Owner?.DeviceDpi ?? 96) / 96f;
+      float x = area.Left + area.Width / 2f - 2 * scale, y = area.Top + area.Height / 2f;
+      float direction = e.Direction == ArrowDirection.Left ? -1 : 1;
+      var state = e.Graphics.Save();
+      e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+      using var stroke = new Pen(StudioTheme.Current.Muted, 1.3f * scale)
+      { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+      e.Graphics.DrawLines(stroke, [new PointF(x - direction * 2 * scale, y - 3.4f * scale),
+        new PointF(x + direction * 1.4f * scale, y), new PointF(x - direction * 2 * scale, y + 3.4f * scale)]);
+      e.Graphics.Restore(state);
+    }
+
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
       if (SystemInformation.HighContrast) { base.OnRenderItemCheck(e); return; }
-      var scale = e.ToolStrip.DeviceDpi / 96f;
+      var scale = (e.ToolStrip?.DeviceDpi ?? 96) / 96f;
       var x = e.ImageRectangle.Left + e.ImageRectangle.Width / 2f;
       var y = e.Item.Height / 2f;
       var saved = e.Graphics.Save();
       e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
       using var pen = new Pen(e.Item.Enabled ? StudioTheme.Current.Accent : StudioTheme.Current.Muted, 1.6f * scale)
-        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+      { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
       e.Graphics.DrawLines(pen, [new PointF(x - 4 * scale, y), new PointF(x - scale, y + 3 * scale),
         new PointF(x + 5 * scale, y - 3 * scale)]);
       e.Graphics.Restore(saved);
@@ -433,14 +711,21 @@ internal sealed class StudioMenu : ContextMenuStrip
         return;
       }
       var isChecked = e.Item is ToolStripMenuItem { Checked: true };
-      if (!isChecked && !e.Item.Selected && !e.Item.Pressed) return;
+      bool highlighted = isChecked || e.Item.Selected || e.Item.Pressed;
       var bounds = Rectangle.Inflate(new Rectangle(Point.Empty, e.Item.Size), -2, -1);
       if (bounds.Width <= 0 || bounds.Height <= 0) return;
       var saved = e.Graphics.Save();
       e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-      using var outline = ActionButton.Round(bounds, 12 * e.ToolStrip.DeviceDpi / 96);
+      using var outline = ActionButton.Round(bounds, 12 * (e.ToolStrip?.DeviceDpi ?? 96) / 96);
       using var selection = new SolidBrush(e.Item.Selected || e.Item.Pressed ? StudioTheme.Current.Hover : StudioTheme.Current.Selection);
-      e.Graphics.FillPath(selection, outline);
+      if (highlighted) e.Graphics.FillPath(selection, outline);
+      if (e.Item is { Image: null, Tag: ActionGlyph icon } && !isChecked)
+      {
+        int dpi = e.ToolStrip?.DeviceDpi ?? 96;
+        var ink = e.Item.Enabled && e.Item.Selected ? StudioTheme.Current.Accent : StudioTheme.Current.Muted;
+        using var glyph = ActionButton.DrawGlyph(icon, ink, Math.Max(64, dpi * 8 / 9));
+        e.Graphics.DrawImageUnscaled(glyph, (32 * dpi / 96 - glyph.Width) / 2, (e.Item.Height - glyph.Height) / 2);
+      }
       e.Graphics.Restore(saved);
     }
 
@@ -474,192 +759,12 @@ internal sealed class StudioMenu : ContextMenuStrip
   }
 }
 
-internal static class SettingWheel
-{
-  [DllImport("user32.dll")]
-  private static extern nint SendMessage(nint target, int message, nint wParam, nint lParam);
-
-  internal static bool Forward(Control control, ref Message message)
-  {
-    const int mouseWheel = 0x020A;
-    if (message.Msg != mouseWheel) return false;
-    for (var parent = control.Parent; parent is not null; parent = parent.Parent)
-    {
-      if (parent is ScrollableControl { AutoScroll: true } scroller)
-      {
-        message.Result = SendMessage(scroller.Handle, message.Msg, message.WParam, message.LParam);
-        break;
-      }
-    }
-    return true;
-  }
-}
-
-internal sealed class StudioSlider : Control
-{
-  private int _value;
-  private bool _dragging;
-  private bool _hovered;
-  internal int Minimum { get; set; }
-  internal int Maximum { get; set; } = 100;
-  internal int SmallChange { get; set; } = 1;
-  internal int LargeChange { get; set; } = 10;
-  internal event EventHandler? ValueChanged;
-  internal event EventHandler? ValueCommitted;
-
-  public StudioSlider()
-  {
-    SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-    TabStop = true;
-    Cursor = Cursors.Hand;
-    AccessibleRole = AccessibleRole.Slider;
-  }
-
-  internal int Value
-  {
-    get => _value;
-    set
-    {
-      var next = Math.Clamp(value, Minimum, Maximum);
-      if (_value == next) return;
-      _value = next;
-      Invalidate();
-      AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
-      ValueChanged?.Invoke(this, EventArgs.Empty);
-    }
-  }
-
-  private float Inset => 10 * DeviceDpi / 96f;
-  private float TrackWidth => Math.Max(1, Width - 2 * Inset);
-  private int ValueAt(int x) => (int)Math.Round(Minimum + (Maximum - Minimum) * (x - Inset) / TrackWidth);
-
-  protected override void OnPaint(PaintEventArgs e)
-  {
-    base.OnPaint(e);
-    var scale = DeviceDpi / 96f;
-    var contrast = SystemInformation.HighContrast;
-    var accent = contrast ? SystemColors.Highlight : StudioTheme.Current.Accent;
-    var track = contrast ? SystemColors.GrayText : StudioTheme.Current.Edge;
-    var theme = StudioTheme.Current;
-    var knob = Enabled ? (contrast ? SystemColors.HighlightText : theme.OnAccent) : track;
-    var progress = Maximum > Minimum ? (Value - Minimum) / (float)(Maximum - Minimum) : 0;
-    var y = Height / 2f;
-    var x = Inset + TrackWidth * progress;
-    var g = e.Graphics;
-    g.SmoothingMode = SmoothingMode.AntiAlias;
-    g.PixelOffsetMode = PixelOffsetMode.Half;
-    using var rail = new Pen(track, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-    g.DrawLine(rail, Inset, y, Inset + TrackWidth, y);
-    if (Enabled && progress > 0)
-    {
-      using var fill = new Pen(accent, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-      g.DrawLine(fill, Inset, y, x, y);
-    }
-    var radius = (_dragging || _hovered ? 7 : 6) * scale;
-    using var face = new SolidBrush(knob);
-    using var edge = new Pen(Enabled ? accent : track, 1.4f * scale);
-    g.FillEllipse(face, x - radius, y - radius, 2 * radius, 2 * radius);
-    g.DrawEllipse(edge, x - radius, y - radius, 2 * radius, 2 * radius);
-    if (Focused && ShowFocusCues)
-      ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -1, -1), ForeColor, BackColor);
-  }
-
-  protected override void WndProc(ref Message m)
-  {
-    if (!SettingWheel.Forward(this, ref m)) base.WndProc(ref m);
-  }
-  protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
-  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
-  protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-
-  protected override void OnMouseDown(MouseEventArgs e)
-  {
-    base.OnMouseDown(e);
-    if (e.Button != MouseButtons.Left) return;
-    Focus();
-    _dragging = Capture = true;
-    Value = ValueAt(e.X);
-    Invalidate();
-  }
-
-  protected override void OnMouseMove(MouseEventArgs e)
-  {
-    base.OnMouseMove(e);
-    if (_dragging) Value = ValueAt(e.X);
-  }
-
-  protected override void OnMouseUp(MouseEventArgs e)
-  {
-    base.OnMouseUp(e);
-    if (!_dragging || e.Button != MouseButtons.Left) return;
-    Value = ValueAt(e.X);
-    Capture = false;
-  }
-
-  protected override void OnMouseCaptureChanged(EventArgs e)
-  {
-    base.OnMouseCaptureChanged(e);
-    if (!_dragging || Capture) return;
-    _dragging = false;
-    Invalidate();
-    ValueCommitted?.Invoke(this, EventArgs.Empty);
-  }
-
-  private static bool IsValueKey(Keys key) => key is Keys.Left or Keys.Right or Keys.Up or Keys.Down or
-    Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End;
-
-  protected override bool IsInputKey(Keys keyData) =>
-    IsValueKey(keyData & Keys.KeyCode) || base.IsInputKey(keyData);
-
-  protected override void OnKeyDown(KeyEventArgs e)
-  {
-    base.OnKeyDown(e);
-    if (!IsValueKey(e.KeyCode) || e.Alt || e.Control) return;
-    Value = e.KeyCode switch
-    {
-      Keys.Left or Keys.Down => Value - SmallChange,
-      Keys.Right or Keys.Up => Value + SmallChange,
-      Keys.PageDown => Value - LargeChange,
-      Keys.PageUp => Value + LargeChange,
-      Keys.Home => Minimum,
-      _ => Maximum,
-    };
-    e.Handled = true;
-  }
-
-  protected override void OnKeyUp(KeyEventArgs e)
-  {
-    base.OnKeyUp(e);
-    if (IsValueKey(e.KeyCode) && !e.Alt && !e.Control) ValueCommitted?.Invoke(this, EventArgs.Empty);
-  }
-
-  protected override AccessibleObject CreateAccessibilityInstance() => new SliderAccessibility(this);
-
-  private sealed class SliderAccessibility(StudioSlider slider) : ControlAccessibleObject(slider)
-  {
-    public override string? Value
-    {
-      get => slider.Value.ToString(System.Globalization.CultureInfo.CurrentCulture);
-      set
-      {
-        if (slider.Enabled && int.TryParse(value, out var requested))
-        {
-          slider.Value = requested;
-          slider.ValueCommitted?.Invoke(slider, EventArgs.Empty);
-        }
-      }
-    }
-  }
-}
-
 internal sealed class StudioChoice : Button
 {
   private readonly StudioMenu _menu = new();
   private int _index = -1;
   private bool _hovered;
+  private bool _pressed;
   private int? _dismissedOnPress;
   private bool _suppressMouseClick;
 
@@ -702,7 +807,29 @@ internal sealed class StudioChoice : Button
   {
     _suppressMouseClick = e.Button == MouseButtons.Left && _dismissedOnPress == GetMessageTime();
     _dismissedOnPress = null;
+    _pressed = e.Button == MouseButtons.Left;
     base.OnMouseDown(e);
+    Invalidate();
+  }
+
+  protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
+  protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+  protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+  protected override bool IsInputKey(Keys keyData) =>
+    (keyData & Keys.KeyCode) is Keys.Up or Keys.Down || base.IsInputKey(keyData);
+
+  protected override void OnKeyDown(KeyEventArgs e)
+  {
+    base.OnKeyDown(e);
+    if (!e.Alt && !e.Control && e.KeyCode is Keys.Up or Keys.Down)
+    {
+      if (!_menu.Visible) OnClick(EventArgs.Empty);
+      e.Handled = true;
+      e.SuppressKeyPress = true;
+    }
   }
 
   protected override void OnClick(EventArgs e)
@@ -774,9 +901,10 @@ internal sealed class StudioChoice : Button
     g.SmoothingMode = SmoothingMode.AntiAlias;
     g.PixelOffsetMode = PixelOffsetMode.Half;
     var box = new Rectangle(1, 1, Width - 3, Height - 3);
-    var radius = (int)Math.Min(box.Height, 26 * scale);
+    var radius = (int)Math.Min(box.Height, 16 * scale);
     using var path = ActionButton.Round(box, radius);
-    using var face = new SolidBrush(_hovered || _menu.Visible ? StudioTheme.Current.Hover : BackColor);
+    using var face = new SolidBrush(!Enabled ? StudioTheme.Current.Raised :
+      _pressed || _menu.Visible ? StudioTheme.Current.Selection : _hovered ? StudioTheme.Current.Hover : BackColor);
     var ink = Enabled ? ForeColor : StudioTheme.Current.Muted;
     using var rim = new Pen(Focused && ShowFocusCues ? StudioTheme.Current.Accent : StudioTheme.Current.Edge);
     g.FillPath(face, path);

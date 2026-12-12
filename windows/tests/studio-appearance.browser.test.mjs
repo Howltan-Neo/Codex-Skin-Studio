@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { applyToSession, isWallpaperPresentationChange, loadPayload, removeFromSession,
   setWallpaperPresentationOnSession } from "../scripts/injector.mjs";
 import {
-  applyStudioAction, finishStudioWorkspace, mountControls, readControlAction, readStudioPreferences, updateControls,
+  applyStudioAction, finishStudioCovers, finishStudioWorkspace, mountControls, readControlAction, readStudioPreferences, updateControls,
 } from "../scripts/studio-session.mjs";
 
 const browserPaths = [
@@ -1588,7 +1588,7 @@ try {
   const selectedTab = `${root}.querySelector('[role=tab][aria-selected=true]').textContent`;
   const workspaceHeaderOrder = `[...${root}.querySelector('.dock-content').children].slice(0, 3).map(node => node.className)`;
   assert.deepEqual(await evaluate(workspaceHeaderOrder), ["dock-heading", "studio-bar", "studio-tabs"]);
-  await checkPanelName("壁纸设置");
+  await checkPanelName("壁纸工作区");
   assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('[role=tab]')].map(tab => tab.textContent)`),
     ["播放", "外观", "收藏", "壁纸库"]);
   assert.equal(await evaluate(selectedTab), "播放");
@@ -1772,6 +1772,9 @@ try {
   await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
   assert.deepEqual(await evaluate(`(async () => {
     const image = ${root}.querySelector('.studio-current-cover');
+    const tab = ${root}.querySelector('#studio-tab-play');
+    const action = ${root}.querySelector('.studio-bar [data-playback]');
+    const top = tab.getBoundingClientRect().top, left = action.getBoundingClientRect().left;
     const bounds = [];
     image.hidden = false;
     for (const [width, height] of [[240, 135], [90, 160]]) {
@@ -1780,6 +1783,8 @@ try {
       image.src = canvas.toDataURL();
       await image.decode();
       const box = image.getBoundingClientRect();
+      if (Math.abs(top - tab.getBoundingClientRect().top) > 1 || Math.abs(left - action.getBoundingClientRect().left) > 1)
+        throw new Error("Loading a new cover moved the playback controls");
       bounds.push(Math.abs(box.width / box.height - width / height) < 0.03);
     }
     image.hidden = true;
@@ -2081,6 +2086,190 @@ try {
   await updateControls(session, { ...previewPreferences, codexUpdate: null });
   assert.equal(await evaluate("document.querySelector('[data-codex-skin-studio-update]')"), null,
     "The update notice is removed when no update is available");
+  // A busy settings bridge should preserve the final value of each control.
+  const settingsRoot = `document.querySelector('[data-codex-skin-studio]').shadowRoot`;
+  const controlChange = (kind, value, commit = true) => evaluate(`(() => {
+    const input = ${settingsRoot}.querySelector('[data-setting="${kind}"]');
+    input.value = '${value}';
+    input.dispatchEvent(new Event('input'));
+    if (${commit}) input.dispatchEvent(new Event('change'));
+  })()`);
+  await evaluate(`${settingsRoot}.querySelector('.trigger').click();
+    ${settingsRoot}.querySelector('[aria-label="外观菜单"] button').click()`);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting]').length`), 9);
+  await controlChange("set-reveal", 41);
+  assert.deepEqual(await readControlAction(session, 604), { action: { kind: "set-reveal", value: 41 } });
+  await updateControls(session, { ...previewPreferences, reveal: 7 }, true, null, 603);
+  assert.equal(await evaluate(`${settingsRoot}.querySelector('[data-setting="set-reveal"]').value`), "41",
+    "A late setting acknowledgement cannot roll back live input");
+  await controlChange("set-zoom", 110);
+  await controlChange("set-zoom", 126);
+  await controlChange("glass-blur", 8);
+  await controlChange("set-reveal", 73);
+  assert.deepEqual(await readControlAction(session), { action: null });
+  const queuedControls = `['set-reveal','set-zoom','glass-blur'].map(k =>
+    ${settingsRoot}.querySelector('[data-setting="' + k + '"]').value)`;
+  assert.deepEqual(await evaluate(queuedControls), ["73","126","8"]);
+  let preferencesNow = { ...previewPreferences, reveal: 41 };
+  for (const [kind, value, changes] of [
+    ["set-zoom", 126, { zoom: 126, framing: { x: .5, y: .5, zoom: 1.26, mode: "cover" } }],
+    ["glass-blur", 8, { glass: { enabled: true, blur: 8, sidebar: false, titlebar: false, gloss: 80 } }],
+    ["set-reveal", 73, { reveal: 73 }],
+  ]) {
+    await updateControls(session, preferencesNow, true, null, kind === "set-zoom" ? 604 : null);
+    assert.deepEqual(await readControlAction(session), { action: { kind, value } });
+    assert.deepEqual(await evaluate(queuedControls), ["73","126","8"], "A previous reply cannot overwrite newer input");
+    preferencesNow = { ...preferencesNow, ...changes };
+  }
+  await updateControls(session, preferencesNow, true);
+  assert.deepEqual(await readControlAction(session), { action: null });
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${settingsRoot};
+    const editor = root.querySelector('[data-setting="set-zoom"]').parentElement.querySelector('.value input');
+    editor.focus();
+    editor.value = '270';
+    editor.dispatchEvent(new Event('input'));
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return [root.querySelector('[data-setting="set-zoom"]').value, editor.value, root.querySelector('.settings').hidden];
+  })()`), ["126", "126", false], "Escape discards the numeric edit without closing preferences");
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await evaluate(`${settingsRoot}.querySelector('.trigger').click()`);
+  await command("Emulation.setDeviceMetricsOverride", { width: 1030, height: 824, deviceScaleFactor: 1.25, mobile: false });
+  await evaluate(`${dock}.click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "list" } });
+  const bigLibrary = Array.from({length: 5000}, (_,index) => ({
+    id: "big-" + index, title: "山与海 [ " + index + " ]", type: "scene", canApply: true, cover: false,
+  }));
+  await finishStudioWorkspace(session, { current: fixtureScene, items: bigLibrary, lists: [], imported: [], favoritePlaylist: favorites });
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.studio-tile').length`), 0, "No large offscreen collection at startup");
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-library').click()`);
+  const gridState = await evaluate(`(async () => {
+    const root = ${settingsRoot}, grid = root.querySelector('.studio-grid');
+    const before = [...grid.children];
+    const sleep = () => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    await sleep();
+    grid.scrollTop = 25000;
+    await sleep();
+    if (grid.querySelectorAll('.tile-hit[tabindex="0"]').length !== 1) throw new Error('Virtual tab stop was lost');
+    grid.scrollTop = 0;
+    await sleep();
+    const focusFirst = grid.querySelector('[data-id="big-0"] .tile-hit');
+    focusFirst.focus();
+    focusFirst.dispatchEvent(new KeyboardEvent('keydown', {key: 'End',bubbles:true}));
+    await sleep();
+    const target = root.activeElement?.closest('.studio-tile');
+    const bounds = grid.getBoundingClientRect();
+    return {
+      firstCount: before.length, lastCount: grid.childElementCount, reused: before.every(el => el.isConnected),
+      focused: target?.dataset.id, visible: target?.getBoundingClientRect().bottom <= bounds.bottom + 1,
+      scrolled: grid.scrollTop > 50000, overflow: root.querySelector('.studio-gallery').scrollHeight - root.querySelector('.studio-gallery').clientHeight,
+    };
+  })()`);
+  assert.ok(gridState.firstCount > 0 && gridState.firstCount <= 64, JSON.stringify(gridState));
+  assert.deepEqual(gridState, {firstCount: gridState.firstCount, lastCount: gridState.firstCount, reused: true,
+    focused: "big-4999", visible: true, scrolled: true, overflow: 0});
+  await evaluate(`${settingsRoot}.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'f', bubbles:true}))`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "favorite", id:"big-4999", enabled:true } });
+  await finishStudioWorkspace(session, { favoritePlaylist: {...favorites, wallpaperIds: ["big-4999"]} });
+  assert.equal(await evaluate(`${settingsRoot}.querySelector('[data-id="big-4999"] .save').getAttribute("aria-pressed")`), "true");
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${settingsRoot}, find = root.querySelector('input[type=search]');
+    const top = root.querySelector('.studio-grid').scrollTop;
+    root.querySelector('#studio-tab-favorites').click();
+    const visible = [...root.querySelectorAll('.studio-tile')].map(el => el.dataset.id);
+    root.querySelector('#studio-tab-library').click();
+    const restored = Math.abs(top-root.querySelector('.studio-grid').scrollTop)<1;
+    find.value = '海 [ 227 ]'; find.dispatchEvent(new Event('input'));
+    const found = root.querySelector('.studio-tile')?.dataset.id;
+    find.value = 'no such wallpaper'; find.dispatchEvent(new Event('input'));
+    const empty = !root.querySelector('.studio-empty').hidden;
+    root.querySelector('.studio-empty button').click();
+    return [visible, restored, found, empty, find.value];
+  })()`), [["big-4999"], true, "big-227", true, ""]);
+  assert.deepEqual(await evaluate(`(() => {
+    const root = ${settingsRoot}, grid = root.querySelector('.studio-grid');
+    const original = Array.from(grid.children);
+    const search = root.querySelector('input[type=search]');
+    const edit = query => { search.value = query; search.dispatchEvent(new Event('input')); };
+    edit('海 [ 22');
+    const filtered = grid.childElementCount;
+    edit('no match anywhere');
+    const empty = !grid.childElementCount && original.every(el => !el.querySelector('img[src]'));
+    edit('');
+    return { bounded: filtered <= original.length, empty, reused: original.every(el => el.parentNode === grid),
+      first: grid.firstElementChild?.dataset.id, singleTabStop: grid.querySelectorAll('.tile-hit[tabindex="0"]').length === 1 };
+  })()`), { bounded: true, empty: true, reused: true, first: "big-0", singleTabStop: true },
+    "Changing a filter reuses the thumbnail slots without growing the grid or retaining images");
+  await evaluate(`${dock}.click(); ${dock}.click()`);
+  const reopened = await readControlAction(session, 902);
+  assert.deepEqual(reopened.workspace, { operation: "list" });
+  await finishStudioWorkspace(session, { current: { title: "过期结果" } }, null, 901);
+  assert.equal(await evaluate(`${settingsRoot}.querySelector('.studio-bar').getAttribute('aria-busy')`), "true",
+    "An old reply cannot acknowledge the next view's pending request");
+  await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites,
+    items: [bigLibrary[0],bigLibrary[1]], lists: [], imported: [] }, null, 902);
+  assert.equal(await evaluate(`${settingsRoot}.querySelector('.studio-current strong').textContent`), fixtureScene.title);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 12,
+    "Reopening restores all framing and playback fields");
+  await evaluate(`${dock}.click()`);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting]').length`), 9);
+  // Saving an older draft must not overwrite an edit made in the desktop.
+  await evaluate(`${dock}.click()`);
+  assert.equal((await readControlAction(session)).workspace.operation, "list");
+  const dualList = { id: "paired", name: "海岸", wallpaperIds: ["big-0"], intervalMinutes: 19,
+    shuffle: false, editVersion: "b".repeat(32) };
+  await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites, selected: dualList.id,
+    items: bigLibrary.slice(0,2), lists: [dualList], imported: [] });
+  const saveDraft = `${settingsRoot}.querySelector('.studio-draft button[type="submit"]')`;
+  const draftInput = `${settingsRoot}.querySelector('.studio-draft input')`;
+  await evaluate(`(() => {
+    const root = ${settingsRoot};
+    root.querySelector('.studio-management [data-icon=edit]').click();
+    ${draftInput}.value = '工作区草稿';
+    root.querySelector('[data-id="big-1"] .tile-hit').click();
+    root.querySelector('#studio-tab-play').click();
+    root.querySelector('.studio-management button').click();
+  })()`);
+  assert.equal(await evaluate(`${draftInput}.value`), "工作区草稿");
+  await evaluate(`${saveDraft}.click()`);
+  const intendedSave = { operation: "save", id: dualList.id, name: "工作区草稿", ids: ["big-0", "big-1"],
+    minutes: 19, shuffle: false, editVersion: dualList.editVersion };
+  assert.deepEqual((await readControlAction(session)).workspace, intendedSave);
+  assert.equal(await evaluate(`${saveDraft}.disabled`), true);
+  await finishStudioWorkspace(session, null, "原列表已在别处更改或删除。");
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  await finishStudioWorkspace(session, { lists: [{ ...dualList, editVersion: "c".repeat(32) }] });
+  assert.deepEqual(await evaluate(`[${saveDraft}.textContent, ${draftInput}.value, ${saveDraft}.disabled]`),
+    ["另存列表", "工作区草稿", false]);
+  await evaluate(`${saveDraft}.click()`);
+  const { editVersion, ...copyFields } = intendedSave;
+  assert.deepEqual((await readControlAction(session)).workspace, { ...copyFields, id: "" });
+  await finishStudioWorkspace(session, { lists: [dualList], selected: dualList.id });
+  assert.equal(await evaluate(selectedTab), "播放");
+  await evaluate(`${dock}.click()`);
+  // A poster read and a user command must be independently serviceable.
+  await evaluate(`${dock}.click()`);
+  assert.equal((await readControlAction(session)).workspace.operation, "list");
+  const withPosters = bigLibrary.slice(0, 500).map(item => ({ ...item, cover: true }));
+  await finishStudioWorkspace(session, { current: fixtureScene, items: withPosters, lists: [], imported: [],
+    favoritePlaylist: favorites, rotating: false });
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-library').click()`);
+  let heldPosters;
+  for (let i = 0; i < 40 && !heldPosters; i++) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+    heldPosters = (await readControlAction(session))?.covers;
+  }
+  assert.ok(heldPosters?.operation === "covers" && heldPosters.ids.length > 0 && heldPosters.ids.length <= 10);
+  await evaluate(`${settingsRoot}.querySelector('[data-id="big-0"] .tile-hit').click()`);
+  assert.equal((await readControlAction(session)).workspace.id, "big-0", "Apply bypasses a stalled cover read");
+  await evaluate(`${settingsRoot}.querySelector('[data-id="big-1"] .save').click();${dock}.click()`);
+  await finishStudioWorkspace(session, { current: withPosters[0] });
+  assert.deepEqual((await readControlAction(session)).workspace,
+    {operation: "favorite", id: "big-1", enabled: true}, "Closing keeps a confirmed favorite");
+  await finishStudioWorkspace(session, { favoritePlaylist: { ...favorites, wallpaperIds: ["big-1"] } });
+  await finishStudioCovers(session, {});
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.studio-tile').length`), 0);
+  assert.equal((await readControlAction(session)).workspace, undefined, "A closed collection cannot request another batch");
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
   socket?.close();

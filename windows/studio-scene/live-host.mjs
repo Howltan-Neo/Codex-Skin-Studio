@@ -11,12 +11,17 @@ import { readScenePatch } from "./scene-audio-templates.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [sceneFile, output, renderWidth = "2560", renderHeight = "1440"] = process.argv.slice(2);
+// Inspector mode is opt-in for an owned child process. Frames travel on
+// its bounded stdout pipe. It never publishes a wallpaper, file or ticket.
+const inspector = process.argv[6] === "--inspect-scene" && process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1";
 const width = Number(renderWidth);
 const height = Number(renderHeight);
 if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2 ||
     width < 2 || width > 2560 || height < 2 || height > 2560 || width * height > 2560 * 1440) {
   throw Error("Invalid scene resolution");
 }
+if (inspector && (width > 1280 || height > 1280 || width * height > 1280 * 720))
+  throw Error("Invalid inspector resolution");
 if (!sceneFile || !output || !path.isAbsolute(sceneFile) || !path.isAbsolute(output) ||
     path.extname(sceneFile).toLowerCase() !== ".pkg" || path.relative(output, await realpath(output))) {
   throw Error("Invalid scene session paths");
@@ -91,7 +96,20 @@ async function publish(request, response, isPoster) {
       chunks.push(chunk);
     }
     const body = Buffer.concat(chunks);
-    if (isPoster) {
+    if (inspector) {
+      if (!isPoster || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
+          body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
+        response.writeHead(400).end(); return;
+      }
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(size);
+      // Waiting for the consumer prevents queuing old frames during a drag.
+      await new Promise((resolve, reject) => {
+        process.stdout.write(header);
+        process.stdout.write(body, error => error ? reject(error) : resolve());
+      });
+      first = false;
+    } else if (isPoster) {
       if (!first || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
           body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
         response.writeHead(400).end(); return;
@@ -174,7 +192,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     const routes = new Map([
-      [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
+      [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-width=${width} data-height=${height} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
       [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
       [token + "/engine.js", ["text/javascript", engineWithClock]],
     ]);
@@ -241,6 +259,7 @@ function close() {
 const watch = setInterval(() => {
   if (Date.now() - lastContact > (first ? 18000 : 6000)) close();
 }, 1000);
+if (inspector) process.stdout.once("error", close);
 child.once("error", close);
 child.once("exit", close);
 if (process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1") {

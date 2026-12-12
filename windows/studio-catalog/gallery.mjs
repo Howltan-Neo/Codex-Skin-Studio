@@ -1,12 +1,12 @@
 import { lstat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createCatalog } from './catalog.mjs';
+import { createCatalog, mapCatalogItems } from './catalog.mjs';
 
 const imageFormats = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const previewFormats = new Set([...imageFormats, '.gif', '.bmp', '.avif']);
 const videoFormats = new Set(['.mp4', '.webm']);
-const stillPreviewFormats = new Set([...imageFormats, '.gif']);
+const sceneFormats = new Set(['.pkg']);
 
 async function usableFile(file, formats, maxBytes) {
   if (!file || !formats.has(extname(file).toLowerCase())) return null;
@@ -20,8 +20,7 @@ export async function listNativeGallery(options) {
 }
 
 async function buildGallery(catalog) {
-  const items = [];
-  for (const item of catalog.snapshot()) {
+  return mapCatalogItems(catalog.snapshot(), async (item) => {
     const local = catalog.resolveLocal(item.id);
     const mainImage = (item.type === 'picture' || item.type === 'slideshow')
       ? await usableFile(local.main ?? local.slides[0], imageFormats, 10 * 1024 * 1024) : null;
@@ -30,13 +29,14 @@ async function buildGallery(catalog) {
     const videoPath = await usableFile(item.type === 'video' ? local.main : local.embeddedVideo,
       videoFormats, (workshopVideo ? 256 : 128) * 1024 * 1024);
     const scenePath = item.type === 'scene'
-      ? await usableFile(local.main, new Set(['.pkg']), 128 * 1024 * 1024) : null;
-    const still = mainImage ?? await usableFile(cover, stillPreviewFormats, 10 * 1024 * 1024);
+      ? await usableFile(local.main, sceneFormats, 128 * 1024 * 1024) : null;
+    // cover already passed the same file, link and size checks above.
+    const still = mainImage ?? (cover && imageFormats.has(extname(cover).toLowerCase()) ? cover : null);
     const applyPath = item.type === 'application' ? null : videoPath ?? still;
     const applyMode = !applyPath ? null : videoPath ? (workshopVideo ? 'reference' : 'video')
       : item.type === 'picture' && mainImage ? 'image' : extname(applyPath).toLowerCase() === '.gif' ? 'animated-preview' : 'preview';
     // These paths are for the native manager's own process. The public catalog CLI stays path-free.
-    items.push({
+    return {
       id: item.id,
       title: String(item.title || 'Wallpaper Engine').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120),
       type: item.type,
@@ -47,9 +47,8 @@ async function buildGallery(catalog) {
       applyPath,
       applyMode,
       scenePath,
-    });
-  }
-  return items;
+    };
+  });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

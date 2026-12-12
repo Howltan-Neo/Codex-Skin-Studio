@@ -96,6 +96,7 @@ internal sealed record WallpaperEngineGalleryItem(
     "scene" => "场景",
     "web" => "网页",
     "slideshow" => "幻灯片",
+    "empty" => "无壁纸",
     "application" => "应用程序",
     _ => "图片",
   };
@@ -104,6 +105,12 @@ internal sealed record WallpaperEngineGalleryItem(
 internal sealed record WallpaperPlaylist(string Id, string Name, string[] WallpaperIds, int IntervalMinutes, bool Shuffle)
 {
   internal const string FavoritesId = "studio-favorites";
+
+  // An edit is tied to one immutable snapshot, including when a record is
+  // replaced using "with". Do not serialize this transient token to settings.
+  private sealed class Stamp { public string Value { get; } = Guid.NewGuid().ToString("N"); }
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WallpaperPlaylist, Stamp> Versions = new();
+  internal string EditVersion => Versions.GetValue(this, static _ => new Stamp()).Value;
 
   public override string ToString() => $"{Name} · {WallpaperIds.Length} 张";
 }
@@ -119,8 +126,16 @@ internal sealed record DreamSkinStatus(
   WallpaperKind? MediaKind,
   int RevealPercent,
   int? PanelTransparencyPercent = null,
-  string? FramingIdentity = null)
+  string? FramingIdentity = null,
+  string? ActiveThemeId = null)
 {
+  // Compare the media, not the display name. A playlist may contain different
+  // wallpapers with identical titles. Saved themes can share their source file.
+  public bool HasSameWallpaper(DreamSkinStatus other) =>
+    (ActiveThemeId is not null || MediaPath is not null || FramingIdentity is not null) &&
+    ActiveThemeId == other.ActiveThemeId && FramingIdentity == other.FramingIdentity &&
+    string.Equals(MediaPath, other.MediaPath, StringComparison.OrdinalIgnoreCase);
+
   public string Summary => Paused
     ? CodexRunning
       ? "Codex 已打开 · 壁纸已暂停"
@@ -146,6 +161,13 @@ internal sealed class AppSettings
   public string WallpaperSourcePath { get; set; } = string.Empty;
   public bool StartWithWindows { get; set; }
   public int InterfaceTheme { get; set; }
+  public int GalleryDensity { get; set; }
+  public int GalleryView { get; set; }
+  public bool ApplyOnClick { get; set; }
+  public int PreviewWidth { get; set; }
+  public bool CompactNavigation { get; set; }
+  public int WindowWidth { get; set; }
+  public int WindowHeight { get; set; }
   public List<WallpaperEngineReference> WallpaperEngineImports { get; set; } = new();
   public List<WallpaperPlaylist> WallpaperPlaylists { get; set; } = new();
   public WallpaperPlaylist? FavoriteWallpapers { get; set; }

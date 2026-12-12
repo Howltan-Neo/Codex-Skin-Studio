@@ -15,12 +15,12 @@ internal sealed partial class MainForm
 
   private void ConfigureReleaseButton(TableLayoutPanel toolbar)
   {
-    toolbar.ColumnCount = 5;
-    toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 188));
+    toolbar.ColumnCount = 4;
+    toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 101));
     _releaseButton.Dock = DockStyle.Fill;
     _releaseButton.Margin = new Padding(2);
     _releaseButton.Click += (_, _) => ShowReleaseWindow();
-    toolbar.Controls.Add(_releaseButton, 4, 0);
+    toolbar.Controls.Add(_releaseButton, 3, 0);
     PaintReleaseButton();
   }
 
@@ -28,9 +28,10 @@ internal sealed partial class MainForm
   {
     var current = StudioUpdateInstaller.Current;
     var latest = _availableRelease?.Version;
-    var caption = _installingRelease ? "正在安装…" : latest != null ? $"更新至 v{latest}" : $"v{current}  检查更新";
+    var caption = _installingRelease ? "正在安装…" : latest != null ? $"更新至 v{latest}" : $"v{current}";
     _releaseButton.Glyph = latest != null ? ActionGlyph.Download : ActionGlyph.Refresh;
     ConfigureButton(_releaseButton, caption, latest != null);
+    if (latest is null) { _releaseButton.BackColor = Canvas; _releaseButton.ForeColor = TextMuted; }
     _releaseButton.AccessibleName = latest == null ? $"Studio 当前版本 {current}，检查更新"
       : $"Studio 当前版本 {current}，可更新至 {latest}";
     _releaseButton.AccessibleDescription = _installingRelease ? "正在打开安装程序" : "查看版本信息和更新说明";

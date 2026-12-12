@@ -9,6 +9,7 @@ namespace CodexDreamSkin.Manager;
 internal sealed class WallpaperWorkspace : IDisposable
 {
   private const string PipeName = "CodexSkinStudio.Workspace.v1";
+  private const string CoverPipeName = "CodexSkinStudio.Covers.v1";
   private const string HintPipeName = "CodexSkinStudio.Hint.v1";
   private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
   private readonly DreamSkinService _service;
@@ -19,8 +20,12 @@ internal sealed class WallpaperWorkspace : IDisposable
   private readonly Func<bool> _canExitForUninstall;
   private readonly Func<bool> _exitForUninstall;
   private readonly CancellationTokenSource _lifetime;
-  private WallpaperEngineLibrary _library = new([], []);
-  private DateTime _loaded;
+  private WallpaperPlaylist[] _imported = [];
+  private IReadOnlyList<WallpaperEngineGalleryItem>? _coverInventory;
+  private readonly Queue<string> _coverOrder = new();
+  private int _coverChars;
+  private long _coverGeneration;
+  private const int CoverBudget = 4 * 1024 * 1024; // UTF-16 text, 8 MiB
   private readonly Dictionary<string, string> _covers = new();
   private (string Id, string Data)? _currentCover;
   private bool _busy;
@@ -36,7 +41,8 @@ internal sealed class WallpaperWorkspace : IDisposable
     _canExitForUninstall = canExitForUninstall;
     _exitForUninstall = exitForUninstall;
     _lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-    _ = ListenAsync(_lifetime.Token);
+    _ = ListenAsync(_lifetime.Token, coversOnly: false);
+    _ = ListenAsync(_lifetime.Token, coversOnly: true);
     _ = ListenForHintsAsync(_lifetime.Token);
   }
 
@@ -66,22 +72,25 @@ internal sealed class WallpaperWorkspace : IDisposable
       }
       catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
       catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException
-          or JsonException or InvalidOperationException or KeyNotFoundException) { }
+          or JsonException or InvalidOperationException or KeyNotFoundException)
+      { }
     }
   }
 
-  private async Task ListenAsync(CancellationToken lifetime)
+  // A slow shell thumbnail must not occupy the command pipe. This second
+  // current-user-only listener accepts only the bounded read operation.
+  private async Task ListenAsync(CancellationToken lifetime, bool coversOnly)
   {
     while (!lifetime.IsCancellationRequested)
     {
       try
       {
-        await using var pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1,
+        await using var pipe = new NamedPipeServerStream(coversOnly ? CoverPipeName : PipeName, PipeDirection.InOut, 1,
           PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await pipe.WaitForConnectionAsync(lifetime).ConfigureAwait(false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
-        await ReplyAsync(pipe, timeout.Token).ConfigureAwait(false);
+        await ReplyAsync(pipe, coversOnly, timeout.Token).ConfigureAwait(false);
       }
       catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
       catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException)
@@ -92,7 +101,7 @@ internal sealed class WallpaperWorkspace : IDisposable
     }
   }
 
-  private async Task ReplyAsync(NamedPipeServerStream pipe, CancellationToken token)
+  private async Task ReplyAsync(NamedPipeServerStream pipe, bool coversOnly, CancellationToken token)
   {
     var prefix = new byte[4];
     await pipe.ReadExactlyAsync(prefix, token).ConfigureAwait(false);
@@ -106,6 +115,7 @@ internal sealed class WallpaperWorkspace : IDisposable
     {
       using var document = JsonDocument.Parse(request, new JsonDocumentOptions { MaxDepth = 8 });
       operation = ReadString(document.RootElement, "operation", 20);
+      if (coversOnly && operation != "covers") throw new WorkspaceError("此通道仅支持读取封面。");
       if (operation == "exit-for-uninstall")
       {
         await ReplyToExitAsync(pipe, document.RootElement, token).ConfigureAwait(false);
@@ -181,16 +191,22 @@ internal sealed class WallpaperWorkspace : IDisposable
     }
     if (operation is "list" or "refresh")
     {
-      if (operation == "refresh" || DateTime.UtcNow - _loaded > TimeSpan.FromMinutes(3))
+      var library = operation == "refresh" ? null : _rotation.RecentLibrary;
+      library ??= await _rotation.LoadLibraryAsync(token, refresh: operation == "refresh");
+      if (!ReferenceEquals(_coverInventory, _rotation.Inventory) ||
+          !ReferenceEquals(_imported, library.Playlists) || operation == "refresh")
       {
-        _library = await _rotation.LoadLibraryAsync(token);
+        _coverInventory = _rotation.Inventory;
+        _imported = library.Playlists;
+        _coverGeneration++;
         _covers.Clear();
+        _coverOrder.Clear();
+        _coverChars = 0;
         _currentCover = null;
-        _loaded = DateTime.UtcNow;
       }
-      return Snapshot(includeLibrary: true);
+      return await SnapshotAsync(token, includeLibrary: true);
     }
-    if (operation == "status") return Snapshot();
+    if (operation == "status") return await SnapshotAsync(token);
     if (operation == "covers") return await LoadCoversAsync(request, token);
     if (operation == "workshop")
     {
@@ -210,22 +226,18 @@ internal sealed class WallpaperWorkspace : IDisposable
           if (await _rotation.ApplyAsync(item, token) is null) throw new WorkspaceError("正在准备另一张壁纸。");
           break;
         case "next":
-          if (await _rotation.NextAsync() is null) throw new WorkspaceError("选中的列表中没有可切换的壁纸。");
+          if (await _rotation.NextAsync(cancellationToken: token) is null) throw new WorkspaceError("选中的列表中没有可切换的壁纸。");
           break;
         case "next-active":
-          if (await _rotation.NextAsync(favorites: _rotation.FavoriteEnabled) is null)
+          if (await _rotation.NextAsync(active: true, cancellationToken: token) is null)
             throw new WorkspaceError("没有找到可切换的下一张壁纸。");
           break;
         case "favorite-next":
-          if (await _rotation.NextAsync(favorites: true) is null)
+          if (await _rotation.NextAsync(favorites: true, cancellationToken: token) is null)
             throw new WorkspaceError("收藏中没有其他可切换的壁纸。");
           break;
         case "clear":
-          var activeTitle = _service.GetStatus().ActiveTheme;
-          if (!string.IsNullOrWhiteSpace(activeTitle) && activeTitle != "无壁纸")
-            await _service.ClearWallpaperAsync(token);
-          _rotation.ClearCurrent();
-          _rotation.StopRotation();
+          await _rotation.ClearWallpaperAsync(token, onlyIfActive: true);
           break;
         case "select":
           var selected = ReadString(request, "id", 80);
@@ -257,7 +269,7 @@ internal sealed class WallpaperWorkspace : IDisposable
           break;
         case "import":
           var importId = ReadString(request, "id", 80);
-          var playlist = _library.Playlists.FirstOrDefault(entry => entry.Id == importId)
+          var playlist = _imported.FirstOrDefault(entry => entry.Id == importId)
             ?? throw new WorkspaceError("找不到这个 Wallpaper Engine 播放列表。");
           _rotation.SavePlaylist(playlist);
           break;
@@ -269,7 +281,7 @@ internal sealed class WallpaperWorkspace : IDisposable
         default:
           throw new WorkspaceError("未知的壁纸操作。");
       }
-      return Snapshot();
+      return await SnapshotAsync(token);
     }
     finally { _busy = false; }
   }
@@ -279,9 +291,14 @@ internal sealed class WallpaperWorkspace : IDisposable
     var name = ReadString(request, "name", 80).Trim();
     var id = ReadString(request, "id", 80);
     var minutes = request.GetProperty("minutes").GetInt32();
-    if (name.Length == 0 || minutes is < 1 or > 1440 ||
-      (id.Length > 0 && id != WallpaperPlaylist.FavoritesId && !_rotation.Lists.Any(list => list.Id == id)))
-      throw new WorkspaceError("请检查列表名称与间隔。");
+    if (name.Length == 0 || minutes is < 1 or > 1440) throw new WorkspaceError("请检查列表名称与间隔。");
+    if (id.Length > 0 && id != WallpaperPlaylist.FavoritesId)
+    {
+      var original = _rotation.Lists.FirstOrDefault(list => list.Id == id);
+      if (original is null || (request.TryGetProperty("editVersion", out _) &&
+          ReadString(request, "editVersion", 32) != original.EditVersion))
+        throw new WorkspaceError("原列表已在别处更改或删除。草稿仍在，可另存为新列表。");
+    }
     if (id == WallpaperPlaylist.FavoritesId)
     {
       _rotation.SavePlaylist(_rotation.Favorites with { IntervalMinutes = minutes, Shuffle = request.GetProperty("shuffle").GetBoolean() });
@@ -294,48 +311,71 @@ internal sealed class WallpaperWorkspace : IDisposable
       minutes, request.GetProperty("shuffle").GetBoolean()));
   }
 
-  private object Snapshot(bool includeLibrary = false)
+  private async Task<object> SnapshotAsync(CancellationToken token, bool includeLibrary = false)
   {
-    var status = _service.GetStatus();
+    var status = await Task.Run(_service.GetStatus, token);
+    token.ThrowIfCancellationRequested();
     var active = _rotation.ResolveCurrent(status);
     var mode = active?.ApplyMode;
     return new
     {
-      current = new { id = active?.Id, title = status.ActiveTheme, type = active?.TypeLabel, mode,
+      current = new
+      {
+        id = active?.Id,
+        title = status.ActiveTheme,
+        type = active?.TypeLabel,
+        mode,
         cover = active?.PreviewPath is not null || active is { Type: "video" or "picture", ApplyPath: not null },
         canFavorite = active?.CanApply == true,
-        favorite = _rotation.IsFavorite(active?.Id) },
+        favorite = _rotation.IsFavorite(active?.Id)
+      },
       favoriteListId = WallpaperPlaylist.FavoritesId,
       favoritePlaylist = _rotation.Favorites,
       favoriteRotating = _rotation.FavoriteEnabled,
-      lists = _rotation.Lists,
-      imported = includeLibrary ? _library.Playlists.Select(list => new { list.Id, list.Name }) : null,
+      lists = _rotation.Lists.Select(list => new
+      {
+        list.Id, list.Name, list.WallpaperIds, list.IntervalMinutes, list.Shuffle, list.EditVersion,
+      }).ToArray(),
+      imported = includeLibrary ? _imported.Select(list => new { list.Id, list.Name }) : null,
       selected = _rotation.SelectedPlaylist?.Id,
       rotating = _rotation.StandardEnabled,
       standardMinutes = _rotation.StandardMinutes,
       standardShuffle = _rotation.StandardShuffle,
       canRotateStandard = _rotation.CanRotateStandard,
       items = includeLibrary ? _rotation.Inventory.Take(5000).Select(item => new
-        { item.Id, item.Title, item.Type, item.Source, item.Rating, item.CanApply,
-          cover = item.PreviewPath is not null, live = item.ScenePath is not null, item.ApplyMode }) : null,
+      {
+        item.Id,
+        item.Title,
+        item.Type,
+        item.Source,
+        item.Rating,
+        item.CanApply,
+        cover = item.PreviewPath is not null,
+        live = item.ScenePath is not null,
+        item.ApplyMode
+      }) : null,
     };
   }
 
   private async Task<object> LoadCoversAsync(JsonElement request, CancellationToken token)
   {
     var result = new Dictionary<string, string>();
+    var generation = _coverGeneration;
     var ids = ReadIds(request, 10).Distinct().ToArray();
     var currentId = request.TryGetProperty("currentId", out _) ? ReadString(request, "currentId", 64) : null;
-    var status = currentId is not null && ids.Contains(currentId) ? _service.GetStatus() : null;
+    var status = currentId is not null && ids.Contains(currentId) ? await Task.Run(_service.GetStatus, token) : null;
     var active = status is not null ? _rotation.ResolveCurrent(status) : null;
     foreach (var id in ids)
     {
+      token.ThrowIfCancellationRequested();
+      if (generation != _coverGeneration) return new Dictionary<string, string>();
       if (active is not null && active.Id == id && id == currentId)
       {
         if (_currentCover is not { } cached || cached.Id != id)
         {
-          var image = status is not null ? _service.GetActivePreviewImage(status) : null;
-          cached = (id, await Task.Run(() => LoadCurrentCover(active, image), token));
+          cached = (id, await Task.Run(() =>
+            LoadCurrentCover(active, status is not null ? _service.GetActivePreviewImage(status) : null), token));
+          if (generation != _coverGeneration) return new Dictionary<string, string>();
           _currentCover = cached;
         }
         if (cached.Data.Length > 0) result[id] = cached.Data;
@@ -350,8 +390,20 @@ internal sealed class WallpaperWorkspace : IDisposable
           using var cover = WallpaperEngineDialog.LoadCover(item, new Size(236, 152));
           return EncodeCover(cover);
         }, token);
-        if (_covers.Count >= 512) _covers.Remove(_covers.Keys.First());
-        _covers[id] = data;
+        if (generation != _coverGeneration) return new Dictionary<string, string>();
+        // An older manager client can simultaneously request this ID on the command pipe.
+        if (_covers.TryGetValue(id, out var alreadyLoaded))
+        {
+          if (alreadyLoaded.Length > 0) result[id] = alreadyLoaded;
+          continue;
+        }
+        while (_coverOrder.Count > 0 && (_covers.Count >= 256 || _coverChars + data.Length > CoverBudget))
+        {
+          if (_covers.Remove(_coverOrder.Dequeue(), out var old)) _coverChars -= old.Length;
+        }
+        _covers.Add(id, data);
+        _coverOrder.Enqueue(id);
+        _coverChars += data.Length;
       }
       if (data.Length > 0) result[id] = data;
     }

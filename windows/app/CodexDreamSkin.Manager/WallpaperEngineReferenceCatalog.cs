@@ -121,6 +121,36 @@ internal static class WallpaperEngineReferenceCatalog
     }
   }
 
+  // Match the engine's existing 1080p proxy without enumerating the cache or
+  // transcoding while browsing. A missing or changed original never resolves.
+  internal static string? FindPreviewProxy(string stateRoot, WallpaperEngineGalleryItem item, string original)
+  {
+    if (item is not { ApplyMode: "reference", Source: "workshop" }) return null;
+    try
+    {
+      var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.ProjectDirectory));
+      var workshop = Path.GetFileName(directory);
+      if (workshop.Length is 0 or > 20 || !workshop.All(char.IsAsciiDigit) ||
+          Path.GetDirectoryName(directory)?.EndsWith(WorkshopContentSuffix, StringComparison.OrdinalIgnoreCase) != true ||
+          !IsInside(directory, original)) return null;
+      var source = new FileInfo(original);
+      if (!source.Exists || source.Length is <= 0 or > MaxWorkshopVideoBytes ||
+          (source.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+      var name = FormattableString.Invariant($"{workshop}-{source.Length}-{source.LastWriteTimeUtc.Ticks}-1080p.mp4");
+      var cache = Path.Combine(stateRoot, "media-cache");
+      var path = GetBoundedFile(cache, Path.Combine(cache, name), 128 * 1024 * 1024);
+      if (path is null) return null;
+      using var stream = File.OpenRead(path);
+      Span<byte> header = stackalloc byte[12];
+      stream.ReadExactly(header);
+      return header[4..8].SequenceEqual("ftyp"u8) ? path : null;
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+      return null;
+    }
+  }
+
   public static IReadOnlyList<string> GetVideoCoverPaths(WallpaperItem item)
   {
     if (item.Kind != WallpaperKind.Video || item.Source != WallpaperSource.WallpaperEngine ||
