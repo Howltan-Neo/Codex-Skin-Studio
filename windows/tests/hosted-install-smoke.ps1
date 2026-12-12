@@ -54,8 +54,8 @@ if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue
 $state = Split-Path $engine -Parent
 if ($hostPackage -and !$Fresh) {
   $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
-  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.3/CodexSkinStudio-Setup-v1.9.3.exe' -OutFile $previous
-  if ((Get-FileHash $previous).Hash -ne 'd7042b85fec2d1f42ddabc22b0c422b2cf10ee049a788de4ed7d5a5c2a606f87') { throw 'Prior release checksum mismatch.' }
+  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.4/CodexSkinStudio-Setup-v1.9.4.exe' -OutFile $previous
+  if ((Get-FileHash $previous).Hash -ne '101e527ccb2dea7784c502ec4bbdd6ea13798106a36bc1004412532664bfee8a') { throw 'Prior release checksum mismatch.' }
   if ((Invoke-SmokeProcess $previous @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"")) -ne 0) { throw 'Prior public release did not install.' }
   $state = Split-Path $engine -Parent
   Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') 'public-installed'
@@ -72,7 +72,7 @@ if ($hostPackage -and !$Fresh) {
   Copy-Item (Split-Path $active -Parent) $saved -Recurse
   $savedTheme = Join-Path $saved 'theme.json'
   $archived = Get-ChildItem (Join-Path $state 'images') -File | Select-Object -First 1
-  $oldNode = Join-Path $state 'manager-runtime/1.9.3/node/node.exe'
+  $oldNode = Join-Path $state 'manager-runtime/1.9.4/node/node.exe'
   [void][IO.Directory]::CreateDirectory((Split-Path $oldNode -Parent))
   Copy-Item (Join-Path $engine 'runtime/node/node.exe') $oldNode -Force
   if (!$archived) { throw 'Expected installed image.' }
@@ -89,7 +89,8 @@ try {
     New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Program $program | Out-Null
   }
   $task = if ($Fresh) { '!startup' } else { 'startup' }
-  $installResult = Invoke-SmokeProcess $setup.FullName @("/MERGETASKS=$task",'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+  $updateMode = if ($Fresh) { '/STUDIOUPDATE=0' } else { '/STUDIOUPDATE=1' }
+  $installResult = Invoke-SmokeProcess $setup.FullName @($updateMode,"/MERGETASKS=$task",'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
 } finally {
   Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
@@ -99,7 +100,7 @@ if (-not $hostPackage) {
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
-if (!$Fresh) { Write-Host 'PASS: prior public v1.9.3 to candidate retained manager settings and active theme.' }
+if (!$Fresh) { Write-Host 'PASS: prior public v1.9.4 to candidate retained manager settings and active theme.' }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
@@ -113,6 +114,21 @@ if (!$Fresh) {
 }
 if ((Get-Content (Join-Path $engine 'VERSION') -Raw).Trim() -cne $env:PRODUCT_VERSION -or
     (Get-Item $manager).VersionInfo.ProductVersion.Split('+')[0] -cne $env:PRODUCT_VERSION) { throw 'Installed version mismatch.' }
+if (!$Fresh) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(45)
+  do {
+    Start-Sleep -Milliseconds 300
+    $reopened = Get-Process CodexSkinStudioManager -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -eq $manager -and $_.MainWindowTitle -eq 'Codex Skin Studio' } | Select-Object -First 1
+  } until ($reopened -or [DateTime]::UtcNow -ge $deadline)
+  if (!$reopened) { throw 'The in-app update did not reopen the new manager.' }
+  Start-Sleep -Seconds 3
+  if ((Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$($reopened.Id)")) -ne 0 -or
+      !$reopened.WaitForExit(15000)) { throw 'Updated manager did not respond to maintenance request.' }
+  Write-Host 'PASS: silent Studio update reopened the installed manager and accepted a graceful exit.'
+} elseif (Get-Process CodexSkinStudioManager -ErrorAction SilentlyContinue | Where-Object Path -eq $manager) {
+  throw 'An ordinary silent install unexpectedly reopened Studio.'
+}
 function Measure-StudioFiles {
   $owned = @(Get-ChildItem -LiteralPath $app,$state -File -Recurse)
   $nodes = @($owned | Where-Object Name -eq 'node.exe')
@@ -126,6 +142,7 @@ function Measure-StudioFiles {
   Write-Host ("STUDIO_FILES " + (@{ setupBytes=$setup.Length; installedBytes=$bytes; nodeBytes=$nodes[0].Length; themeManagerBytes=$themeworkers[0].Length; managerBytes=(Get-Item $manager).Length } | ConvertTo-Json -Compress))
 }
 Measure-StudioFiles
+if ((Invoke-SmokeProcess $manager @('--check-update-installation')) -ne 0) { throw 'Studio cannot verify its own update target.' }
 if ((Invoke-SmokeProcess $manager @('--self-test')) -ne 0) { throw 'Installed manager self-test failed.' }
 Measure-Tray $manager 'shared-runtime'
 $repairFile = Join-Path $engine 'assets/theme-preferences.mjs'

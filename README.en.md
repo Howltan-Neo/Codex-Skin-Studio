@@ -4,10 +4,10 @@
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.4"><img alt="v1.9.4 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.4/CodexSkinStudio-Setup-v1.9.4.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.5"><img alt="v1.9.5 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
-**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.4/CodexSkinStudio-Setup-v1.9.4.exe)**　·　[📖 Install guide](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
+**[⬇ Download the Windows installer](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe)**　·　[📖 Install guide](docs/install-windows.md)　·　[⚡ Install with an agent](#install-with-an-agent)　·　[简体中文](README.md)
 
 [🎛️ Glass controls](#adjust-glass)　·　[🖼️ Studio](#studio-gallery)　·　[🎯 First wallpaper](#your-first-wallpaper)　·　[📷 Feature gallery](docs/showcase/README.md)　·　[☕ Support](#support)
 
@@ -62,7 +62,7 @@ The screenshot shows a user's downloaded Workshop collection. The installer incl
 
 ## Install with an agent
 
-Under **Assets** on the download page, select `CodexSkinStudio-Setup-v1.9.4.exe`. Run Setup, choose a writable folder and double-click **Codex Skin Studio** on your desktop. If you prefer assisted installation, copy the following into an agent with local Windows access.
+Under **Assets** on the download page, select `CodexSkinStudio-Setup-v1.9.5.exe`. Run Setup, choose a writable folder and double-click **Codex Skin Studio** on your desktop. If you prefer assisted installation, copy the following into an agent with local Windows access.
 
 ```text
 Install Codex Skin Studio on my Windows PC from https://github.com/Howltan-Neo/Codex-Skin-Studio.
@@ -92,7 +92,7 @@ Launch the desktop shortcut, then report the version, path and result. Keep my a
 
 The manager supports stills, GIFs, compatible MP4/WebM files and compatible Wallpaper Engine scenes. Live scenes require Chrome or Edge. Web or slideshow items can use their preview image. Scene-author scripts and scene audio are disabled. Steam and Wallpaper Engine manage the original files.
 
-**Studio and official Codex update separately.** To upgrade Studio, run the new installer: before installation it detects and pauses the identity-verified Studio background component, then attempts to restore the skin after installation or rollback only if the original managed Codex window is still online. It does not exit Codex or resume a skin that was already paused. Install official Codex updates from Codex's own entry. If Studio's anonymous Releases API check is rate-limited, it reads version tags from the same repository's public Releases page. The two products use separate version numbers.
+**Studio and official Codex update separately.** The Windows installed manager shows the Studio version in its top bar. Click it to check for updates; Studio also checks quietly at startup and periodically while running. Review the notes and choose **One-click update** to proceed. Download progress is shown, and the download can be canceled. The installer runs only after SHA-256 verification, then uses the existing install directory and launch options; Studio reopens after a successful update. Checks never install on their own. Versions 1.9.4 and earlier require one manual upgrade by installing 1.9.5 Setup over the existing folder; uninstalling first is not required. Independently built copies point to the Releases page. Official Codex updates still use Codex's own entry.
 
 ## Build from source
 
@@ -120,11 +120,11 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 
 ## 📊 Project activity
 
-**Stars** count people who starred the repository. **Setup downloads** count downloads of the v1.9.4 Windows installer. A person can download it more than once.
+**Stars** count people who starred the repository. **Setup downloads** count downloads of the v1.9.5 Windows installer. A person can download it more than once.
 
 <p>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.4"><img alt="v1.9.4 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.4/CodexSkinStudio-Setup-v1.9.4.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v1.9.5"><img alt="v1.9.5 Windows installer downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v1.9.5/CodexSkinStudio-Setup-v1.9.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=Setup%20downloads&amp;color=21675C"></a>
 </p>
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">

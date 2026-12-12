@@ -29,6 +29,7 @@ internal enum ActionGlyph
   Search,
   Next,
   Refresh,
+  Download,
   List,
   Heart,
   HeartFilled,
@@ -409,6 +410,11 @@ internal sealed class ActionButton : Button
       case ActionGlyph.Next:
         Line(new(4, 5), new(10, 9), new(4, 13));
         Line(new(14, 5), new(14, 13));
+        break;
+      case ActionGlyph.Download:
+        Line(new(9, 2.3f), new(9, 11.5f));
+        Line(new(5.5f, 8), new(9, 11.5f), new(12.5f, 8));
+        Line(new(3, 12), new(3, 15), new(15, 15), new(15, 12));
         break;
       case ActionGlyph.Refresh:
         graphics.DrawArc(pen, 3, 3, 12, 12, 201, 131);

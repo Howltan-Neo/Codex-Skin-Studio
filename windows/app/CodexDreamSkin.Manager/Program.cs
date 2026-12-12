@@ -20,6 +20,17 @@ internal static class Program
     Application.EnableVisualStyles();
     Application.SetCompatibleTextRenderingDefault(false);
 
+    // A read-only check for installed builds. Staged packages do not yet have an uninstall record.
+    if (args.Length == 1 && args[0] == "--check-update-installation")
+    {
+      try
+      {
+        _ = StudioUpdateInstaller.InstallRoot();
+        return AutoStartManager.TryReadEnabled(out _) ? 0 : 1;
+      }
+      catch { return 1; }
+    }
+
     if (args.Length == 2 && args[0] == "--exit-for-uninstall")
     {
       return int.TryParse(args[1], out var targetPid) && targetPid > 0 &&

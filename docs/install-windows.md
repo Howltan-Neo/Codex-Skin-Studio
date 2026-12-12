@@ -29,10 +29,11 @@
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **更新 Skin Studio** 时先保存工作，再从本项目发布页下载新版安装包并运行。安装程序会检测并暂停身份已验证的 Studio 后台，避免运行引擎占用造成安装失败。安装结束或回滚后，仅在原受管 Codex 窗口仍在线时尝试恢复；不会退出 Codex，也不会唤醒已暂停的皮肤。现有图库和设置会保留。
+- **首次升级到 1.9.5**：1.9.4 及更早的安装版没有应用内更新入口。下载 1.9.5 Windows Setup，在原安装目录直接覆盖安装即可，无需先卸载；现有图库和设置会保留。
+- **之后更新 Skin Studio**：Windows 安装版管理器顶栏右侧显示版本号。点击可检查更新；程序启动和运行中也会定期静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。下载有进度显示，可在下载期间取消；安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **更新官方 Codex** 是另一流程，仍从 Codex 原有入口检查并安装。Studio 1.9.4 的后台暂停逻辑只用于升级 Skin Studio 安装包。
-- **Studio 版本检查**遇到匿名 GitHub Releases API 限流时，会改从同一仓库公开 Releases 页面读取版本标签。Skin Studio 与官方 Codex 使用各自的版本号。
+- **Studio 与官方 Codex 分开更新**：本节的版本号和一键更新只针对 Codex Skin Studio。官方 Codex 仍从 Codex 自身入口检查和安装更新，两者版本号互不关联。
 - **顶栏没有「外观」**时，先确认通过管理器的 **启动 / 重新应用** 或开始菜单 **Codex - 带壁纸启动** 进入，然后等工作界面加载。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览**时，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者**时，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v1.9.4.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v1.9.5.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

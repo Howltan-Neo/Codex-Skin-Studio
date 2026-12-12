@@ -183,6 +183,7 @@ internal sealed partial class MainForm : Form
       }
       RefreshStatus();
       _statusTimer.Start();
+      StartReleaseChecks();
       _rotation.Restart();
       if (minimized)
       {
@@ -226,6 +227,7 @@ internal sealed partial class MainForm : Form
     {
       _disposed = true;
       _lifetime.Cancel();
+      _releaseTimer.Dispose();
       Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
       _libraryLoad?.Cancel();
       CancelSelectionPreview();
@@ -402,6 +404,7 @@ internal sealed partial class MainForm : Form
     _managementMenu.Items.Add("更换壁纸库", null, async (_, _) => await ChooseLibraryAsync());
     _managementMenu.Items.Add("打开壁纸库文件夹", null, async (_, _) => await OpenLibraryFolderAsync());
     _managementMenu.Items.Add(_autoStartItem);
+    _managementMenu.Items.Add("检查 Studio 更新", null, (_, _) => ShowReleaseWindow());
     _managementMenu.Items.Add(new ToolStripSeparator());
     _managementMenu.Items.Add(_restoreItem);
     _restoreItem.Click += async (_, _) => await RestoreAsync();
@@ -415,6 +418,7 @@ internal sealed partial class MainForm : Form
       item.Margin = new Padding(2);
       toolbar.Controls.Add(item, i, 0);
     }
+    ConfigureReleaseButton(toolbar);
     var rail = new TableLayoutPanel
     {
       Dock = DockStyle.Fill, BackColor = Canvas, ColumnCount = 1, RowCount = 8,

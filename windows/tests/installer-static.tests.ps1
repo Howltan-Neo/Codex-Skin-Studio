@@ -311,4 +311,8 @@ for ($index = 0; $index -lt $sizes.Count; $index++) {
   }
 }
 
+if (!$definition.Contains('Flags: nowait skipifnotsilent; Check: IsStudioUpdate') -or
+    !$definition.Contains("ExpandConstant('{param:STUDIOUPDATE|0}') = '1'")) {
+  throw 'Studio may automatically reopen only after an explicitly requested in-app upgrade.'
+}
 Write-Host 'PASS: Windows installer manifest, policy, bootstrap, uninstall, startup, icon, and build contracts.'

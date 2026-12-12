@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using CodexDreamSkin.Manager;
 
+await ReleaseClientTests.RunAsync();
+
 if (ScenePreviewTests.RunSidecarFixture())
 {
   return;

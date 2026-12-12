@@ -119,9 +119,15 @@ Root: HKCU; Subkey: "Software\Classes\codex-skin-studio\DefaultIcon"; ValueType:
 Root: HKCU; Subkey: "Software\Classes\codex-skin-studio\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{#PersistentPowerShellPath}"" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{localappdata}\CodexSkinStudio\engine\scripts\apply-community-theme.ps1"" ""%1"""
 
 [Run]
+Filename: "{app}\payload\CodexSkinStudioManager.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsStudioUpdate
 Filename: "{#PowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; Description: "{cm:LaunchStudio}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function IsStudioUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:STUDIOUPDATE|0}') = '1';
+end;
+
 function PowerShellArguments(
   const ScriptPath: String;
   const ActionArguments: String;
