@@ -1,6 +1,6 @@
 # Codex Skin Studio 2.0 · 高清图册
 
-[返回项目首页](../../README.md) · [English](../../README.en.md) · [Windows 安装指南](../install-windows.md) · [更新说明](../releases/v2.0.0.md)
+[返回项目首页](../../README.md) · [English](../../README.en.md) · [Windows 安装指南](../install-windows.md) · [2.0 新功能](../releases/v2.0.0.md) · [2.0.1 补丁](../releases/v2.0.1.md)
 
 Windows 管理器截图来自运行中的 2.0.0，使用单独的测试配置和 20 张本地素材。点图可查看原尺寸。示例壁纸版权归各自作者所有，下载 Studio 不会附带这套图库。
 
@@ -56,4 +56,4 @@ Windows 管理器截图来自运行中的 2.0.0，使用单独的测试配置和
 
 [![已保存主题页展示内置主题和默认无壁纸选项](themes.png)](themes.png)
 
-[下载安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.0) · [了解兼容性和使用限制](../install-windows.md)
+[下载安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1) · [了解兼容性和使用限制](../install-windows.md)
