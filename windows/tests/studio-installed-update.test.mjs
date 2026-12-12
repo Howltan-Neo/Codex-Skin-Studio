@@ -6,7 +6,8 @@ import test from "node:test";
 import { readInstalledCodexUpdate } from "../scripts/studio-session.mjs";
 
 test("only newer numeric Store versions reach the wallpaper controls", async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-update-"));
+  // Windows hosted runners can expose TEMP with an 8.3 alias. Exercise a redirected folder separately.
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "studio-update-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const pause = path.join(root, "paused");
   const file = path.join(root, "studio-codex-update.json");
@@ -16,6 +17,11 @@ test("only newer numeric Store versions reach the wallpaper controls", async t =
   await fs.writeFile(file, "\uFEFF" + JSON.stringify({ ...value, browserId, ignored: "data" }));
   assert.deepEqual(await readInstalledCodexUpdate(pause, browserId), value);
   assert.equal(await readInstalledCodexUpdate(pause, "previous-browser"), null);
+  const redirected = path.join(root, "redirected");
+  await fs.symlink(root, redirected, process.platform === "win32" ? "junction" : "dir");
+  try {
+    assert.equal(await readInstalledCodexUpdate(path.join(redirected, "paused"), browserId), null);
+  } finally { await fs.unlink(redirected); }
   for (const invalid of ["26.1.9999.0", value.runningVersion, "27.65536.0.0", "<label>"]) {
     await fs.writeFile(file, JSON.stringify({ ...value, browserId, installedVersion: invalid }));
     assert.equal(await readInstalledCodexUpdate(pause, browserId), null);

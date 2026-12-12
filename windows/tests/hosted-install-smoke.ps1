@@ -88,7 +88,8 @@ try {
   foreach ($program in $programs) {
     New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Program $program | Out-Null
   }
-  $installResult = Invoke-SmokeProcess $setup.FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
+  $task = if ($Fresh) { '!startup' } else { 'startup' }
+  $installResult = Invoke-SmokeProcess $setup.FullName @("/MERGETASKS=$task",'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
 } finally {
   Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
@@ -103,6 +104,15 @@ $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
 }
+$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Skin Studio.lnk'
+if ((Test-Path -LiteralPath $startup) -eq [bool]$Fresh) { throw 'Setup did not respect the startup task.' }
+if (!$Fresh) {
+  $startupLink = (New-Object -ComObject WScript.Shell).CreateShortcut($startup)
+  $expectedArgs = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + (Join-Path $app 'setup-bootstrap.ps1') + '" -LaunchTray'
+  if ($startupLink.Arguments -ine $expectedArgs -or $startupLink.TargetPath -ine "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe") { throw 'Invalid startup command.' }
+}
+if ((Get-Content (Join-Path $engine 'VERSION') -Raw).Trim() -cne $env:PRODUCT_VERSION -or
+    (Get-Item $manager).VersionInfo.ProductVersion.Split('+')[0] -cne $env:PRODUCT_VERSION) { throw 'Installed version mismatch.' }
 function Measure-StudioFiles {
   $owned = @(Get-ChildItem -LiteralPath $app,$state -File -Recurse)
   $nodes = @($owned | Where-Object Name -eq 'node.exe')
@@ -146,7 +156,7 @@ if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
 if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
 $studio.Refresh()
 if (!$studio.HasExited) { throw 'Uninstall did not close its installed manager normally.' }
-if ((Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
+if ((Test-Path $startup) -or (Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
 if (!$Fresh -and ((Get-FileHash $savedTheme).Hash -ne $initialTheme -or (Get-FileHash $archived.FullName).Hash -ne $imageHash)) { throw 'Uninstall changed saved theme or archived image.' }
 if (!$Fresh) { Write-Host 'PASS: uninstall preserved saved theme and image.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."

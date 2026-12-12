@@ -1,6 +1,7 @@
 #!/bin/bash
 
 set -euo pipefail
+trap 'printf "macOS regression failed at line %s\n" "$LINENO" >&2' ERR
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 NODE="${NODE:-/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node}"
 [ -x "$NODE" ] || { printf 'Codex bundled Node.js was not found: %s\n' "$NODE" >&2; exit 1; }
@@ -424,12 +425,21 @@ fi
     /bin/mkdir -p "$themes/$id"
     : > "$themes/$id/retired-marker"
   done
+  # Public packages must never seed the restricted preset. Exercise a second
+  # preset using a local, distinct fixture built from the permitted artwork.
+  [ ! -e "$PROJECT_ROOT/presets/preset-arina-hashimoto" ] || exit 1
+  /bin/mkdir -p "$HOME/test-engine/presets"
+  /bin/cp -R "$PROJECT_ROOT/presets/preset-gothic-void-crusade" "$HOME/test-engine/presets/"
+  PROJECT_ROOT="$HOME/test-engine"
+  /bin/cp -R "$PROJECT_ROOT/presets/preset-gothic-void-crusade" "$PROJECT_ROOT/presets/preset-second"
+  /usr/bin/sed -i "" "s/preset-gothic-void-crusade/preset-second/g" "$PROJECT_ROOT/presets/preset-second/theme.json"
   seed_bundled_presets
   seed_bundled_presets
   [ -f "$themes/preset-gothic-void-crusade/theme.json" ] || exit 1
   [ -f "$themes/preset-gothic-void-crusade/background.jpg" ] || exit 1
-  [ -f "$themes/preset-arina-hashimoto/theme.json" ] || exit 1
-  [ -f "$themes/preset-arina-hashimoto/background.jpg" ] || exit 1
+  [ ! -e "$themes/preset-arina-hashimoto" ] || exit 1
+  /usr/bin/cmp -s "$themes/preset-second/theme.json" "$PROJECT_ROOT/presets/preset-second/theme.json" || exit 1
+  /usr/bin/cmp -s "$themes/preset-second/background.jpg" "$PROJECT_ROOT/presets/preset-second/background.jpg" || exit 1
   [ -f "$themes/custom-keepme/theme.json" ] || exit 1
   for id in $retired; do [ ! -e "$themes/$id" ] || exit 1; done
   seeded="$(/usr/bin/find "$themes" -maxdepth 1 -type d -name "preset-*" | /usr/bin/wc -l | /usr/bin/tr -d " ")"

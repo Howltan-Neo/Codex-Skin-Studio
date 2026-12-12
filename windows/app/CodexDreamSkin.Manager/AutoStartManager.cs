@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace CodexDreamSkin.Manager;
@@ -8,18 +9,25 @@ internal static class AutoStartManager
   private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
   private const string ValueName = "CodexSkinStudioManager";
 
+  private static string Command => $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定管理器路径。")}\" --minimized";
+  private static string StartupFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+    "Codex Skin Studio.lnk");
+  private static string InstallRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+
   public static bool TryReadEnabled(out bool enabled)
   {
     enabled = false;
     try
     {
       using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-      var executable = Environment.ProcessPath;
-      enabled = executable is not null && key?.GetValue(ValueName) is string value &&
-        value.Contains(executable, StringComparison.OrdinalIgnoreCase);
+      enabled = string.Equals(key?.GetValue(ValueName) as string, Command, StringComparison.OrdinalIgnoreCase);
+#if STUDIO_INSTALLED
+      enabled |= ConfigureShortcut(InstallRoot, StartupFile, null);
+#endif
       return true;
     }
-    catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+    catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException
+      or IOException or COMException or InvalidOperationException)
     {
       return false;
     }
@@ -29,15 +37,73 @@ internal static class AutoStartManager
   {
     using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, true)
       ?? throw new InvalidOperationException("无法打开当前用户启动项。");
+    var existing = key.GetValue(ValueName);
+    bool ours = string.Equals(existing as string, Command, StringComparison.OrdinalIgnoreCase);
+#if STUDIO_INSTALLED
+    ConfigureShortcut(InstallRoot, StartupFile, enabled);
+    // Retire only the exact legacy entry for this install after the shortcut succeeds.
+    if (ours) key.DeleteValue(ValueName, false);
+#else
     if (enabled)
     {
-      var executable = Environment.ProcessPath
-        ?? throw new InvalidOperationException("无法确定管理器 EXE 路径。");
-      key.SetValue(ValueName, $"\"{executable}\" --minimized", RegistryValueKind.String);
+      if (existing != null && !ours) throw new InvalidOperationException("另一个版本已配置开机启动。");
+      key.SetValue(ValueName, Command, RegistryValueKind.String);
     }
-    else
+    else if (ours) key.DeleteValue(ValueName, false);
+#endif
+  }
+
+  // Setup uses a startup-folder link. Never edit a link belonging to another installation.
+  internal static bool ConfigureShortcut(string app, string file, bool? enabled)
+  {
+    if (!Path.IsPathFullyQualified(file)) throw new IOException("无法确定启动文件夹。");
+    bool exists = File.Exists(file);
+    if (!exists && enabled != true) return false;
+    var directory = Path.GetDirectoryName(file)!;
+    for (var parent = new DirectoryInfo(directory); parent != null; parent = parent.Parent)
+      if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("启动目录受重定向。");
+    if (exists && File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+      throw new IOException("启动快捷方式受重定向。");
+    string target = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+    string bootstrap = Path.Combine(app, "setup-bootstrap.ps1");
+    string arguments = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{bootstrap}\" -LaunchTray";
+    var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("无法访问 Windows 快捷方式。");
+    dynamic shell = Activator.CreateInstance(type)!;
+    string path = exists ? file : Path.Combine(directory, $"Studio-{Guid.NewGuid():N}.lnk");
+    try
     {
-      key.DeleteValue(ValueName, false);
+      dynamic link = shell.CreateShortcut(path);
+      try
+      {
+        if (exists)
+        {
+          if (!string.Equals((string)link.TargetPath, target, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals((string)link.Arguments, arguments, StringComparison.OrdinalIgnoreCase))
+          {
+            if (enabled == null) return false;
+            throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
+          }
+          if (enabled != false) return true;
+        }
+        else
+        {
+          if (!File.Exists(bootstrap)) throw new IOException("缺少启动脚本，请修复安装。");
+          link.TargetPath = target;
+          link.Arguments = arguments;
+          link.WorkingDirectory = app;
+          link.IconLocation = Path.Combine(app, @"payload\assets\codex-dream-skin.ico");
+          link.Save();
+        }
+      }
+      finally { Marshal.FinalReleaseComObject((object)link); }
+      if (exists) File.Delete(file);
+      else File.Move(path, file);
+      return !exists;
+    }
+    finally
+    {
+      Marshal.FinalReleaseComObject((object)shell);
+      if (!exists && File.Exists(path)) File.Delete(path);
     }
   }
 }

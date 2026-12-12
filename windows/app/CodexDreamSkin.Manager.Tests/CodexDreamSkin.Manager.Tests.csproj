@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../CodexDreamSkin.Manager/AutoStartManager.cs" Link="AutoStartManager.cs" />
     <Compile Include="../CodexDreamSkin.Manager/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="../../shared/ActionButton.cs" Link="ActionButton.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioTheme.cs" Link="StudioTheme.cs" />

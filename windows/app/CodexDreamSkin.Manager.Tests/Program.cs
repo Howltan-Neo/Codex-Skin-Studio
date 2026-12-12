@@ -9,6 +9,18 @@ if (ScenePreviewTests.RunSidecarFixture())
 var fixture = Directory.CreateTempSubdirectory("dreamskin-workshop-tests-");
 try
 {
+  var startup = Path.Combine(fixture.FullName, "Studio startup.lnk");
+  File.WriteAllText(Path.Combine(fixture.FullName, "setup-bootstrap.ps1"), "# fixture");
+  bool Startup(bool? desired) => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, desired);
+  Check(!Startup(null) && Startup(true) && Startup(null) && Startup(true), "installed startup shortcut is detected and idempotent");
+  try
+  {
+    AutoStartManager.ConfigureShortcut(Path.Combine(fixture.FullName, "other"), startup, false);
+    throw new InvalidOperationException("Another installation removed a foreign startup shortcut.");
+  }
+  catch (IOException) { Check(Startup(null), "other installations cannot remove startup links"); }
+  Check(!Startup(false) && !File.Exists(startup), "disabling startup removes the owned link");
+  File.Delete(Path.Combine(fixture.FullName, "setup-bootstrap.ps1"));
   var catalog = new WallpaperCatalog();
   var settings = new AppSettings();
   Check(settings.LibraryPath == "" && (await catalog.LoadSourcesAsync(settings, null, default)).Count == 0,
