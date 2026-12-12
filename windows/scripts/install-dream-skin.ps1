@@ -41,9 +41,17 @@ try {
   if (Test-DreamSkinTrayActive) {
     throw 'Exit the Codex Dynamic Skin tray before reinstalling so every shortcut can move to the new runtime safely.'
   }
-  $engine = Install-DreamSkinRuntimeEngine -SkillRoot $SkillRoot -StateRoot $StateRoot `
-    -ReuseInstalledBinaries:$ReuseInstalledBinaries
-  $null = Initialize-DreamSkinThemeStore -SkillRoot $engine.Root -StateRoot $StateRoot
+  $resumeWatcher = $NoShortcuts -and (Suspend-DreamSkinUpgradeWatcher -State $existingState -Codex $savedCodex -StateRoot $StateRoot)
+  try {
+    $engine = Install-DreamSkinRuntimeEngine -SkillRoot $SkillRoot -StateRoot $StateRoot `
+      -ReuseInstalledBinaries:$ReuseInstalledBinaries
+    $null = Initialize-DreamSkinThemeStore -SkillRoot $engine.Root -StateRoot $StateRoot
+  } finally {
+    if ($resumeWatcher) {
+      try { Resume-DreamSkinUpgradeWatcher -State $existingState -StateRoot $StateRoot }
+      catch { Write-Warning 'Studio could not reconnect to the previous window. Reapply the wallpaper from Studio.' }
+    }
+  }
 
   if (-not $NoShortcuts) {
     $shell = New-Object -ComObject WScript.Shell

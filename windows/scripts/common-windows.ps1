@@ -451,6 +451,53 @@ function Remove-DreamSkinRuntimeTree {
   Remove-Item -LiteralPath $fullPath -Recurse -Force -ErrorAction Stop
 }
 
+function Suspend-DreamSkinUpgradeWatcher {
+  param([object]$State, [object]$Codex, [string]$StateRoot)
+  # Setup holds the operation mutex. Only the bundled watcher can hold the
+  # engine image open. Never stop Codex, a source build, or an unrelated Node.
+  if (!$State -or !$Codex -or !$State.injectorPid -or !$State.injectorStartedAt -or
+      !$State.managedCodexPid -or !$State.managedCodexStartedAt -or !$State.port -or
+      !$State.browserId -or !$State.nodePath -or !$State.injectorPath) { return $false }
+  $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $StateRoot
+  $node = Join-Path $engine.Runtime 'node\node.exe'
+  $scriptFile = Join-Path $engine.Scripts 'injector.mjs'
+  if (!(Test-DreamSkinPathEqual $State.nodePath $node) -or
+      !(Test-DreamSkinPathEqual $State.injectorPath $scriptFile) -or
+      (Get-DreamSkinProcessStartedAt -ProcessId $State.injectorPid) -cne "$($State.injectorStartedAt)" -or
+      (Get-DreamSkinProcessStartedAt -ProcessId $State.managedCodexPid) -cne "$($State.managedCodexStartedAt)") {
+    return $false
+  }
+  Assert-DreamSkinNoReparseComponents $node
+  Assert-DreamSkinNoReparseComponents $scriptFile
+  Assert-DreamSkinPort -Port $State.port
+  $listeners = @(Get-DreamSkinPortListeners -Port $State.port)
+  if (!$listeners.Count -or @($listeners | Where-Object { $_.OwningProcess -ne $State.managedCodexPid }).Count) {
+    return $false
+  }
+  $identity = Get-DreamSkinVerifiedCdpIdentity -Port $State.port -Codex $Codex
+  if (!$identity -or $identity.BrowserId -cne "$($State.browserId)") { return $false }
+  $resume = !(Test-DreamSkinPaused -StateRoot $StateRoot)
+  # This rechecks the process handle, start time, image and full watcher arguments.
+  if (!(Stop-DreamSkinRecordedInjector -State $State)) { throw 'Studio watcher did not stop.' }
+  return $resume
+}
+
+function Resume-DreamSkinUpgradeWatcher {
+  param([object]$State, [string]$StateRoot)
+  if (Test-DreamSkinPaused -StateRoot $StateRoot) { return }
+  $current = Read-DreamSkinState -Path (Join-Path $StateRoot 'state.json')
+  if (!$current) { return }
+  foreach ($key in @('managedCodexPid','managedCodexStartedAt','browserId','port','profilePath','injectorPid','injectorStartedAt')) {
+    if ("$($current.$key)" -cne "$($State.$key)") { return }
+  }
+  if ((Get-DreamSkinProcessStartedAt -ProcessId $State.managedCodexPid) -cne "$($State.managedCodexStartedAt)") { return }
+  $engine = Get-DreamSkinRuntimeEnginePaths -StateRoot $StateRoot
+  Assert-DreamSkinNoReparseComponents $engine.Start
+  # Running in this PowerShell thread keeps the same reentrant operation
+  # mutex until the verified start is complete, including after a rollback.
+  & $engine.Start -Port $State.port -ProfilePath $State.profilePath -ExistingManagedSessionOnly -RequireUnpaused
+}
+
 function Install-DreamSkinRuntimeEngine {
   param(
     [Parameter(Mandatory = $true)][string]$SkillRoot,

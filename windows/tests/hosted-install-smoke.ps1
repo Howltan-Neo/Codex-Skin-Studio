@@ -54,8 +54,8 @@ if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue
 $state = Split-Path $engine -Parent
 if ($hostPackage -and !$Fresh) {
   $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
-  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.2/CodexSkinStudio-Setup-v1.9.2.exe' -OutFile $previous
-  if ((Get-FileHash $previous).Hash -ne '892139c328686bd87eaf288e263e50610a1ff7a1c4847365eaef46dc1271440a') { throw 'Prior release checksum mismatch.' }
+  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v1.9.3/CodexSkinStudio-Setup-v1.9.3.exe' -OutFile $previous
+  if ((Get-FileHash $previous).Hash -ne 'd7042b85fec2d1f42ddabc22b0c422b2cf10ee049a788de4ed7d5a5c2a606f87') { throw 'Prior release checksum mismatch.' }
   if ((Invoke-SmokeProcess $previous @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"")) -ne 0) { throw 'Prior public release did not install.' }
   $state = Split-Path $engine -Parent
   Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') 'public-installed'
@@ -72,7 +72,7 @@ if ($hostPackage -and !$Fresh) {
   Copy-Item (Split-Path $active -Parent) $saved -Recurse
   $savedTheme = Join-Path $saved 'theme.json'
   $archived = Get-ChildItem (Join-Path $state 'images') -File | Select-Object -First 1
-  $oldNode = Join-Path $state 'manager-runtime/1.9.2/node/node.exe'
+  $oldNode = Join-Path $state 'manager-runtime/1.9.3/node/node.exe'
   [void][IO.Directory]::CreateDirectory((Split-Path $oldNode -Parent))
   Copy-Item (Join-Path $engine 'runtime/node/node.exe') $oldNode -Force
   if (!$archived) { throw 'Expected installed image.' }
@@ -99,7 +99,7 @@ if (-not $hostPackage) {
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
-if (!$Fresh) { Write-Host 'PASS: prior public v1.9.2 to candidate retained manager settings and active theme.' }
+if (!$Fresh) { Write-Host 'PASS: prior public v1.9.3 to candidate retained manager settings and active theme.' }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }

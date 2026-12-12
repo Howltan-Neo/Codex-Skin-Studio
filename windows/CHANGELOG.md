@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 1.9.4
+
+- 升级 Skin Studio 覆盖安装前检测并暂停身份已验证的后台，避免运行引擎占用造成安装失败；安装结束或回滚后，仅向仍在线的原受管 Codex 窗口尝试恢复，不退出 Codex，也不唤醒已暂停的皮肤。此项与更新官方 Codex 无关。
+- Studio 的匿名 Releases API 检查遇到限流时，改从同一公开仓库的 Releases 页面读取标签作为备用来源。
+
+完整说明见 [v1.9.4 发布说明](../docs/releases/v1.9.4.md)。
+
 ## 1.9.3
 
 - 受管 Codex 的官方更新器优先通过已验证的 Microsoft Store 启动别名恢复官方包身份，继续使用 Codex 原生更新检查和安装。
