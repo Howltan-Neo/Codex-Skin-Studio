@@ -1388,6 +1388,87 @@
     return true;
   };
 
+  function readVideoPillarbox(media, context) {
+    const { width, height } = context.canvas;
+    context.drawImage(media, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const brightness = (x, y) => {
+      const i = (y * width + x) * 4;
+      return Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+    };
+    const scan = (start, step) => {
+      let inset = 0;
+      for (; inset < width * .38; inset += 1) {
+        const x = start + inset * step;
+        let black = true;
+        for (let y = 0; y < height && black; y += 1) black = brightness(x, y) <= 12;
+        if (!black) break;
+      }
+      if (inset < 2 || inset >= width * .38) return 0;
+      for (let x = inset; x < inset + 3; x += 1) {
+        let visible = 0;
+        for (let y = 0; y < height; y += 1) {
+          if (brightness(start + x * step, y) >= 36) visible += 1;
+        }
+        if (visible >= height / 3) return x;
+      }
+      return 0;
+    };
+    const left = scan(0, 1);
+    const right = scan(width - 1, -1);
+    // Require a hard edge on both sides so dark parts of a wallpaper are kept.
+    if (!left || !right || Math.abs(left - right) > 2) return null;
+    return [left, right];
+  }
+
+  function watchVideoPillarbox(media) {
+    if (!window.CSS?.supports("object-view-box", "inset(0 1%)")) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 192;
+    canvas.height = 54;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    const property = "object-view-box";
+    let attempts, lastTime, previous, consistent;
+    const stop = () => media.removeEventListener("timeupdate", sample);
+    const reset = () => {
+      stop();
+      media.style.removeProperty(property);
+    };
+    function sample() {
+      if (!media.isConnected) { stop(); return; }
+      if (media.readyState < 2 || media.currentTime === lastTime) return;
+      lastTime = media.currentTime;
+      attempts += 1;
+      try {
+        const insets = readVideoPillarbox(media, context);
+        // Check several decoded frames so opening fades and scene changes do
+        // not toggle framing during playback.
+        consistent = insets && previous && insets.every((value, i) => Math.abs(value - previous[i]) <= 1)
+          ? consistent + 1 : 1;
+        previous = insets;
+        if (insets && consistent >= 3) {
+          const [left, right] = insets.map(value => (value + 1) * 100 / canvas.width);
+          media.style.setProperty(property, `inset(0 ${right}% 0 ${left}%)`);
+          stop();
+        }
+      } catch { stop(); }
+      if (attempts >= 12) stop();
+    }
+    const start = () => {
+      reset();
+      attempts = 0;
+      lastTime = null;
+      previous = null;
+      consistent = 0;
+      media.addEventListener("timeupdate", sample);
+      sample();
+    };
+    media.addEventListener("emptied", reset);
+    media.addEventListener("loadeddata", start);
+    if (media.readyState >= 2) start();
+  }
+
   const syncMediaElement = () => {
     // Late poster callbacks (seeked or the fallback timeout) must not rebuild
     // the media element on a cleaned-up or replaced install.
@@ -1478,6 +1559,7 @@
       media.preload = "auto";
       media.addEventListener?.("loadeddata", () => sampleVideoArtwork(media), { once: true });
       document.body.appendChild(media);
+      if (!videoConfig.streamUrl) watchVideoPillarbox(media);
       // A staged wallpaper may have decoded before the renderer adopted it.
       if (media.readyState >= 2) Promise.resolve().then(() => sampleVideoArtwork(media));
     }
@@ -2211,6 +2293,7 @@
       canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none";
       canvas.style.objectFit = root.getPropertyValue("--dream-wallpaper-fit") || "cover";
       canvas.style.objectPosition = root.getPropertyValue("--dream-wallpaper-position") || "center";
+      if (source === video) canvas.style.objectViewBox = video.style.objectViewBox;
       canvas.style.filter = root.getPropertyValue("--ds-wallpaper-filter") || "none";
       canvas.style.transform = "var(--ds-wallpaper-layer-transform)";
       canvas.style.opacity = String(videoConfig.wallpaperReveal);

@@ -1801,6 +1801,50 @@ try {
   await assert.rejects(() => applyToSession(session, badVideo), /rejected the completed video/);
   assert.equal(await evaluate(`${active}.themeId`), "moving");
 
+  const mediaBox = "document.getElementById('codex-dream-skin-media')";
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).objectViewBox`), "none");
+
+  const [previousWidth, previousHeight, previousDpr] = await evaluate("[innerWidth, innerHeight, devicePixelRatio]");
+  const priorRootVisibility = await evaluate(`(() => {
+    const root = document.getElementById("root");
+    const prior = root.style.visibility;
+    root.style.visibility = "hidden";
+    return prior;
+  })()`);
+  try {
+    // 96×54 with equal 12px bars and 192×88 with 16px/18px bars.
+    for (const [name, expectedInsets] of [["studio-pillarbox", [12.5]], ["studio-pillarbox-wide", [9.375, 8.333]]]) {
+      const paddedVideo = await readFile(resolve(`windows/tests/fixtures/${name}.webm`));
+      await applyToSession(session, await makePayload(name, "bg.webm", paddedVideo, { type: "video" }));
+      const crop = await evaluate(`(async () => {
+        const media = ${mediaBox};
+        for (let n = 0; n < 80 && !media.style.objectViewBox; n++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        return getComputedStyle(media).objectViewBox;
+      })()`);
+      const insets = [...crop.matchAll(/[\d.]+%/g)].map(([value]) => parseFloat(value));
+      assert.ok(insets.length === expectedInsets.length && insets.every((value, i) => Math.abs(value - expectedInsets[i]) < 1.25),
+        `Crop must match the encoded borders of ${name}: ${crop}`);
+      assert.equal(await evaluate(`(async () => {
+        const captured = await ${active}.captureStudioWallpaper();
+        return captured.style.objectViewBox === ${mediaBox}.style.objectViewBox;
+      })()`), true, "The outgoing transition should keep the crop");
+      for (const [width, height, deviceScaleFactor] of [[2048, 1104, 1.25], [1019, 604, 1.25], [640, 760, 1], [2160, 805, 1]]) {
+        await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+        const edge = await screenPixel(width - 6, Math.round(height / 3));
+        assert.ok(edge[0] > 110 && edge[0] > edge[1] * 1.3 && edge[1] > edge[2] * 1.4,
+          `${name} must cover the right edge at ${width}×${height}: ${edge}`);
+      }
+    }
+  } finally {
+    await evaluate(`document.getElementById("root").style.visibility = ${JSON.stringify(priorRootVisibility)}`);
+    await command("Emulation.setDeviceMetricsOverride", { width: previousWidth, height: previousHeight,
+      deviceScaleFactor: previousDpr, mobile: false });
+  }
+  await applyToSession(session, moving);
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).objectViewBox`), "none", "The next video must not inherit the crop");
+
   const preferencePath = join(fixtureStore, "paused");
   const preference = await readStudioPreferences(preferencePath);
   const previewPreferences = { ...preference, reveal: 100, transparency: null, framing: null };
