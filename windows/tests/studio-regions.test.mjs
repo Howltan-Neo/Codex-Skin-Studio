@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createStudioLookDeadline } from "../scripts/injector.mjs";
-import { applyStudioAction, readStudioPreferences, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
+import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
 
 test("A Windows replacement pair is one click, rapid edits wait for the last value", () => {
   const due = createStudioLookDeadline();
@@ -17,6 +17,38 @@ test("A Windows replacement pair is one click, rapid edits wait for the last val
   assert.equal(due(1030), 1062);
   assert.equal(due(1200), 1202);
   assert.equal(due(880), 882, "A clock adjustment cannot hold a pending edit");
+});
+
+test("A deferred external color survives canceling an active preview", async () => {
+  const frames = [];
+  const colors = [];
+  const button = { textContent: "Help", matches: () => true, getBoundingClientRect: () => ({ width: 1, height: 1 }) };
+  const anchor = { children: [button], getBoundingClientRect: () => ({ width: 1, height: 1 }) };
+  const renderer = { revision: "revision", setStudioPaletteMode: (mode, color) => colors.push([mode, color]) };
+  const env = {
+    window: { __CODEX_DREAM_SKIN_STATE__: renderer },
+    document: { querySelectorAll: () => [anchor] },
+    getComputedStyle: () => ({ visibility: "visible" }),
+    requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
+    cancelAnimationFrame: () => {},
+    console, setTimeout, clearTimeout,
+  };
+  const session = { evaluate: expression => Promise.resolve(runInNewContext(expression, env)) };
+  const source = `globalThis.createStudioAppearance = options => {
+    window.testOptions = options;
+    return { isMounted: () => true, refresh() {}, refreshColor() {}, refreshHost() {}, destroy() {} };
+  };`;
+  const initial = { wallpaperIdentity: "a".repeat(64), paletteMode: 0, accentColor: "#112233", reveal: 100 };
+  const latest = { ...initial, accentColor: "#445566" };
+  assert.equal(await mountControls(session, source, initial), true);
+  env.window.testOptions.onPreview({ kind: "glass-blur", value: 8 }, [{ kind: "glass-blur", value: 8 }], true);
+  assert.equal(await refreshWallpaperLook(session, latest, "revision"), false);
+  // The existing watcher's next audit supplies its latest cached preferences.
+  assert.equal(await mountControls(session, source, latest), true);
+  env.window.testOptions.onPreview(null, [], false);
+  while (frames.length) frames.shift()(100);
+  assert.deepEqual(colors.at(-1), [0, "#445566"]);
+  assert.equal(env.window.testOptions.getState().accentColor, "#445566");
 });
 
 test("Wallpaper colors, framing overlays, filters and six glass regions follow the selected source", async () => {

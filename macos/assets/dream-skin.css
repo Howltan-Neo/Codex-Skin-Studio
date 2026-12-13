@@ -1825,6 +1825,23 @@ html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside.app-
   background-color: var(--ds-auto-selected);
 }
 
+/* The native conversation row normally uses a neutral ghost fill. Keep its
+   hit target and geometry intact and carry a manually chosen tint into it. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
+  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row] {
+  --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-auto-accent) 13%, transparent);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
+  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]) {
+  background-color: color-mix(in srgb, var(--ds-auto-surface) 82%, var(--ds-auto-accent));
+  box-shadow: inset 3px 0 var(--ds-auto-accent);
+  color: var(--ds-auto-text);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
+  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]):hover {
+  background-color: var(--ds-auto-selected);
+}
+
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="off"] {
   --ds-wallpaper-editor-opacity: 1;
   --ds-glass-highlight: transparent;
@@ -2423,6 +2440,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [role="menu"] {
   --color-text-danger: light-dark(#a02323, #ff9191);
 }
 
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color] {
+  --ds-warning-ink: light-dark(#4c1b00, #ffe4be);
+  & [role="menu"] {
+    --color-text-warning: var(--ds-warning-ink);
+    --color-text-danger: light-dark(#801220, #ffbcbc);
+  }
+}
+
 /* The model picker's effort labels and slider use their own accent tokens. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-colors]
   [role="menu"] [data-model-picker-view] {
@@ -3014,7 +3039,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       button[data-composer-navigation-target="workspace-project"],
       button[data-composer-navigation-target="permissions"]:has(.text-warning)) {
   background-color: var(--ds-home-reading-surface);
-  --color-text-warning: color-mix(in srgb, var(--ds-wallpaper-ink) 64%, #b74b14);
+  --color-text-warning: var(--ds-warning-ink, color-mix(in srgb, var(--ds-wallpaper-ink) 64%, #b74b14));
   &:is(:hover, :focus-visible) {
     background-color: color-mix(in srgb, var(--ds-home-reading-surface) 88%, var(--ds-wallpaper-ink));
   }

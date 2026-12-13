@@ -1559,6 +1559,63 @@ try {
   const effortPalette = `['effort-caption', 'persistent-caption', 'effort-range', 'effort-tick', 'effort-handle']
     .map(id => getComputedStyle(document.getElementById(id)).color)`;
   const effortColors = [];
+  // Sample actual surfaces: nearby pinks previously collapsed to the same material.
+  const swatches = ["#551926", "#875559", "#F74888", "#E59AA5", "#FAE5E6"];
+  const swatchChecks = [...checks, ["#send", "#send"], ["#current-thread", "#current-thread"],
+    ...nativeControlChecks, ...homeChecks];
+  const sampleSwatch = `(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    const surfaces = ["aside", "#composer", "#current-thread"].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector));
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    });
+    return { shell: document.documentElement.dataset.dreamWallpaperPalette, surfaces };
+  })()`;
+  await evaluate(`document.querySelector("aside").insertAdjacentHTML("beforeend",
+    '<div id="current-thread" data-app-action-sidebar-thread-row aria-current="page">Current</div>');
+    window.swatchDocumentMarker = document;
+    window.swatchRendererMarker = ${active}`);
+  for (const [mode, lockedShell] of [[0, null], [2, "light"], [3, "dark"]]) {
+    await evaluate(`${active}.setStudioPaletteMode(${mode}, null)`);
+    const automatic = await evaluate(sampleSwatch);
+    const samples = [];
+    for (const color of swatches) {
+      assert.equal(await evaluate(`${active}.setStudioPaletteMode(${mode}, ${JSON.stringify(color)})`), true);
+      const sample = await evaluate(sampleSwatch);
+      if (lockedShell) assert.equal(sample.shell, lockedShell, `Mode ${mode}, ${color} stays ${lockedShell}`);
+      const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(swatchChecks)}, ${sample.shell === "light" ? 0 : 255})`);
+      assert.ok(ratios.every(ratio => ratio >= 4.5), `Swatch ${color} mode ${mode} contrast: ${ratios}`);
+      samples.push(sample);
+    }
+    if (mode === 0) {
+      assert.deepEqual(samples.slice(0, 2).map(sample => sample.shell), ["dark", "dark"]);
+      assert.deepEqual(samples.slice(3).map(sample => sample.shell), ["light", "light"]);
+    }
+    for (const [index, name] of ["sidebar", "composer", "current thread"].entries()) {
+      const colors = samples.map(sample => sample.surfaces[index]);
+      assert.ok(colors.every(color => color[3] > 0), `${name} must have a visible material: ${JSON.stringify(colors)}`);
+      assert.equal(new Set(colors.map(color => color.slice(0, 3).join(","))).size, swatches.length,
+        `Mode ${mode} ${name} must distinguish all five swatches: ${JSON.stringify(colors)}`);
+      assert.ok(colors[3].slice(0, 3).some((channel, i) => Math.abs(channel - colors[4][i]) >= 10),
+        `Mode ${mode} ${name} must visibly distinguish the two light pinks: ${JSON.stringify(colors)}`);
+    }
+    await evaluate(`${active}.setStudioPaletteMode(${mode}, null)`);
+    assert.deepEqual(await evaluate(sampleSwatch), automatic, `Clearing mode ${mode} restores its wallpaper colors`);
+  }
+  assert.equal(await evaluate(`document === window.swatchDocumentMarker &&
+    ${active} === window.swatchRendererMarker &&
+    document.getElementById('draft') === window.draftMarker &&
+    !document.documentElement.hasAttribute('data-dream-picked-color')`), true,
+    "Clearing swatches keeps the document, draft and renderer and removes manual styling");
+  await evaluate(`document.getElementById("current-thread").remove();
+    delete window.swatchDocumentMarker;
+    delete window.swatchRendererMarker;
+    ${active}.setStudioPaletteMode(0, null)`);
   for (const [mode, shell] of [[2, "light"], [3, "dark"]]) {
     await evaluate(`${active}.setStudioPaletteMode(${mode})`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), shell);
@@ -1575,7 +1632,7 @@ try {
       assert.equal(await evaluate(active + ".setStudioPaletteMode(" + mode + "," + JSON.stringify(color) + ")"), true);
       chosen.add(await evaluate(tint));
       const ratios = await evaluate("(" + contrastOf + ")(" +
-        JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...effortChecks.slice(0, 3)]) +
+        JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...homeChecks, ...effortChecks.slice(0, 3)]) +
         ", " + (shell === "light" ? 0 : 255) + ")");
       assert.ok(ratios.every(ratio => ratio >= 4.5), "Selected " + shell + " " + color + " contrast: " + ratios);
     }
@@ -1714,6 +1771,24 @@ try {
     return renderer.analysis?.accentRgb && document.documentElement.hasAttribute('data-dream-wallpaper-colors');
   })()`), "The decoded video frame should supply a wallpaper palette");
   const videoBefore = await evaluate(`${active}.mediaUrl`);
+  assert.ok(await evaluate(`(() => {
+    const renderer = ${active};
+    const movie = document.getElementById("codex-dream-skin-media");
+    if (!(movie instanceof HTMLVideoElement)) return false;
+    const src = movie.currentSrc;
+    const sameMovie = () => movie === document.getElementById("codex-dream-skin-media")
+      && movie.currentSrc === src && renderer.mediaUrl === ${JSON.stringify(videoBefore)};
+    const before = document.documentElement.getAttribute("data-dream-shell");
+    const initial = getComputedStyle(document.querySelector("aside")).backgroundColor;
+    const tints = new Set();
+    for (const color of ${JSON.stringify(swatches)}) {
+      if (!renderer.setStudioPaletteMode(0, color) || !sameMovie()) return false;
+      tints.add(getComputedStyle(document.querySelector("aside")).backgroundColor);
+    }
+    renderer.setStudioPaletteMode(0);
+    return sameMovie() && tints.size === 5 && document.documentElement.getAttribute("data-dream-shell") === before
+      && getComputedStyle(document.querySelector("aside")).backgroundColor === initial;
+  })()`), "A video keeps its source and restores its automatic palette after all five swatches");
   const zoomed = { ...moving, revision: "video-zoom-test", theme: { ...moving.theme,
     wallpaperFraming: { mode: "cover", zoom: 2, x: 0.25, y: 0.65 } } };
   await setWallpaperPresentationOnSession(session, zoomed);

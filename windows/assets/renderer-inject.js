@@ -41,7 +41,8 @@
     "data-dream-skin", SHELL_ATTR, "data-dream-ui", "data-dream-upload-alpha",
     "data-dream-art-wide", "data-dream-art-safe", "data-dream-task-mode",
     "data-dream-art-safe-area", "data-dream-art-task-mode", "data-dream-art-aspect",
-    "data-dream-art-ready",
+    "data-dream-art-ready", "data-dream-wallpaper-palette", "data-dream-wallpaper-colors",
+    "data-dream-picked-color",
   ];
   const initialRoute = new URLSearchParams(String(location.search || ""))
     .get("initialRoute") || "";
@@ -477,37 +478,55 @@
     };
   };
 
-  // Keep the selected hue, including neutral greys. Source chroma influences
-  // the surfaces so pastel and vivid colors of the same hue remain distinct.
+  // HSL lightness alone loses both value and chroma when a set of swatches
+  // shares a hue. Map the sample's brightness into the shell's readable range,
+  // then add its original channel differences back to the glass.
   const makeStudioSelectedPalette = (sample, shell) => {
     const source = rgbToHsl(sample);
     const chroma = (Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b)) / 255;
     const saturation = source.s < .015 ? 0 : clamp(source.s * (.42 + .58 * chroma), .05, .78);
     const light = shell === "light";
+    const value = .2126 * sample.r + .7152 * sample.g + .0722 * sample.b;
+    // Fixed shells have to fit the full ramp into one polarity. Follow mode
+    // can use a wider part of the ramp to separate neighbouring shades, even
+    // after the glass has been composited over a dark video frame.
+    const follow = studioPaletteMode === 0;
+    const center = light
+      ? (follow ? clamp(113 + .55 * value, 183, 250) : 181 + .27 * value)
+      : (follow ? Math.min(62, 11 + .35 * value) : 12 + .215 * value);
+    // Limit chroma as a whole. Clipping separate channels can turn greens
+    // into luminous glass or make two highlights converge on white.
+    const spread = Math.min(follow ? .75 : (light ? .67 : .61),
+      (center - 6) / Math.max(1, value - Math.min(sample.r, sample.g, sample.b)),
+      (255 - center) / Math.max(1, Math.max(sample.r, sample.g, sample.b) - value));
+    const channel = c => center + (c - value) * spread;
+    const panel = rgbToHex({ r: channel(sample.r), g: channel(sample.g), b: channel(sample.b) });
+    const edge = light ? 255 : 0;
     const tone = (s, l, offset = 0) => rgbToHex(hslToRgb({ h: source.h + offset, s, l }));
-    const accentSaturation = source.s < .015 ? 0 : clamp(source.s * (.55 + .45 * chroma), .08, .82);
-    const accentLightness = light ? .29 + source.l * .12 : .60 + source.l * .15;
+    const accentSaturation = source.s < .015 ? 0 : clamp(source.s * (.78 + .22 * chroma), .08, .85);
+    const accentLightness = light ? .24 + source.l * .15 : .59 + source.l * .22;
     const accent = tone(accentSaturation, accentLightness);
     const accentRgb = parseRgb(accent);
     return {
-      background: tone(saturation * .55, light ? .965 : .055),
-      panel: tone(saturation * .65, light ? .95 : .10),
-      panelAlt: tone(saturation * .70, light ? .90 : .16),
+      background: rgbToHex(compositeColor(panel, { r: edge, g: edge, b: edge }, .78)),
+      panel,
+      panelAlt: rgbToHex(compositeColor(panel, accentRgb, .92)),
       accent,
-      accentAlt: tone(accentSaturation * .85, light ? accentLightness + .08 : accentLightness + .06, 8),
+      accentAlt: tone(accentSaturation * .85, light ? accentLightness + .08 : accentLightness + .05, 8),
       secondary: tone(accentSaturation * .70, light ? .42 : .68, -16),
       highlight: tone(accentSaturation * .80, light ? .37 : .65, 16),
-      text: tone(saturation * .25, light ? .11 : .95),
+      text: tone(saturation * .38, light ? .075 : .97),
       muted: tone(saturation * .30, light ? .32 : .78),
       line: `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${light ? ".24" : ".28"})`,
     };
   };
 
-  const wallpaperTextRoles = (palette, shell) => {
+  const wallpaperTextRoles = (palette, shell, picked) => {
     const light = shell === "light";
     const accent = rgbToHsl(parseRgb(palette.accent));
-    const muted = rgbToHex(hslToRgb({ h: accent.h, s: accent.s * .42, l: light ? .23 : .87 }));
-    const link = rgbToHex(hslToRgb({ ...accent, l: light ? .23 : .86 }));
+    const muted = rgbToHex(hslToRgb({ h: accent.h, s: accent.s * .42,
+      l: picked ? (light ? .165 : .915) : (light ? .23 : .87) }));
+    const link = rgbToHex(hslToRgb({ ...accent, l: picked ? (light ? .16 : .92) : (light ? .23 : .86) }));
     const foregrounds = [palette.text, muted, link].map((color) => relativeLuminance(parseRgb(color)));
     // Test the darkest backdrop for light material and the brightest for dark.
     // Wallpaper filters, video and scene motion can all reach those extremes.
@@ -540,6 +559,11 @@
   const resolvedShell = () => {
     if (studioPaletteMode === 2) return "light";
     if (studioPaletteMode === 3) return "dark";
+    // A chosen sample takes the place of automatic image analysis. Only the
+    // "follow wallpaper" option may switch material polarity on a swatch click.
+    if (studioPaletteMode === 0 && studioPaletteColor) {
+      return relativeLuminance(parseRgb(studioPaletteColor)) >= .32 ? "light" : "dark";
+    }
     if (studioPaletteMode === 0 && artAnalysis?.shell) return artAnalysis.shell;
     if (UI_MODE === "wallpaper-only") return detectShellAppearance();
     if (THEME.appearance === "light" || THEME.appearance === "dark") return THEME.appearance;
@@ -602,7 +626,7 @@
       setStyleProperty(root, "--ds-wallpaper-tint", palette.panel);
       setStyleProperty(root, "--ds-wallpaper-accent", palette.accent);
       if (studioPaletteMode === 2 || studioPaletteMode === 3 || useWallpaperColors) {
-        const { muted, link, contrastFloor } = wallpaperTextRoles(palette, shell);
+        const { muted, link, contrastFloor } = wallpaperTextRoles(palette, shell, Boolean(selected));
         const ink = readableAccentInk(palette.accent, palette.panel, 1);
         setAttribute(root, "data-dream-wallpaper-palette", shell);
         for (const [name, color] of Object.entries({
@@ -613,6 +637,8 @@
       } else root.removeAttribute("data-dream-wallpaper-palette");
       if (useWallpaperColors) setAttribute(root, "data-dream-wallpaper-colors", "");
       else root.removeAttribute("data-dream-wallpaper-colors");
+      if (selected) setAttribute(root, "data-dream-picked-color", "");
+      else root.removeAttribute("data-dream-picked-color");
       return;
     }
     const legacyLight = (THEME.appearance === undefined || THEME.appearance === "auto"
@@ -2803,11 +2829,11 @@
         const root = document.documentElement;
         if (!sameMode) applyRootState(root);
         else if (mode !== 1) {
-          // A swatch changes only colors. Leave artwork, framing, glass,
-          // playback and the active scene stream completely undisturbed.
+          // A swatch may change polarity, but never the framing, playback
+          // or source. Material opacity follows the shell in CSS.
           const shell = resolvedShell();
-          if (shell === root.getAttribute(SHELL_ATTR)) applyTheme(root, shell);
-          else applyRootState(root);
+          setAttribute(root, SHELL_ATTR, shell);
+          applyTheme(root, shell);
         }
       }
       return true;
