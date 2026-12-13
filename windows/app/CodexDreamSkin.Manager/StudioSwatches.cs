@@ -9,7 +9,9 @@ namespace CodexDreamSkin.Manager;
 internal sealed class StudioSwatches : Control
 {
   private readonly ToolTip _tip = new() { InitialDelay = 250, ReshowDelay = 60 };
+  private Color[] _sampled = [];
   private Color[] _colors = [];
+  private Color? _accent;
   private int _hot = -1;
   private int _focus;
   private int _pressed = -1;
@@ -24,15 +26,52 @@ internal sealed class StudioSwatches : Control
     Cursor = Cursors.Hand;
     AccessibleRole = AccessibleRole.PushButton;
     AccessibleName = "壁纸色板";
-    AccessibleDescription = "左右键选择颜色，回车复制色值";
+    AccessibleDescription = "左右方向键浏览颜色，回车或空格选择，再次选择恢复自动配色；按 Ctrl+C 复制色值";
   }
 
   internal event Action<Color>? TintChanged;
+  internal event Action<string?>? AccentRequested;
+
+  internal void SetAccent(string? hex)
+  {
+    Color? next = TryParseAccent(hex, out var color) ? color : null;
+    if (next == _accent) return;
+    _accent = next;
+    UpdateColors();
+    Describe(_hot >= 0 ? _hot : _focus);
+    Invalidate();
+  }
+
+  private static bool TryParseAccent(string? hex, out Color color)
+  {
+    color = Color.Empty;
+    if (hex is not { Length: 7 } || hex[0] != '#' || hex.AsSpan(1).ContainsAnyExcept("0123456789ABCDEFabcdef") ||
+      !int.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber,
+        System.Globalization.CultureInfo.InvariantCulture, out int rgb)) return false;
+    color = Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+    return true;
+  }
+
+  private static bool SameRgb(Color a, Color b) => a.R == b.R && a.G == b.G && a.B == b.B;
+
+  private void UpdateColors()
+  {
+    _colors = _sampled;
+    if (_accent is Color selected && !_colors.Any(c => SameRgb(c, selected)))
+    {
+      if (_colors.Length >= 5) _colors = [.. _sampled.AsSpan(0, 4), selected];
+      else _colors = [.. _colors, selected];
+    }
+    _focus = Math.Clamp(_focus, 0, Math.Max(0, _colors.Length - 1));
+    Visible = _colors.Length > 0;
+  }
 
   internal void Clear()
   {
     _version++;
+    _sampled = [];
     _colors = [];
+    _accent = null;
     _hot = _pressed = -1;
     _focus = 0;
     Visible = false;
@@ -47,11 +86,12 @@ internal sealed class StudioSwatches : Control
     {
       var colors = await Task.Run(() => Extract(source), token);
       if (IsDisposed || version != _version || token.IsCancellationRequested) return;
-      _colors = colors;
+      _sampled = colors;
+      UpdateColors();
       _focus = 0;
       _hot = _pressed = -1;
-      Visible = _colors.Length > 0;
-      if (colors.Length > 0) { Describe(0); TintChanged?.Invoke(colors[colors.Length / 2]); }
+      if (_colors.Length > 0) Describe(0);
+      if (colors.Length > 0) TintChanged?.Invoke(colors[colors.Length / 2]);
       Invalidate();
     }
     catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -59,7 +99,7 @@ internal sealed class StudioSwatches : Control
       or NotSupportedException or System.Runtime.InteropServices.COMException)
     {
       // Unsupported colour profiles must never prevent media preview.
-      if (!IsDisposed && version == _version) Clear();
+      if (!IsDisposed && version == _version && _sampled.Length == 0) UpdateColors();
     }
   }
 
@@ -101,15 +141,23 @@ internal sealed class StudioSwatches : Control
   {
     if (Cell <= 0 || !ClientRectangle.Contains(point)) return -1;
     int i = _colors.Length - 1 - (Width - point.X - 1) / Cell;
-    return i < 0 ? -1 : i;
+    return i < 0 || i >= _colors.Length ? -1 : i;
   }
 
   private string Hex(int i) => $"#{_colors[i].R:X2}{_colors[i].G:X2}{_colors[i].B:X2}";
   private void Describe(int i)
   {
     if (i < 0 || i >= _colors.Length) return;
-    AccessibleName = $"壁纸色板 · 复制 {Hex(i)}";
-    _tip.SetToolTip(this, $"复制 {Hex(i)}");
+    bool selected = _accent is Color accent && SameRgb(_colors[i], accent);
+    string action = selected ? "已选，点击恢复自动配色" : "点击设为 Codex 配色";
+    AccessibleName = $"壁纸色板，{Hex(i)}，{action}";
+    _tip.SetToolTip(this, $"{Hex(i)} · {action}；右键或 Ctrl+C 复制色值");
+  }
+
+  private void RequestAccent(int i)
+  {
+    if (i < 0 || i >= _colors.Length) return;
+    AccentRequested?.Invoke(_accent is Color selected && SameRgb(_colors[i], selected) ? null : Hex(i));
   }
 
   private void Copy(int i)
@@ -149,9 +197,15 @@ internal sealed class StudioSwatches : Control
   protected override void OnMouseUp(MouseEventArgs e)
   {
     base.OnMouseUp(e);
-    if (e.Button == MouseButtons.Left && _pressed == At(e.Location)) Copy(_pressed);
+    if (e.Button == MouseButtons.Left && _pressed >= 0 && _pressed == At(e.Location)) RequestAccent(_pressed);
+    else if (e.Button == MouseButtons.Right) Copy(At(e.Location));
     _pressed = -1;
     Invalidate();
+  }
+  protected override void OnMouseCaptureChanged(EventArgs e)
+  {
+    base.OnMouseCaptureChanged(e);
+    if (!Capture && _pressed != -1) { _pressed = -1; Invalidate(); }
   }
   protected override bool IsInputKey(Keys keyData) => keyData is Keys.Left or Keys.Right or Keys.Enter or Keys.Space || base.IsInputKey(keyData);
   protected override void OnKeyDown(KeyEventArgs e)
@@ -164,7 +218,8 @@ internal sealed class StudioSwatches : Control
       Describe(_focus);
       Invalidate();
     }
-    else if (e.KeyCode is Keys.Enter or Keys.Space) Copy(_focus);
+    else if (e.Control && e.KeyCode == Keys.C) Copy(_focus);
+    else if (!e.Control && (e.KeyCode is Keys.Enter or Keys.Space)) RequestAccent(_focus);
     else return;
     e.SuppressKeyPress = true;
   }
@@ -176,16 +231,34 @@ internal sealed class StudioSwatches : Control
     g.SmoothingMode = SmoothingMode.AntiAlias;
     for (int i = 0; i < _colors.Length; i++)
     {
-      int size = Math.Min(Height - 5, Cell - LogicalToDeviceUnits(i == _pressed ? 8 : i == _hot ? 4 : 6));
+      int size = Math.Min(Height - 5, Cell - LogicalToDeviceUnits(i == _pressed && i == _hot ? 8 : i == _hot ? 4 : 6));
       if (size < 2) return;
       var dot = new Rectangle(Width - (_colors.Length - i) * Cell + (Cell - size) / 2, (Height - size) / 2, size, size);
       using var fill = new SolidBrush(_colors[i]);
       using var edge = new Pen(Color.FromArgb(38, StudioTheme.Current.Ink));
       g.FillEllipse(fill, dot);
       g.DrawEllipse(edge, dot);
+      if (_accent is Color selected && SameRgb(_colors[i], selected))
+      {
+        using var ring = new Pen(Color.FromArgb(220, StudioTheme.Current.Ink), Math.Max(1f, LogicalToDeviceUnits(2)));
+        var ringDot = dot;
+        ringDot.Inflate(LogicalToDeviceUnits(2), LogicalToDeviceUnits(2));
+        g.DrawEllipse(ring, ringDot);
+        static double Linear(byte channel)
+        {
+          var v = channel / 255d;
+          return v <= .04045 ? v / 12.92 : Math.Pow((v + .055) / 1.055, 2.4);
+        }
+        var luminance = .2126 * Linear(selected.R) + .7152 * Linear(selected.G) + .0722 * Linear(selected.B);
+        var checkColor = luminance < .179 ? Color.White : Color.Black;
+        using var check = new Pen(checkColor, Math.Max(1.5f, LogicalToDeviceUnits(2))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(check, [new PointF(dot.Left + dot.Width * .25f, dot.Top + dot.Height * .52f),
+          new PointF(dot.Left + dot.Width * .43f, dot.Top + dot.Height * .7f),
+          new PointF(dot.Left + dot.Width * .76f, dot.Top + dot.Height * .32f)]);
+      }
       if (Focused && ShowFocusCues && i == _focus)
       {
-        dot.Inflate(2, 2);
+        dot.Inflate(LogicalToDeviceUnits(4), LogicalToDeviceUnits(4));
         using var focus = new Pen(StudioTheme.Current.Accent, 1.5f);
         g.DrawEllipse(focus, dot);
       }

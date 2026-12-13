@@ -177,7 +177,7 @@ internal sealed class StudioGlassMap : Control
   private sealed class RegionAccessibleObject(StudioGlassMap owner, AccessibleObject parent, int index) : AccessibleObject
   {
     public override string? Name { get => Labels[index]; set { } }
-    public override string? Description => owner.IsCustom(index) ? "已自定义" : "跟随全局";
+    public override string? Description => owner.IsCustom(index) ? "已自定义" : "跟随这张壁纸的默认值";
     public override AccessibleRole Role => AccessibleRole.RadioButton;
     public override AccessibleObject? Parent => parent;
     public override Rectangle Bounds => owner.IsHandleCreated ? owner.RectangleToScreen(owner.RegionBounds(index)) : Rectangle.Empty;

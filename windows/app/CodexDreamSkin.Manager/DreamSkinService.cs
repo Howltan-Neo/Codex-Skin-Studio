@@ -109,9 +109,7 @@ internal sealed partial class DreamSkinService : IDisposable
     result.ThrowIfFailed("更新外观播放设置");
   }
 
-  public Dictionary<string, int> ReadStudioSettings() => ReadStudioSettings(GetActiveWallpaperFraming());
-
-  private Dictionary<string, int> ReadStudioSettings(WallpaperFraming framing)
+  internal Dictionary<string, int> ReadStudioSettings(string? identity, DreamSkinStatus? status, WallpaperFraming framing)
   {
     var values = new Dictionary<string, int>(StringComparer.Ordinal)
     {
@@ -120,12 +118,24 @@ internal sealed partial class DreamSkinService : IDisposable
       ["set-x"] = (int)Math.Round(framing.X * 100),
       ["set-y"] = (int)Math.Round(framing.Y * 100),
     };
+    if (identity == status?.AppearanceIdentity && status is not null)
+    {
+      values["set-reveal"] = status.RevealPercent;
+      if (status.PanelTransparencyPercent is int percent) values["set-transparency"] = percent;
+    }
+    ReadStudioDefaults(values);
+    WallpaperAppearance.Load(_runtime.StateRoot, identity, values);
+    return values;
+  }
+
+  private void ReadStudioDefaults(Dictionary<string, int> values)
+  {
     try
     {
       using var document = ReadStateFile(Path.Combine(_runtime.StateRoot, "studio-appearance.json"), 1024, optional: true);
-      if (document is null) return values;
+      if (document is null) return;
       var root = document.RootElement;
-      if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var v) || v != 1) return values;
+      if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var v) || v != 1) return;
       void Read(JsonElement source, string property, string action)
       {
         if (!source.TryGetProperty(property, out var value)) return;
@@ -159,11 +169,16 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       // During replacement or recovery, keep the current wallpaper framing and use appearance defaults.
     }
-    return values;
   }
 
-  public async Task SetStudioSettingAsync(string kind, int value, CancellationToken cancellationToken)
+  public async Task SetStudioSettingAsync(string kind, int value, string? identity, int mode, CancellationToken cancellationToken)
   {
+    if (!WallpaperAppearance.IsGlobal(kind))
+    {
+      if (identity is null) throw new InvalidOperationException("请先选择一张壁纸。");
+      await WallpaperAppearance.SaveAsync(_runtime.StateRoot, identity, kind, value, mode, cancellationToken);
+      return;
+    }
     var launch = new ProcessStartInfo(_runtime.NodePath) { UseShellExecute = false, CreateNoWindow = true };
     launch.ArgumentList.Add(Path.Combine(_runtime.ScriptsRoot, "studio-session.mjs"));
     launch.ArgumentList.Add("setting");
@@ -290,7 +305,10 @@ internal sealed partial class DreamSkinService : IDisposable
       File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js"));
     var maxBytes = item.ApplyMode == "reference" ? WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes
       : scene || item.ApplyMode == "video" ? 128 * 1024 * 1024 : 10 * 1024 * 1024;
-    var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, scene ? item.ScenePath : item.ApplyPath, maxBytes);
+    // A poster is only a fallback for the original scene. Never preload a
+    // poster under its own identity when the live renderer is unavailable.
+    var path = item.ScenePath is not null && !scene ? null :
+      WallpaperEngineReferenceCatalog.GetGalleryFile(item, scene ? item.ScenePath : item.ApplyPath, maxBytes);
     if (path is null || (!scene && item.ApplyMode == "preview" &&
         Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase)))
     {
@@ -450,10 +468,9 @@ internal sealed partial class DreamSkinService : IDisposable
     Task.Run<WallpaperFraming?>(() =>
     {
       if (!item.CanApply) return null;
-      var path = File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js"))
-        ? WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024) : null;
+      var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024);
       path ??= WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, GalleryMediaLimit(item));
-      return path is null ? null : ReadMediaFraming(path, token);
+      return path is null ? null : ReadMediaFraming(item.ScenePath ?? path, token);
     }, token);
 
   public async Task<string> ApplyGalleryWallpaperAsync(
@@ -555,7 +572,7 @@ internal sealed partial class DreamSkinService : IDisposable
       try
       {
         await Task.Run(() => SaveGifPreviewFrame(path, still), cancellationToken);
-        await ApplyWallpaperCoreAsync(still, framing, cancellationToken, path, item.Title);
+        await ApplyWallpaperCoreAsync(still, framing, cancellationToken, item.ScenePath ?? path, item.Title);
       }
       finally
       {
@@ -569,7 +586,7 @@ internal sealed partial class DreamSkinService : IDisposable
     }
     else
     {
-      await ApplyWallpaperCoreAsync(path, framing, cancellationToken, displayName: item.Title);
+      await ApplyWallpaperCoreAsync(path, framing, cancellationToken, item.ScenePath, item.Title);
     }
     return item.ApplyMode ?? "image";
   }
@@ -790,10 +807,17 @@ internal sealed partial class DreamSkinService : IDisposable
     }
     return await RunWallpaperChangeAsync(async () =>
     {
+      var source = await Task.Run(() => GetStatus().AppearanceIdentity, cancellationToken);
       var result = await RunManagerCommandAsync(
         new[] { "-Action", "SaveTheme", "-Name", name.Trim() }, cancellationToken);
       result.ThrowIfFailed("保存当前主题");
-      return ParseThemeResult(result.StandardOutput);
+      var theme = ParseThemeResult(result.StandardOutput);
+      try { await Task.Run(() => WallpaperAppearance.SaveThemeCopy(_runtime.StateRoot, source, theme.Id)); }
+      catch (Exception error) when (error is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
+      {
+        throw new IOException("主题已保存，但未能复制壁纸的配色与玻璃设置。请刷新主题列表。", error);
+      }
+      return theme;
     }, cancellationToken);
   }
 
@@ -829,9 +853,14 @@ internal sealed partial class DreamSkinService : IDisposable
   public Task<WallpaperFraming> GetWallpaperFramingAsync(string path, CancellationToken cancellationToken = default) =>
     Task.Run(() => ReadMediaFraming(path, cancellationToken), cancellationToken);
 
-  private WallpaperFraming ReadMediaFraming(string mediaPath, CancellationToken token)
+  private WallpaperFraming ReadMediaFraming(string mediaPath, CancellationToken token) =>
+    ReadFraming(WallpaperRotation.MediaIdentity(mediaPath).ToLowerInvariant(), WallpaperFraming.Default, token);
+
+  internal Task<WallpaperFraming> ReadSavedFramingAsync(string id, WallpaperFraming fallback, CancellationToken token) =>
+    Task.Run(() => ReadFraming(WallpaperAppearance.ThemeIdentity(id), fallback, token), token);
+
+  private WallpaperFraming ReadFraming(string identity, WallpaperFraming fallback, CancellationToken token)
   {
-    var identity = WallpaperRotation.MediaIdentity(mediaPath).ToLowerInvariant();
     // The active entry is the last committed value, including after an interrupted archive write.
     using var active = ReadStateFile(Path.Combine(_runtime.StateRoot, "active-theme", "theme.json"), 1024 * 1024, optional: true);
     if (active?.RootElement is { ValueKind: JsonValueKind.Object } theme)
@@ -842,12 +871,12 @@ internal sealed partial class DreamSkinService : IDisposable
       if (version.ValueKind == JsonValueKind.Number && version.TryGetDouble(out var number) && number == 1 &&
           image.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(image.GetString()) &&
           id.ValueKind == JsonValueKind.String && id.GetString() == identity)
-        return WallpaperFraming.ReadPreference(WallpaperFraming.Property(theme, "wallpaperFraming")) ?? WallpaperFraming.Default;
+        return WallpaperFraming.Read(theme);
     }
 
     token.ThrowIfCancellationRequested();
     using var archived = ReadStateFile(Path.Combine(_runtime.StateRoot, "wallpaper-framing", identity + ".json"), 1024);
-    return archived is null ? WallpaperFraming.Default : WallpaperFraming.ReadPreference(archived.RootElement) ?? WallpaperFraming.Default;
+    return archived is null ? fallback : WallpaperFraming.ReadPreference(archived.RootElement) ?? fallback;
   }
 
   private static JsonDocument? ReadStateFile(string path, int limit, bool optional = false)
@@ -856,7 +885,7 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       if (!WallpaperEngineReferenceCatalog.HasRegularPathComponents(Path.GetPathRoot(path)!, path, file: true))
         throw new InvalidDataException("设置文件路径包含重解析点或不是常规文件。");
-      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
       var length = stream.Length;
       if (length is 0 || length > limit) return null;
       var bytes = new byte[(int)length];
@@ -918,30 +947,18 @@ internal sealed partial class DreamSkinService : IDisposable
 
   // A user can change media while a prior slider gesture is still saving.
   // Serialize media-scoped writes with apply / rotation, then compare the
-  // captured target inside the gate. Global effects can run independently.
+  // captured target inside the gate. Other appearance writes target their
+  // own files directly, so a switch never redirects an in-flight edit.
   internal Task<bool> SaveWallpaperFramingAsync(WallpaperFraming framing, DreamSkinStatus? target,
     CancellationToken token) => WriteActiveSettingAsync(
       WithFraming(["-Action", "SetWallpaperFraming"], framing), "保存壁纸取景", target, token);
-
-  internal Task<bool> SetWallpaperSettingAsync(string kind, int value, DreamSkinStatus? target,
-    CancellationToken token)
-  {
-    if (value is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(value));
-    var (action, label) = kind switch
-    {
-      "set-reveal" => ("SetReveal", "调整壁纸透出程度"),
-      "set-transparency" => ("SetPanelTransparency", "调整面板透明度"),
-      _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-    };
-    return WriteActiveSettingAsync(["-Action", action, "-Percent", value.ToString(CultureInfo.InvariantCulture)],
-      label, target, token);
-  }
 
   private Task<bool> WriteActiveSettingAsync(string[] command, string label, DreamSkinStatus? target,
     CancellationToken token) =>
     RunWallpaperChangeAsync(async () =>
     {
       if (target is null || !target.HasSameWallpaper(await Task.Run(GetStatus, token))) return false;
+      if (target.AppearanceIdentity is { } identity) command = [.. command, "-ExpectedWallpaperIdentity", identity];
       var result = await RunManagerCommandAsync(command, token);
       result.ThrowIfFailed(label);
       return true;
@@ -1085,13 +1102,13 @@ internal sealed partial class DreamSkinService : IDisposable
 
   public DreamSkinStatus GetStatus() => ReadStatus(out _);
 
-  internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible)
+  internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible, string? previewIdentity)
   {
     var status = ReadStatus(out var framing);
     if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target &&
         !IsManagedWindow(target))
       status = status with { RestartTarget = target };
-    return (status, visible ? ReadStudioSettings(framing) : null);
+    return (status, visible ? ReadStudioSettings(previewIdentity ?? status.AppearanceIdentity, status, framing) : null);
   }
 
   private bool IsManagedWindow(CodexWindowIdentity target)

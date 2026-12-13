@@ -75,6 +75,16 @@ internal sealed class StudioSlider : Control
   internal event EventHandler? ValueChanged;
   internal event EventHandler? ValueCommitted;
 
+  internal bool Editing => _dragging || _keyChanged;
+  internal void CancelEdit()
+  {
+    _keyChanged = false;
+    if (!_dragging) return;
+    _dragging = false;
+    Capture = false;
+    Invalidate();
+  }
+
   public StudioSlider()
   {
     SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |

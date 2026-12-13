@@ -41,7 +41,8 @@
     "data-dream-skin", SHELL_ATTR, "data-dream-ui", "data-dream-upload-alpha",
     "data-dream-art-wide", "data-dream-art-safe", "data-dream-task-mode",
     "data-dream-art-safe-area", "data-dream-art-task-mode", "data-dream-art-aspect",
-    "data-dream-art-ready",
+    "data-dream-art-ready", "data-dream-wallpaper-palette", "data-dream-wallpaper-colors",
+    "data-dream-picked-color",
   ];
   const initialRoute = new URLSearchParams(String(location.search || ""))
     .get("initialRoute") || "";
@@ -477,11 +478,55 @@
     };
   };
 
-  const wallpaperTextRoles = (palette, shell) => {
+  // HSL lightness alone loses both value and chroma when a set of swatches
+  // shares a hue. Map the sample's brightness into the shell's readable range,
+  // then add its original channel differences back to the glass.
+  const makeStudioSelectedPalette = (sample, shell) => {
+    const source = rgbToHsl(sample);
+    const chroma = (Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b)) / 255;
+    const saturation = source.s < .015 ? 0 : clamp(source.s * (.42 + .58 * chroma), .05, .78);
+    const light = shell === "light";
+    const value = .2126 * sample.r + .7152 * sample.g + .0722 * sample.b;
+    // Fixed shells have to fit the full ramp into one polarity. Follow mode
+    // can use a wider part of the ramp to separate neighbouring shades, even
+    // after the glass has been composited over a dark video frame.
+    const follow = studioPaletteMode === 0;
+    const center = light
+      ? (follow ? clamp(113 + .55 * value, 183, 250) : 181 + .27 * value)
+      : (follow ? Math.min(62, 11 + .35 * value) : 12 + .215 * value);
+    // Limit chroma as a whole. Clipping separate channels can turn greens
+    // into luminous glass or make two highlights converge on white.
+    const spread = Math.min(follow ? .75 : (light ? .67 : .61),
+      (center - 6) / Math.max(1, value - Math.min(sample.r, sample.g, sample.b)),
+      (255 - center) / Math.max(1, Math.max(sample.r, sample.g, sample.b) - value));
+    const channel = c => center + (c - value) * spread;
+    const panel = rgbToHex({ r: channel(sample.r), g: channel(sample.g), b: channel(sample.b) });
+    const edge = light ? 255 : 0;
+    const tone = (s, l, offset = 0) => rgbToHex(hslToRgb({ h: source.h + offset, s, l }));
+    const accentSaturation = source.s < .015 ? 0 : clamp(source.s * (.78 + .22 * chroma), .08, .85);
+    const accentLightness = light ? .24 + source.l * .15 : .59 + source.l * .22;
+    const accent = tone(accentSaturation, accentLightness);
+    const accentRgb = parseRgb(accent);
+    return {
+      background: rgbToHex(compositeColor(panel, { r: edge, g: edge, b: edge }, .78)),
+      panel,
+      panelAlt: rgbToHex(compositeColor(panel, accentRgb, .92)),
+      accent,
+      accentAlt: tone(accentSaturation * .85, light ? accentLightness + .08 : accentLightness + .05, 8),
+      secondary: tone(accentSaturation * .70, light ? .42 : .68, -16),
+      highlight: tone(accentSaturation * .80, light ? .37 : .65, 16),
+      text: tone(saturation * .38, light ? .075 : .97),
+      muted: tone(saturation * .30, light ? .32 : .78),
+      line: `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${light ? ".24" : ".28"})`,
+    };
+  };
+
+  const wallpaperTextRoles = (palette, shell, picked) => {
     const light = shell === "light";
     const accent = rgbToHsl(parseRgb(palette.accent));
-    const muted = rgbToHex(hslToRgb({ h: accent.h, s: accent.s * .42, l: light ? .23 : .87 }));
-    const link = rgbToHex(hslToRgb({ ...accent, l: light ? .23 : .86 }));
+    const muted = rgbToHex(hslToRgb({ h: accent.h, s: accent.s * .42,
+      l: picked ? (light ? .165 : .915) : (light ? .23 : .87) }));
+    const link = rgbToHex(hslToRgb({ ...accent, l: picked ? (light ? .16 : .92) : (light ? .23 : .86) }));
     const foregrounds = [palette.text, muted, link].map((color) => relativeLuminance(parseRgb(color)));
     // Test the darkest backdrop for light material and the brightest for dark.
     // Wallpaper filters, video and scene motion can all reach those extremes.
@@ -514,6 +559,11 @@
   const resolvedShell = () => {
     if (studioPaletteMode === 2) return "light";
     if (studioPaletteMode === 3) return "dark";
+    // A chosen sample takes the place of automatic image analysis. Only the
+    // "follow wallpaper" option may switch material polarity on a swatch click.
+    if (studioPaletteMode === 0 && studioPaletteColor) {
+      return relativeLuminance(parseRgb(studioPaletteColor)) >= .32 ? "light" : "dark";
+    }
     if (studioPaletteMode === 0 && artAnalysis?.shell) return artAnalysis.shell;
     if (UI_MODE === "wallpaper-only") return detectShellAppearance();
     if (THEME.appearance === "light" || THEME.appearance === "dark") return THEME.appearance;
@@ -567,15 +617,16 @@
     if (Object.values(uploadAlphas).some((alpha) => alpha !== null)) {
       setAttribute(root, "data-dream-upload-alpha", "true");
     } else root.removeAttribute("data-dream-upload-alpha");
-    const adaptive = makeAdaptivePalette(artAnalysis?.accentRgb, shell);
+    const selected = studioPaletteMode !== 1 && studioPaletteColor ? parseRgb(studioPaletteColor) : null;
+    const adaptive = selected ? makeStudioSelectedPalette(selected, shell) : makeAdaptivePalette(artAnalysis?.accentRgb, shell);
     if (UI_MODE === "wallpaper-only") {
-      const useWallpaperColors = artAnalysis && [0, 2, 3].includes(studioPaletteMode);
-      const palette = useWallpaperColors ? makeStudioWallpaperPalette(artAnalysis.accentRgb, shell, adaptive) : adaptive;
+      const useWallpaperColors = Boolean(selected || (artAnalysis && [0, 2, 3].includes(studioPaletteMode)));
+      const palette = selected ? adaptive : useWallpaperColors ? makeStudioWallpaperPalette(artAnalysis.accentRgb, shell, adaptive) : adaptive;
       setStyleProperty(root, "--ds-wallpaper-base", palette.background);
       setStyleProperty(root, "--ds-wallpaper-tint", palette.panel);
       setStyleProperty(root, "--ds-wallpaper-accent", palette.accent);
       if (studioPaletteMode === 2 || studioPaletteMode === 3 || useWallpaperColors) {
-        const { muted, link, contrastFloor } = wallpaperTextRoles(palette, shell);
+        const { muted, link, contrastFloor } = wallpaperTextRoles(palette, shell, Boolean(selected));
         const ink = readableAccentInk(palette.accent, palette.panel, 1);
         setAttribute(root, "data-dream-wallpaper-palette", shell);
         for (const [name, color] of Object.entries({
@@ -586,6 +637,8 @@
       } else root.removeAttribute("data-dream-wallpaper-palette");
       if (useWallpaperColors) setAttribute(root, "data-dream-wallpaper-colors", "");
       else root.removeAttribute("data-dream-wallpaper-colors");
+      if (selected) setAttribute(root, "data-dream-picked-color", "");
+      else root.removeAttribute("data-dream-picked-color");
       return;
     }
     const legacyLight = (THEME.appearance === undefined || THEME.appearance === "auto"
@@ -593,11 +646,11 @@
       && THEME.colorMode !== "explicit" && shell === "light";
     const structural = new Set(["background", "panel", "panelAlt", "text", "muted"]);
     const pick = (name) => {
-      const allowExplicit = explicit.has(name) && !(legacyLight && structural.has(name));
+      const allowExplicit = !selected && explicit.has(name) && !(legacyLight && structural.has(name));
       return allowExplicit && typeof colors[name] === "string" ? colors[name] : adaptive[name];
     };
     const accent = pick("accent");
-    const accentAlt = explicit.has("accentAlt") ? pick("accentAlt") : (explicit.has("accent") ? accent : adaptive.accentAlt);
+    const accentAlt = !selected && explicit.has("accentAlt") ? pick("accentAlt") : (!selected && explicit.has("accent") ? accent : adaptive.accentAlt);
     const variables = {
       "--ds-bg": pick("background"),
       "--ds-panel": pick("panel"),
@@ -608,20 +661,21 @@
       "--ds-purple": pick("highlight"),
       "--ds-text": pick("text"),
       "--ds-muted": pick("muted"),
-      "--ds-line": explicit.has("line") && typeof colors.line === "string" ? colors.line : adaptive.line,
+      "--ds-line": !selected && explicit.has("line") && typeof colors.line === "string" ? colors.line : adaptive.line,
     };
 
     for (const [name, value] of Object.entries(variables)) {
       if (typeof value === "string" && value) setStyleProperty(root, name, value);
     }
-    if (explicit.has("accent")) {
+    if (selected || explicit.has("accent")) {
       const accentInk = readableAccentInk(
         accent,
         variables["--ds-panel"],
         panelAlpha ?? 0.94,
       );
       if (accentInk) setStyleProperty(root, "--ds-on-accent", accentInk);
-    }
+    } else if (studioSelectedInk) root.style.removeProperty("--ds-on-accent");
+    studioSelectedInk = Boolean(selected);
     const publicColors = {
       "--ds-theme-color-background": `rgb(${rgbString(variables["--ds-bg"])} / ${backgroundAlpha})`,
       "--ds-theme-color-panel": `rgb(${rgbString(variables["--ds-panel"])} / ${panelAlpha})`,
@@ -738,6 +792,8 @@
   let panelTransparency = THEME.userTransparency;
   let studioGlass = null;
   let studioPaletteMode = null;
+  let studioPaletteColor = null;
+  let studioSelectedInk = false;
   let titlebarGlass = null;
 
   const clearTitlebarGlass = () => {
@@ -1332,6 +1388,87 @@
     return true;
   };
 
+  function readVideoPillarbox(media, context) {
+    const { width, height } = context.canvas;
+    context.drawImage(media, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const brightness = (x, y) => {
+      const i = (y * width + x) * 4;
+      return Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+    };
+    const scan = (start, step) => {
+      let inset = 0;
+      for (; inset < width * .38; inset += 1) {
+        const x = start + inset * step;
+        let black = true;
+        for (let y = 0; y < height && black; y += 1) black = brightness(x, y) <= 12;
+        if (!black) break;
+      }
+      if (inset < 2 || inset >= width * .38) return 0;
+      for (let x = inset; x < inset + 3; x += 1) {
+        let visible = 0;
+        for (let y = 0; y < height; y += 1) {
+          if (brightness(start + x * step, y) >= 36) visible += 1;
+        }
+        if (visible >= height / 3) return x;
+      }
+      return 0;
+    };
+    const left = scan(0, 1);
+    const right = scan(width - 1, -1);
+    // Require a hard edge on both sides so dark parts of a wallpaper are kept.
+    if (!left || !right || Math.abs(left - right) > 2) return null;
+    return [left, right];
+  }
+
+  function watchVideoPillarbox(media) {
+    if (!window.CSS?.supports("object-view-box", "inset(0 1%)")) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 192;
+    canvas.height = 54;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    const property = "object-view-box";
+    let attempts, lastTime, previous, consistent;
+    const stop = () => media.removeEventListener("timeupdate", sample);
+    const reset = () => {
+      stop();
+      media.style.removeProperty(property);
+    };
+    function sample() {
+      if (!media.isConnected) { stop(); return; }
+      if (media.readyState < 2 || media.currentTime === lastTime) return;
+      lastTime = media.currentTime;
+      attempts += 1;
+      try {
+        const insets = readVideoPillarbox(media, context);
+        // Check several decoded frames so opening fades and scene changes do
+        // not toggle framing during playback.
+        consistent = insets && previous && insets.every((value, i) => Math.abs(value - previous[i]) <= 1)
+          ? consistent + 1 : 1;
+        previous = insets;
+        if (insets && consistent >= 3) {
+          const [left, right] = insets.map(value => (value + 1) * 100 / canvas.width);
+          media.style.setProperty(property, `inset(0 ${right}% 0 ${left}%)`);
+          stop();
+        }
+      } catch { stop(); }
+      if (attempts >= 12) stop();
+    }
+    const start = () => {
+      reset();
+      attempts = 0;
+      lastTime = null;
+      previous = null;
+      consistent = 0;
+      media.addEventListener("timeupdate", sample);
+      sample();
+    };
+    media.addEventListener("emptied", reset);
+    media.addEventListener("loadeddata", start);
+    if (media.readyState >= 2) start();
+  }
+
   const syncMediaElement = () => {
     // Late poster callbacks (seeked or the fallback timeout) must not rebuild
     // the media element on a cleaned-up or replaced install.
@@ -1422,6 +1559,7 @@
       media.preload = "auto";
       media.addEventListener?.("loadeddata", () => sampleVideoArtwork(media), { once: true });
       document.body.appendChild(media);
+      if (!videoConfig.streamUrl) watchVideoPillarbox(media);
       // A staged wallpaper may have decoded before the renderer adopted it.
       if (media.readyState >= 2) Promise.resolve().then(() => sampleVideoArtwork(media));
     }
@@ -2155,6 +2293,7 @@
       canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none";
       canvas.style.objectFit = root.getPropertyValue("--dream-wallpaper-fit") || "cover";
       canvas.style.objectPosition = root.getPropertyValue("--dream-wallpaper-position") || "center";
+      if (source === video) canvas.style.objectViewBox = video.style.objectViewBox;
       canvas.style.filter = root.getPropertyValue("--ds-wallpaper-filter") || "none";
       canvas.style.transform = "var(--ds-wallpaper-layer-transform)";
       canvas.style.opacity = String(videoConfig.wallpaperReveal);
@@ -2762,11 +2901,23 @@
       }
       return true;
     },
-    setStudioPaletteMode(mode) {
-      if (![0, 1, 2, 3].includes(mode)) return false;
-      if (studioPaletteMode !== mode) {
+    setStudioPaletteMode(mode, color = null) {
+      if (![0, 1, 2, 3].includes(mode) ||
+          (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))) return false;
+      const normalized = color?.toLowerCase() ?? null;
+      if (studioPaletteMode !== mode || studioPaletteColor !== normalized) {
+        const sameMode = studioPaletteMode === mode;
         studioPaletteMode = mode;
-        applyRootState(document.documentElement);
+        studioPaletteColor = normalized;
+        const root = document.documentElement;
+        if (!sameMode) applyRootState(root);
+        else if (mode !== 1) {
+          // A swatch may change polarity, but never the framing, playback
+          // or source. Material opacity follows the shell in CSS.
+          const shell = resolvedShell();
+          setAttribute(root, SHELL_ATTR, shell);
+          applyTheme(root, shell);
+        }
       }
       return true;
     },

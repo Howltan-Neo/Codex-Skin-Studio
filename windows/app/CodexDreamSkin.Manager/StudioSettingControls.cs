@@ -469,6 +469,18 @@ internal sealed class StudioCheckBox : CheckBox
 // presenting a compact switch that fills the settings row.
 internal sealed class StudioToggle : CheckBox
 {
+  private string? _detail;
+  internal string? Detail
+  {
+    get => _detail;
+    set
+    {
+      if (_detail == value) return;
+      _detail = AccessibleDescription = value;
+      Invalidate();
+    }
+  }
+
   private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
   private long _animationStart;
   private float _from;
@@ -561,6 +573,14 @@ internal sealed class StudioToggle : CheckBox
     using var knob = new SolidBrush(Enabled ? (Checked ? theme.OnPrimary : theme.IsDark ? theme.Muted : theme.Surface) : theme.Muted);
     g.FillEllipse(knob, x, y, diameter, diameter);
     var labelWidth = Math.Max(0, area.Left - (int)(8 * scale));
+    if (_detail is { Length: > 0 })
+    {
+      var start = TextRenderer.MeasureText(g, Text, Font).Width + LogicalToDeviceUnits(5);
+      if (labelWidth - start >= LogicalToDeviceUnits(56))
+        TextRenderer.DrawText(g, _detail, StudioTypography.For(9f, FontStyle.Regular),
+          new Rectangle(start, 0, labelWidth - start, Height), theme.Muted,
+          TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
     TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, labelWidth, Height),
       Enabled ? theme.Ink : theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
       TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readThemeTransparency, themePreferencesPath } from "../runtime/theme-preferences.mjs";
+import { builtInThemeCss, readThemeTransparency, themePreferencesPath } from "../runtime/theme-preferences.mjs";
 import * as mac from "../macos/scripts/injector.mjs";
 import * as windows from "../windows/scripts/injector.mjs";
 
@@ -14,6 +14,30 @@ const warnings = [];
 const options = { preferencesPath, warn: (message) => warnings.push(message) };
 const write = (themes) => fs.writeFile(preferencesPath, JSON.stringify({ schemaVersion: 1, themes }));
 try {
+  for (const platform of ["windows", "macos"]) {
+    const css = await fs.readFile(path.join(root, platform, "assets", "dream-skin.css"), "utf8");
+    const slim = builtInThemeCss(css, "wallpaper-only");
+    assert.equal(builtInThemeCss(css, "full"), css);
+    assert.ok(slim.length < css.length * .65);
+    assert.ok(!slim.includes("begin full UI") && !slim.includes("end full UI"));
+    assert.ok(slim.includes("dreamskin-accessibility") && slim.includes("--ds-area-filter"));
+    for (const group of css.matchAll(/\/\* begin full UI \*\/([\s\S]*?)\/\* end full UI \*\//g)) {
+      const rules = group[1].replace(/\/\*[\s\S]*?\*\//g, "");
+      assert.equal(rules.split("{").length, rules.split("}").length);
+      for (const match of rules.matchAll(/([^{}]+)\{/g)) {
+        const selector = match[1].trim();
+        if (/^@(media|layer) /.test(selector)) continue;
+        // Collapse nested :is(), :not(), and :has() before checking all
+        // comma-separated selectors in a rule, including shared declarations.
+        let flat = selector;
+        while (/\([^()]*\)/.test(flat)) flat = flat.replace(/\([^()]*\)/g, "");
+        for (const part of flat.split(",")) {
+          assert.match(part.trim(), /^(?:html|:root)\[data-dream-skin="active"\]\[data-dream-ui="full"\]/,
+            "Only full-skin selectors may be omitted from the wallpaper payload");
+        }
+      }
+    }
+  }
   assert.equal(themePreferencesPath("darwin", {}, "/test"), path.join("/test", "Library", "Application Support", "CodexDreamSkinStudio", "theme-preferences.json"));
   assert.equal(themePreferencesPath("win32", { LOCALAPPDATA: "/local" }, "/test"), path.join("/local", "CodexSkinStudio", "theme-preferences.json"));
   assert.equal(await readThemeTransparency("test", options), undefined);

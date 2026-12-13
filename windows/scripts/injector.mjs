@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
+import { builtInThemeCss, normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
 import { constants as fsConstants, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -9,7 +9,8 @@ import { relayStudioScene } from "./studio-scene-relay.mjs";
 import {
   applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, prepareImage,
   finishStudioCovers, finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences,
-  requestStudioCovers, requestStudioWorkspace, requestStudioHint, studioDefaults, updateControls,
+  requestStudioCovers, requestStudioWorkspace, requestStudioHint, studioDefaults, studioLooksDirectory,
+  refreshWallpaperLook, studioLookTransition, studioWallpaperIdentity, updateControls,
 } from "./studio-session.mjs";
 import {
   normalizeThemeColor,
@@ -53,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.0.2";
+const SKIN_VERSION = "2.0.3";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -944,6 +945,7 @@ export async function loadTheme(themeDir, preferenceOptions = {}) {
   const fingerprint = fingerprintHash.digest("hex");
   return {
     theme,
+    wallpaperIdentity: studioWallpaperIdentity(raw),
     themePath,
     imagePath: realMediaPath,
     mediaPath: realMediaPath,
@@ -968,10 +970,11 @@ export async function loadTheme(themeDir, preferenceOptions = {}) {
 
 export async function loadPayload(themeDir = path.join(root, "assets"), candidateTheme = null) {
   const loadedTheme = candidateTheme ?? await loadTheme(themeDir);
-  const [css, template] = await Promise.all([
+  const [styles, template] = await Promise.all([
     fs.readFile(path.join(root, "assets", "dream-skin.css"), "utf8"),
     fs.readFile(path.join(root, "assets", "renderer-inject.js"), "utf8"),
   ]);
+  const css = builtInThemeCss(styles, loadedTheme.theme.ui);
   const combinedCss = loadedTheme.safeCssRuntime
     ? `${css}\n${loadedTheme.safeCssRuntime}\n` : css;
   // Static image themes ship their wallpaper as the CSS art layer. Scene
@@ -1329,11 +1332,11 @@ export async function setOpacityOnSession(session, value, revision = null) {
   return opacity;
 }
 
-export async function setWallpaperPresentationOnSession(session, payload) {
+export async function setWallpaperPresentationOnSession(session, payload, preferences = {}) {
   const presentation = {
-    opacity: payload.theme.media.opacity,
+    opacity: Number.isFinite(preferences.reveal) ? preferences.reveal / 100 : payload.theme.media.opacity,
     framing: payload.theme.wallpaperFraming ?? null,
-    transparency: payload.theme.userTransparency ?? null,
+    transparency: preferences.transparency ?? payload.theme.userTransparency ?? null,
   };
   const applied = await session.evaluate(`(() => {
     const state = window.__CODEX_DREAM_SKIN_STATE__;
@@ -1344,10 +1347,10 @@ export async function setWallpaperPresentationOnSession(session, payload) {
   if (!applied) await applyToSession(session, payload);
 }
 
-export async function applyToSession(session, loadedPayload) {
+export async function applyToSession(session, loadedPayload, controls = null) {
   if (!loadedPayload?.payload || !loadedPayload.revision) throw new Error("A loaded theme is required");
   if (session.studioApplying) {
-    return session.studioApplying.catch(() => {}).then(() => applyToSession(session, loadedPayload));
+    return session.studioApplying.catch(() => {}).then(() => applyToSession(session, loadedPayload, controls));
   }
   const applying = (async () => {
     const active = await session.evaluate(`(() => {
@@ -1369,10 +1372,12 @@ export async function applyToSession(session, loadedPayload) {
       }
       const transition = session.studioPayload?.mediaRevision &&
         session.studioPayload.mediaRevision !== loadedPayload.mediaRevision;
-      if (!transition) await session.evaluate(loadedPayload.payload);
+      const firstLook = studioLookTransition(session, controls);
+      if (!transition) await session.evaluate(firstLook ? loadedPayload.payload + "\n;" + firstLook : loadedPayload.payload);
       else await session.evaluate(`(async () => {
         const previous = await window.__CODEX_DREAM_SKIN_STATE__?.captureStudioWallpaper?.();
         ${loadedPayload.payload}
+        ;${firstLook}
         if (!previous || !document.body) return;
         const id = "codex-skin-studio-wallpaper-transition";
         document.getElementById(id)?.remove();
@@ -2093,14 +2098,28 @@ async function runOneShot(options) {
   if (failed) process.exitCode = 2;
 }
 
-function studioControlValues(preferences, theme) {
+export function studioControlValues(preferences, payload) {
+  const theme = payload?.theme;
   return {
     ...preferences,
-    reveal: theme ? Math.round(theme.media.opacity * 100) : null,
-    transparency: theme?.userTransparency ?? null,
+    wallpaperIdentity: payload?.wallpaperIdentity,
+    reveal: theme ? preferences.reveal ?? Math.round(theme.media.opacity * 100) : null,
+    transparency: preferences.transparency ?? theme?.userTransparency ?? null,
     fit: theme?.wallpaperFraming?.mode === "contain" ? 1 : 0,
     zoom: Math.round((theme?.wallpaperFraming?.zoom ?? 1) * 100),
     framing: theme?.wallpaperFraming ?? null,
+  };
+}
+
+export function createStudioLookDeadline() {
+  let previous = -Infinity;
+  let burstStart;
+  return now => {
+    // An atomic replacement can report removal and arrival in the same few
+    // milliseconds. Coalesce the pair once, then debounce rapid further edits.
+    if (now - previous >= 90 || now < previous) burstStart = now;
+    previous = now;
+    return now + (now - burstStart < 6 ? 2 : 32);
   };
 }
 
@@ -2121,6 +2140,9 @@ async function runWatch(options) {
   let loadedPayload = null;
   let paused = false;
   let preferences = studioDefaults;
+  let preferencesFor = null;
+  let preferencesDue = 0;
+  let watchedPreferences = true;
   let codexUpdate = null;
   let nextUpdateRead = 0;
   let controlReceipt = 0;
@@ -2129,24 +2151,55 @@ async function runWatch(options) {
   let signalled = false;
   let resume;
   const wake = () => { signalled = true; resume?.(); };
+  let lookDue = 0;
+  const nextLookDeadline = createStudioLookDeadline();
+  const invalidateLook = () => {
+    preferencesDue = 0;
+    const deadline = nextLookDeadline(Date.now());
+    if (!lookDue || deadline < lookDue) resume?.();
+    lookDue = deadline;
+  };
   const directoryWatchers = [];
-  function watchSettings(directory, names) {
-    const accepted = new Set(names.map(name => name.toLowerCase()));
+  function watchSettings(directory, names, onChange = wake) {
+    const accepted = typeof names === "function" ? names : name => names.includes(name);
     try {
       const watcher = watch(directory, (_, name) => {
-        if (name && accepted.has(name.toLowerCase())) wake();
+        if (!name || accepted(name.toLowerCase())) onChange();
       });
-      watcher.on("error", () => watcher.close());
+      watcher.on("error", () => { watchedPreferences = false; watcher.close(); });
       directoryWatchers.push(watcher);
-    } catch { /* The bounded audit loop also recovers from unavailable watches. */ }
+    } catch { watchedPreferences = false; }
   }
   if (controlsSource) {
     if (options.themeDir) watchSettings(options.themeDir, ["theme.json"]);
-    // A native Studio edit atomically renames the finished preferences file.
-    // Ignore staging files, scene frames and other churn in the state folder.
-    watchSettings(path.dirname(options.pauseFile), ["studio-appearance.json", path.basename(options.pauseFile)]);
+    // Do not scan the library or open one file per picture on each tick. Only
+    // the final atomic rename for the visible wallpaper needs to wake us.
+    const invalidate = () => { preferencesDue = 0; wake(); };
+    watchSettings(path.dirname(options.pauseFile), ["studio-appearance.json", path.basename(options.pauseFile).toLowerCase()], invalidate);
+    try {
+      watchSettings(await studioLooksDirectory(options.pauseFile),
+        name => name === loadedPayload?.wallpaperIdentity + ".json", invalidateLook);
+    } catch { watchedPreferences = false; }
   }
   let lastPreferencesError = 0;
+  async function refreshPreferences() {
+    if (!controlsSource || !loadedPayload) return;
+    const identity = loadedPayload.wallpaperIdentity;
+    if (identity === preferencesFor && watchedPreferences && Date.now() < preferencesDue) return;
+    lookDue = 0;
+    preferencesDue = Date.now() + 15000;
+    preferencesFor = identity;
+    try { preferences = await readStudioPreferences(options.pauseFile, identity); }
+    catch (error) {
+      // A damaged look must not keep the previous wallpaper's colors or pause
+      // state on screen. Retain valid general settings while it is repaired.
+      preferences = await readStudioPreferences(options.pauseFile).catch(() => studioDefaults);
+      if (Date.now() - lastPreferencesError >= 30000) {
+        console.error(`[skin-studio] appearance settings unavailable: ${error.code ?? "invalid settings file"}`);
+        lastPreferencesError = Date.now();
+      }
+    }
+  }
   const relay = relayStudioScene(options.pauseFile, () => ({
     payload: loadedPayload,
     sessions: [...sessions.values()],
@@ -2236,17 +2289,14 @@ async function runWatch(options) {
           codexUpdate = await readInstalledCodexUpdate(options.pauseFile, options.browserId);
           nextUpdateRead = Date.now() + 5000;
         }
-        try { preferences = await readStudioPreferences(options.pauseFile); }
-        catch (error) {
-          if (Date.now() - lastPreferencesError >= 30000) {
-            console.error(`[skin-studio] appearance settings unavailable: ${error.code ?? "invalid settings file"}`);
-            lastPreferencesError = Date.now();
-          }
-        }
+        await refreshPreferences();
         for (const [id, session] of sessions) {
           if (!activeIds.has(id)) continue;
-          const theme = (session.studioPayload ?? loadedPayload)?.theme;
-          const values = () => ({ ...studioControlValues(preferences, theme), codexUpdate });
+          const payload = session.studioPayload ?? loadedPayload;
+          const current = payload.wallpaperIdentity === preferencesFor;
+          const retained = current ? null : await readStudioPreferences(options.pauseFile, payload.wallpaperIdentity)
+            .catch(() => studioDefaults);
+          const values = () => ({ ...studioControlValues(retained ?? preferences, payload), codexUpdate });
           try {
             await mountControls(session, controlsSource, values());
             const receipt = ++controlReceipt;
@@ -2264,7 +2314,11 @@ async function runWatch(options) {
             }
             if (pending?.action) {
               try {
-                preferences = await applyStudioAction(options.pauseFile, pending.action);
+                if (!current || (pending.identity && pending.identity !== payload.wallpaperIdentity)) {
+                  await updateControls(session, values(), true, "壁纸已切换，请在新壁纸上重新调整", receipt);
+                  continue;
+                }
+                preferences = await applyStudioAction(options.pauseFile, pending.action, payload.wallpaperIdentity);
                 const updated = values();
                 if (pending.action.kind === "set-reveal") updated.reveal = pending.action.value;
                 if (pending.action.kind === "set-transparency") updated.transparency = pending.action.value;
@@ -2333,6 +2387,7 @@ async function runWatch(options) {
       paused = nextPaused;
 
       if (pauseChanged || payloadChanged) {
+        if (!paused) await refreshPreferences();
         for (const [id, session] of sessions) {
           if (!activeIds.has(id)) continue;
           try {
@@ -2345,13 +2400,14 @@ async function runWatch(options) {
               delete session.studioPayload;
             } else {
               if (!pauseChanged && isWallpaperPresentationChange(session.studioPayload, loadedPayload)) {
-                await setWallpaperPresentationOnSession(session, loadedPayload);
+                await setWallpaperPresentationOnSession(session, loadedPayload, preferences);
               } else {
-                await applyToSession(session, loadedPayload);
+                await applyToSession(session, loadedPayload, controlsSource
+                  ? { ...studioControlValues(preferences, loadedPayload), codexUpdate } : null);
               }
               session.studioPayload = loadedPayload;
               if (controlsSource) {
-                await updateControls(session, { ...studioControlValues(preferences, loadedPayload.theme), codexUpdate }).catch(() => {});
+                await updateControls(session, { ...studioControlValues(preferences, loadedPayload), codexUpdate }).catch(() => {});
               }
               let nextEarlyScript = null;
               try {
@@ -2445,7 +2501,13 @@ async function runWatch(options) {
           else if (!earlyApplied || loadedPayload.mediaType === "video") {
             await applyToSession(session, loadedPayload);
           }
-          if (!paused) session.studioPayload = loadedPayload;
+          if (!paused) {
+            session.studioPayload = loadedPayload;
+            if (controlsSource) {
+              await mountControls(session, controlsSource, { ...studioControlValues(preferences, loadedPayload), codexUpdate })
+                .catch(() => {});
+            }
+          }
           sessions.set(target.id, session);
           if (controlsSource) session.on("Runtime.consoleAPICalled", ({ type, args }) => {
             if (type === "debug" && args?.length === 1 && args[0].value === "skin-studio:request-ready") wake();
@@ -2462,11 +2524,30 @@ async function runWatch(options) {
           rejectTarget(target, 2500, error);
         }
       }
-      if (!signalled && !stopping) await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 1200);
-        resume = () => { clearTimeout(timer); resolve(); };
-      });
-      resume = undefined;
+      // Use the existing sleep, not another timer or a concurrent reader.
+      // Native edits can touch only already-attached sessions for this exact
+      // wallpaper. A window, pause, theme or control event takes the full path.
+      const nextAudit = Date.now() + 1200;
+      while (!signalled && !stopping && !identityAnchor.closed && Date.now() < nextAudit) {
+        const due = !paused && lookDue ? Math.min(nextAudit, lookDue) : nextAudit;
+        if (Date.now() < due) {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, due - Date.now());
+            resume = () => { clearTimeout(timer); resolve(); };
+          });
+          resume = undefined;
+          continue;
+        }
+        if (paused || !lookDue) break;
+        await refreshPreferences();
+        if (lookDue || signalled || stopping || identityAnchor.closed) continue;
+        const payload = loadedPayload;
+        if (!payload || preferencesFor !== payload.wallpaperIdentity) break;
+        const values = { ...studioControlValues(preferences, payload), codexUpdate };
+        await Promise.allSettled([...sessions.values()]
+          .filter(session => session.studioPayload?.revision === payload.revision)
+          .map(session => refreshWallpaperLook(session, values, payload.revision)));
+      }
       if (signalled && !stopping) {
         const remaining = cycleStart + 75 - Date.now();
         if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));

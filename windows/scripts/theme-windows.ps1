@@ -499,14 +499,14 @@ function Write-DreamSkinWallpaperFramingPreference {
 function Set-DreamSkinWallpaperSelectionFraming {
   param([object]$Theme, [object]$Paths, [string]$Identity, [AllowNull()][object]$Framing, [switch]$KeepThemeFraming)
   if ($null -eq $Framing) { $Framing = Read-DreamSkinWallpaperFramingPreference -Paths $Paths -Identity $Identity }
-  $Theme.PSObject.Properties.Remove('wallpaperFramingIdentity')
+  # A saved theme can have only art.focusX/Y. Keep its identity even without
+  # a crop, so its first adjustment is attached to the same source on return.
+  $Theme | Add-Member -NotePropertyName wallpaperFramingIdentity -NotePropertyValue $Identity -Force
   if ($null -ne $Framing) {
     $Theme | Add-Member -NotePropertyName wallpaperFraming -NotePropertyValue $Framing -Force
-    $Theme | Add-Member -NotePropertyName wallpaperFramingIdentity -NotePropertyValue $Identity -Force
   } elseif (-not $KeepThemeFraming) {
     $Theme | Add-Member -NotePropertyName wallpaperFraming -NotePropertyValue `
       ([pscustomobject]@{ mode = 'cover'; zoom = 1.0; x = 0.5; y = 0.5 }) -Force
-    $Theme | Add-Member -NotePropertyName wallpaperFramingIdentity -NotePropertyValue $Identity -Force
   }
 }
 

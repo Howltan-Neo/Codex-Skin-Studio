@@ -1,12 +1,12 @@
-# Codex Skin Studio 2.0.2 · 高清图册
+# Codex Skin Studio 2.0.3 · 高清图册
 
-[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
+[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt)
 
 跟着「日落山谷4K」看一张 Wallpaper Engine 壁纸如何适配 Codex 窗口。[在本机图库选中它](#library) → [查看完整场景、重新取景并对照实机效果](#frame) → [用已有播单轮播](#order)。
 
-以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.2 更新日志](../releases/v2.0.2.md)
+以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.3 更新日志](../releases/v2.0.3.md)
 
-[窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
+[单张壁纸设置](#looks) · [回复表格](#tables) · [窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
 
 <a id="windows"></a>
 
@@ -15,6 +15,18 @@
 点击截图可查看原尺寸。下图是收起侧栏的新聊天窗口。看看月亮和输入框各自的位置，再对照[浅色窗口](codex-framed.png)与[内置主题](codex-preset.png)。
 
 [![月亮在新聊天标题右上方，深青色输入区透出绿色草地](codex-moon.png)](codex-moon.png)
+
+<a id="looks"></a>
+
+## 每张壁纸都有自己的配色、取景和玻璃
+
+在 Studio 里点预览下方的色块，给这张壁纸选一个主题色。打开 **画面** 调整取景并应用，再到 **外观** 里选中输入框，调节雾化、高光和透明度。如果选中的是预览图，新配色会在应用这张壁纸时生效，当前聊天保持原样。
+
+| 日落山谷 · 127% 取景 | 富士山 · 112% 取景 |
+| :---: | :---: |
+| <a href="look-sunset.png"><img width="292" src="look-sunset.png" alt="日落山谷选中蓝色色块，输入框雾化 19 px、高光 36%、透明度 28%"></a> | <a href="look-fuji.png"><img width="292" src="look-fuji.png" alt="富士山选中紫色色块，输入框雾化 6 px、高光 18%、透明度 46%"></a> |
+
+手动切换或等播单轮播回来，Studio 会恢复各自的设置。想让颜色重新跟随壁纸，再点一次打勾的色块，或在 Codex 壁纸工作区的 **外观** 页找到「此壁纸主题色」，点「恢复自动」。
 
 <a id="library"></a>
 
@@ -92,6 +104,14 @@
 
 [![深色 Studio 右栏打开外观，区域示意图选中输入框，下面依次是开关与三个滑块](appearance.png)](appearance.png)
 
+<a id="tables"></a>
+
+## 回复里的表格和正文共用玻璃
+
+表格下方保留壁纸的颜色，宽表左右滑动时，圆角留在可视区域的边缘。下面用前两张壁纸的设置做了示例。
+
+[![内置主题上显示一张对照表，列出两张壁纸的缩放、输入框雾化、高光和透明度](reply-table.png)](reply-table.png)
+
 <a id="appearance"></a>
 
 ## 换图、暂停和恢复外观的快捷入口
@@ -102,7 +122,7 @@
 
 | 外观菜单 | 个性化设置 |
 | :---: | :---: |
-| <a href="codex-menu.png"><img src="codex-menu.png" alt="顶部外观菜单里的个性化设置、壁纸工作区、Studio 和恢复官方外观" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="壁纸透出程度、缩放、面板透明度、配色和全局玻璃设置" width="384"></a> |
+| <a href="codex-menu.png"><img src="codex-menu.png" alt="顶部外观菜单里的个性化设置、壁纸工作区、Studio 和恢复官方外观" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="壁纸透出程度、缩放、主题色和这张壁纸的默认玻璃" width="384"></a> |
 
 <a href="codex-workspace.png"><img src="codex-workspace.png" alt="播放页分组显示播单和自动轮播、场景帧率、画面滤镜、构图与适配" width="478"></a>
 
@@ -124,6 +144,6 @@
 
 ---
 
-**截图说明**　Windows 管理器使用 2.0.2 和独立的 20 张素材库。Codex 全窗图来自真实的空白新聊天窗口，风景图使用本地场景的完整静帧。工作区和菜单特写来自同版组件在独立 Chromium 中的两倍像素截图，使用示例数据。重启提示取自本次修复的实机验收。示例壁纸版权归各自作者，安装包仅附带内置主题。
+**截图说明**　两张壁纸的参数对照和 Studio 外观全窗图来自 Windows 2.0.3 管理器的独立演示播单。分区玻璃、个性化设置特写及示例表格由 2.0.3 组件在隔离的 Chromium 窗口中以两倍像素渲染，使用示例数据。其余未变界面沿用 2.0.2 的截图，其中 Codex 全窗图来自真实的空白新聊天窗口，风景图使用本地场景的完整静帧。壁纸版权归各自作者，安装包仅附带内置主题。
 
-[下载 2.0.2](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)
+[下载 2.0.3](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.3) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)

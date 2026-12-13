@@ -79,6 +79,8 @@ internal sealed class StudioReadout : Label
     box.SetBounds(Width - width, Math.Max(0, (Height - box.PreferredHeight) / 2), width, box.PreferredHeight);
   }
 
+  internal void CancelEdit() => Finish(false);
+
   private void Finish(bool commit)
   {
     if (_input is not { } input) return;

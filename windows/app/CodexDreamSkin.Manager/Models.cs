@@ -147,6 +147,8 @@ internal sealed record DreamSkinStatus(
   string? ActiveThemeId = null)
 {
   internal CodexWindowIdentity? RestartTarget { get; init; }
+  internal string? AppearanceIdentity => WallpaperAppearance.ValidIdentity(FramingIdentity)
+    ? FramingIdentity : ActiveThemeId is { Length: > 0 and <= 80 } id ? WallpaperAppearance.ThemeIdentity(id) : null;
 
   // A live Studio scene is represented by its committed JPEG first frame.
   // Match only the validated scene source, never a same-named static cover.

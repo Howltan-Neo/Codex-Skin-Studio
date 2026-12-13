@@ -2,6 +2,15 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+// A wallpaper-only attachment never enables the full skin. Filter the trusted
+// stylesheet before hashing or copying it into each renderer, and before any
+// validated community CSS is appended. A different UI mode gets a new payload.
+export function builtInThemeCss(css, ui) {
+  return ui === "wallpaper-only"
+    ? css.replace(/\/\* begin full UI \*\/[\s\S]*?\/\* end full UI \*\//g, "")
+    : css;
+}
+
 // Local manager settings are serialized into the active theme so that a
 // restored scene or a different renderer receives the same framing.
 export function normalizeWallpaperFraming(value) {

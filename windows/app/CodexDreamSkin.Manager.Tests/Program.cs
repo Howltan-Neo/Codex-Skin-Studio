@@ -4,6 +4,7 @@ using CodexDreamSkin.Manager;
 await ReleaseClientTests.RunAsync();
 await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
+await WallpaperAppearanceTests.RunAsync();
 GalleryLayoutTests.Run();
 GallerySortingTests.Run();
 StudioUsageTests.Run();

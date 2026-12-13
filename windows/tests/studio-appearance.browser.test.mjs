@@ -10,7 +10,7 @@ import { applyToSession, isWallpaperPresentationChange, loadPayload, removeFromS
   setWallpaperPresentationOnSession } from "../scripts/injector.mjs";
 import {
   applyStudioAction, beginVideoStage, disposeVideoStage, finishStudioCovers, finishStudioWorkspace, mountControls,
-  readControlAction, readStudioPreferences, updateControls,
+  readControlAction, readStudioPreferences, refreshWallpaperLook, updateControls,
 } from "../scripts/studio-session.mjs";
 
 const browserPaths = [
@@ -945,7 +945,19 @@ try {
     }, 0);
     return checks.map(([foreground, background, pseudo, backingPseudo]) => {
       const ink = luminance(pixel(getComputedStyle(document.querySelector(foreground), pseudo).color));
-      const paper = pixel(getComputedStyle(document.querySelector(background), backingPseudo).backgroundColor);
+      // A translucent table is layered over the answer, not directly over
+      // the wallpaper. Composite the actual cell, scroller and reply paints.
+      let paper;
+      if (Array.isArray(background)) {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const selector of background) {
+          ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        paper = [...ctx.getImageData(0, 0, 1, 1).data];
+      } else {
+        paper = pixel(getComputedStyle(document.querySelector(background), backingPseudo).backgroundColor);
+      }
       const alpha = paper[3] / 255;
       const surface = luminance(paper.slice(0, 3).map((c) => c * alpha + wallpaper * (1 - alpha)));
       return (Math.max(ink, surface) + .05) / (Math.min(ink, surface) + .05);
@@ -1326,7 +1338,7 @@ try {
         <p id="structured-paragraph" data-d-text-flow data-d-component="text">Prose <strong>emphasis</strong> <a href="#">link</a></p>
         <ul id="structured-list" data-d-component="list"><li>Item</li></ul>
         <div data-d-component="table" style="width:calc(100% + 112px);margin-inline:-56px">
-          <div data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
+          <div id="structured-viewport" data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
             <table id="structured-table" style="width:calc(100% + 32px)">
               <tbody><tr><th id="structured-table-heading" data-d-component="table-cell">Header</th>
               <td id="structured-cell" data-d-component="table-cell">Entry</td></tr></tbody>
@@ -1370,6 +1382,21 @@ try {
       </div><div data-dil-response>
         <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
+      <div id="native-table-container" data-markdown-table="true" style="position:relative">
+        <div id="native-table-scroll" style="overflow:auto">
+          <div><table id="native-table" style="width:calc(100% + 32px)">
+            <thead><tr><th>Chapter</th><th>Topics</th><th>Review</th></tr></thead>
+            <tbody>
+              <tr><td style="padding-left:0;border-bottom:1px solid black">One</td><td>Probability</td><td>4/4</td></tr>
+              <tr><td>Two</td><td>Statistics</td><td style="padding-right:0">3/4</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <div data-block-actions="true" style="position:absolute;top:-4px;right:0"><button>Copy</button></div>
+      </div>
+      <div data-d-component="card"><div data-markdown-table="true"><div style="border-radius:2px">
+        <table id="card-table" style="background:rgb(28 42 55);width:125px"><tbody><tr><td>Kept native</td></tr></tbody></table>
+      </div></div></div>
     </div>`;
   await evaluate(`(() => {
     const assistant = document.getElementById("assistant");
@@ -1383,7 +1410,10 @@ try {
   structuredChecks.push(["#structured-box h2", "#structured-box"], ["#structured-box span", "#structured-box"],
     ["#structured-card p", "#structured-card"], ["#structured-badge span", "#structured-badge"],
     ["#structured-badge strong", "#structured-badge"], ["#structured-progress", "#structured-progress"],
-    ["#structured-table-heading", "#structured-table"], ["#structured-cell", "#structured-table"], ...quizChecks);
+    ...["#structured-table-heading", "#structured-cell"].map(cell =>
+      [cell, ["#assistant", "#structured-viewport", "#structured-table", cell]]),
+    ...["#native-table th", "#native-table td"].map(cell =>
+      [cell, ["#assistant", "#native-table-scroll", "#native-table", cell]]), ...quizChecks);
   await command("DOM.enable");
   await command("CSS.enable");
   const { root: { nodeId: quizRoot } } = await command("DOM.getDocument");
@@ -1450,16 +1480,79 @@ try {
       scroller.scrollLeft = scroller.scrollWidth;
       const lastCell = wide.querySelector("td:last-child").getBoundingClientRect();
       const ctx = document.createElement("canvas").getContext("2d");
-      const hasBacking = node => {
+      const paintAlpha = node => {
         ctx.clearRect(0, 0, 1, 1);
         ctx.fillStyle = getComputedStyle(node).backgroundColor;
         ctx.fillRect(0, 0, 1, 1);
-        return ctx.getImageData(0, 0, 1, 1).data[3] === 255;
+        return ctx.getImageData(0, 0, 1, 1).data[3];
       };
-      return [isAligned(table), isAligned(document.getElementById("plain-markdown-table")),
-        isAligned(scroller), scroller.scrollLeft > 0,
-        lastCell.left >= reply.left - 1 && lastCell.right <= reply.right + 1, [table, wide].every(hasBacking)];
-    })()`), [true, true, true, true, true, true], "Reply tables align with the text and keep wide cells reachable inside their own scroller");
+      const plain = document.getElementById("plain-markdown-table");
+      const native = document.getElementById("native-table");
+      const area = document.getElementById("native-table-container");
+      const scroll = document.getElementById("native-table-scroll");
+      const head = native.querySelector("th");
+      const first = native.querySelector("td");
+      const last = native.querySelector("tbody tr:last-child td:last-child");
+      const card = document.getElementById("card-table");
+      const viewports = [table.parentElement, plain.parentElement, scroller, scroll];
+      return {
+        aligned: [table, plain, native, ...viewports].every(isAligned),
+        reachable: scroller.scrollLeft > 0 && lastCell.left >= reply.left - 1 && lastCell.right <= reply.right + 1,
+        singleSurface: [area, table, plain, wide, native, last].every(n => paintAlpha(n) === 0)
+          && viewports.every(n => paintAlpha(n) > 0 && paintAlpha(n) <= 64 && parseFloat(getComputedStyle(n).borderRadius) >= 8),
+        header: paintAlpha(head) > 0 && paintAlpha(head) < 50,
+        singleRule: parseFloat(getComputedStyle(first).borderBottomWidth) > 0
+          && getComputedStyle(last).borderTopWidth === "0px" && getComputedStyle(last).borderBottomWidth === "0px",
+        padding: parseFloat(getComputedStyle(first).paddingInlineStart) >= 8
+          && getComputedStyle(first).paddingInlineStart === getComputedStyle(last).paddingInlineEnd,
+        controls: getComputedStyle(area).overflow === "visible" && getComputedStyle(area.lastElementChild).position === "absolute",
+        card: getComputedStyle(card).backgroundColor === "rgb(28, 42, 55)" && getComputedStyle(card).width === "125px",
+      };
+    })()`), { aligned: true, reachable: true, singleSurface: true, header: true, singleRule: true, padding: true,
+      controls: true, card: true }, "Reply tables use a single rounded scroller without clipping native actions, cards or wide columns");
+    for (const backdrop of [0, 255]) {
+      const tableChecks = structuredChecks.filter(([, background]) => Array.isArray(background));
+      const values = await evaluate(`(${contrastOf})(${JSON.stringify(tableChecks)}, ${backdrop})`);
+      assert.ok(values.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, tableContrast: values }));
+    }
+    if (index < 2) {
+      // Match the extra leading glass gutter of desktop final responses.
+      // Zoom a real scroller with an inner wrapper, leaving its action rail still.
+      const layouts = await evaluate(`(() => {
+        const shell = document.createElement("div");
+        shell.style.cssText = "position:fixed;left:16px;top:0;width:360px;pointer-events:none";
+        shell.innerHTML = '<div data-local-conversation-final-assistant><div data-markdown-text-style="assistant-message"></div></div>';
+        const answer = shell.firstElementChild;
+        const box = document.getElementById("native-table-container").cloneNode(true);
+        for (const n of [box, ...box.querySelectorAll("[id]")]) n.removeAttribute("id");
+        const viewport = box.firstElementChild;
+        const action = box.lastElementChild;
+        const body = box.querySelector("tbody");
+        body.querySelector("td:nth-child(2)").style.minWidth = "570px";
+        answer.firstElementChild.append(box);
+        document.body.append(shell);
+        const results = [];
+        try {
+          for (const zoom of [.8, 1, 1.1, 1.2, 1.5]) {
+            shell.style.zoom = zoom;
+            viewport.scrollLeft = 0;
+            const actionX = action.getBoundingClientRect().x;
+            const outer = answer.getBoundingClientRect();
+            const rect = viewport.getBoundingClientRect();
+            const left = rect.left - outer.left;
+            const right = outer.right - rect.right;
+            viewport.scrollLeft = viewport.scrollWidth;
+            const end = body.querySelector("tr:last-child td:last-child").getBoundingClientRect();
+            results.push({ zoom, insets: left > 4 && Math.abs(left - right) < 1,
+              accessible: viewport.scrollLeft > 0 && end.left >= rect.left && end.right <= rect.right + 1,
+              corners: parseFloat(getComputedStyle(viewport).borderRadius) >= 8 && getComputedStyle(viewport).overflowX === "auto",
+              fixed: Math.abs(action.getBoundingClientRect().x - actionX) < .5 });
+          }
+          return results;
+        } finally { shell.remove(); }
+      })()`);
+      assert.ok(layouts.every(r => r.insets && r.accessible && r.corners && r.fixed), JSON.stringify(layouts));
+    }
     assert.equal(await evaluate("document.getElementById('structured-submit-disabled').disabled"), true);
     assert.equal(await evaluate("document.getElementById('structured-submit-aria-disabled').getAttribute('aria-disabled')"), "true");
     const submitFill = await evaluate(quizFill);
@@ -1482,6 +1575,8 @@ try {
     assert.ok(featureRatios.every((ratio) => ratio >= 4.5), `${palette} feature page contrast: ${featureRatios}`);
     await evaluate(`${active}.setStudioPaletteMode(1)`);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-palette')"), false);
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('native-table-scroll')).backgroundColor"),
+      "rgba(0, 0, 0, 0)", "Disabling the wallpaper palette removes the table tint");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
       native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('root')).color"),
@@ -1494,6 +1589,20 @@ try {
     document.getElementById("process-fixture").remove();
     document.getElementById("usage-scroll").remove();
     document.getElementById("assistant").style.removeProperty("width")`);
+  const effortFixture = `
+    <div id="effort-popup" role="menu" style="position:fixed">
+      <div data-model-picker-view="simple">
+        <span id="effort-caption" style="color:light-dark(var(--blue-600,#0156a4),var(--blue-100,#99ceff))">High</span>
+        <span id="persistent-caption" style="color:var(--color-text-persistent,#be95fa)">Persistent</span>
+        <div data-model-picker-power-slider>
+          <span id="effort-range" style="color:var(--blue-400,#0285ff);background:currentColor"></span>
+          <span id="effort-tick" class="Tick-fixture" data-selected="true" data-locked="false"
+            style="background:currentColor"></span>
+          <span id="effort-handle" style="color:var(--color-control-thumb-foreground,#6b6c7a);background:var(--white,#fff)">∞</span>
+        </div>
+      </div>
+    </div>`;
+  await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(effortFixture)})`);
   const appliedColors = [];
   for (const wallpaper of [blue, blueAlt]) {
     await applyToSession(session, wallpaper);
@@ -1502,7 +1611,7 @@ try {
       for (let i = 0; i < 40 && !${active}.analysis; i++) await new Promise(r => setTimeout(r, 25));
       return {
         shell: document.documentElement.dataset.dreamWallpaperPalette,
-        colors: ["#composer", "aside", "aside button", "#send", "#popup", "#settings"].map(selector => {
+        colors: ["#composer", "aside", "aside button", "#send", "#popup", "#settings", "#effort-range"].map(selector => {
           const ctx = document.createElement("canvas").getContext("2d");
           ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
           ctx.fillRect(0, 0, 1, 1);
@@ -1540,12 +1649,97 @@ try {
   }));
   const fileCardFills = `(${JSON.stringify(fileCardChecks)}).map(([selector]) =>
     getComputedStyle(document.querySelector(selector)).backgroundColor)`;
+  const effortChecks = [["#effort-caption", "#effort-popup"], ["#persistent-caption", "#effort-popup"],
+    ["#effort-handle", "#effort-handle"], ["#effort-range", "#effort-popup"], ["#effort-tick", "#effort-range"]];
+  const effortPalette = `['effort-caption', 'persistent-caption', 'effort-range', 'effort-tick', 'effort-handle']
+    .map(id => getComputedStyle(document.getElementById(id)).color)`;
+  const effortColors = [];
+  // Sample actual surfaces: nearby pinks previously collapsed to the same material.
+  const swatches = ["#551926", "#875559", "#F74888", "#E59AA5", "#FAE5E6"];
+  const swatchChecks = [...checks, ["#send", "#send"], ["#current-thread", "#current-thread"],
+    ...nativeControlChecks, ...homeChecks];
+  const sampleSwatch = `(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    const surfaces = ["aside", "#composer", "#current-thread"].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector));
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    });
+    return { shell: document.documentElement.dataset.dreamWallpaperPalette, surfaces };
+  })()`;
+  await evaluate(`document.querySelector("aside").insertAdjacentHTML("beforeend",
+    '<div id="current-thread" data-app-action-sidebar-thread-row aria-current="page">Current</div>');
+    window.swatchDocumentMarker = document;
+    window.swatchRendererMarker = ${active}`);
+  for (const [mode, lockedShell] of [[0, null], [2, "light"], [3, "dark"]]) {
+    await evaluate(`${active}.setStudioPaletteMode(${mode}, null)`);
+    const automatic = await evaluate(sampleSwatch);
+    const samples = [];
+    for (const color of swatches) {
+      assert.equal(await evaluate(`${active}.setStudioPaletteMode(${mode}, ${JSON.stringify(color)})`), true);
+      const sample = await evaluate(sampleSwatch);
+      if (lockedShell) assert.equal(sample.shell, lockedShell, `Mode ${mode}, ${color} stays ${lockedShell}`);
+      const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(swatchChecks)}, ${sample.shell === "light" ? 0 : 255})`);
+      assert.ok(ratios.every(ratio => ratio >= 4.5), `Swatch ${color} mode ${mode} contrast: ${ratios}`);
+      samples.push(sample);
+    }
+    if (mode === 0) {
+      assert.deepEqual(samples.slice(0, 2).map(sample => sample.shell), ["dark", "dark"]);
+      assert.deepEqual(samples.slice(3).map(sample => sample.shell), ["light", "light"]);
+    }
+    for (const [index, name] of ["sidebar", "composer", "current thread"].entries()) {
+      const colors = samples.map(sample => sample.surfaces[index]);
+      assert.ok(colors.every(color => color[3] > 0), `${name} must have a visible material: ${JSON.stringify(colors)}`);
+      assert.equal(new Set(colors.map(color => color.slice(0, 3).join(","))).size, swatches.length,
+        `Mode ${mode} ${name} must distinguish all five swatches: ${JSON.stringify(colors)}`);
+      assert.ok(colors[3].slice(0, 3).some((channel, i) => Math.abs(channel - colors[4][i]) >= 10),
+        `Mode ${mode} ${name} must visibly distinguish the two light pinks: ${JSON.stringify(colors)}`);
+    }
+    await evaluate(`${active}.setStudioPaletteMode(${mode}, null)`);
+    assert.deepEqual(await evaluate(sampleSwatch), automatic, `Clearing mode ${mode} restores its wallpaper colors`);
+  }
+  assert.equal(await evaluate(`document === window.swatchDocumentMarker &&
+    ${active} === window.swatchRendererMarker &&
+    document.getElementById('draft') === window.draftMarker &&
+    !document.documentElement.hasAttribute('data-dream-picked-color')`), true,
+    "Clearing swatches keeps the document, draft and renderer and removes manual styling");
+  await evaluate(`document.getElementById("current-thread").remove();
+    delete window.swatchDocumentMarker;
+    delete window.swatchRendererMarker;
+    ${active}.setStudioPaletteMode(0, null)`);
   for (const [mode, shell] of [[2, "light"], [3, "dark"]]) {
     await evaluate(`${active}.setStudioPaletteMode(${mode})`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), shell);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), true);
     const ratios = await evaluate(`(${contrastOf})(${JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...featureChecks, ...homeChecks])}, ${shell === "light" ? 0 : 255})`);
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `Fixed ${shell} color contrast: ${ratios}`);
+    const sliderRatios = await evaluate(`(${contrastOf})(${JSON.stringify(effortChecks)}, ${shell === "light" ? 0 : 255})`);
+    assert.ok(sliderRatios.every((ratio, i) => ratio >= (i < 3 ? 4.5 : 3)), `Fixed ${shell} effort control contrast: ${sliderRatios}`);
+    const palette = await evaluate(effortPalette);
+    const tint = "document.documentElement.style.getPropertyValue('--ds-wallpaper-accent')";
+    const automatic = await evaluate(tint);
+    const chosen = new Set();
+    for (const color of ["#000000", "#ffffff", "#c29bb5", "#ff0000", "#ffff00", "#00ff00", "#0000ff"]) {
+      assert.equal(await evaluate(active + ".setStudioPaletteMode(" + mode + "," + JSON.stringify(color) + ")"), true);
+      chosen.add(await evaluate(tint));
+      const ratios = await evaluate("(" + contrastOf + ")(" +
+        JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...homeChecks, ...effortChecks.slice(0, 3)]) +
+        ", " + (shell === "light" ? 0 : 255) + ")");
+      assert.ok(ratios.every(ratio => ratio >= 4.5), "Selected " + shell + " " + color + " contrast: " + ratios);
+    }
+    assert.equal(chosen.size, 7, "Very light, dark, neutral and saturated swatches remain distinguishable");
+    const blue = await evaluate(tint);
+    assert.equal(await evaluate(active + ".setStudioPaletteMode(" + mode + ", 'red;opacity:0')"), false);
+    assert.equal(await evaluate(tint), blue);
+    await evaluate(active + ".setStudioPaletteMode(" + mode + ", null)");
+    assert.equal(await evaluate(tint), automatic, "Clearing a swatch must restore the original theme");
+    assert.equal(palette[0], palette[1], "Normal and persistent effort highlights use the wallpaper palette");
+    assert.notEqual(palette[2], "rgb(2, 133, 255)");
+    effortColors.push(palette);
     assert.deepEqual(await evaluate(`(() => {
       const panel = document.getElementById('add-menu');
       const scrollArea = panel.firstElementChild;
@@ -1597,6 +1791,9 @@ try {
   await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
   await evaluate(`${active}.setStudioPaletteMode(1)`);
   assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), false);
+  assert.notDeepEqual(effortColors[0], effortColors[1], "Effort colors update when switching wallpaper appearance");
+  assert.equal((await evaluate(effortPalette))[2], "rgb(2, 133, 255)", "Disabling wallpaper colors restores the native effort range");
+  await evaluate("document.getElementById('effort-popup').remove()");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('send')).backgroundColor"), "rgb(255, 255, 255)");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('mode-track')).backgroundColor"), "rgb(246, 246, 246)");
   await evaluate("document.getElementById('native-control-fixture').remove()");
@@ -1669,6 +1866,24 @@ try {
     return renderer.analysis?.accentRgb && document.documentElement.hasAttribute('data-dream-wallpaper-colors');
   })()`), "The decoded video frame should supply a wallpaper palette");
   const videoBefore = await evaluate(`${active}.mediaUrl`);
+  assert.ok(await evaluate(`(() => {
+    const renderer = ${active};
+    const movie = document.getElementById("codex-dream-skin-media");
+    if (!(movie instanceof HTMLVideoElement)) return false;
+    const src = movie.currentSrc;
+    const sameMovie = () => movie === document.getElementById("codex-dream-skin-media")
+      && movie.currentSrc === src && renderer.mediaUrl === ${JSON.stringify(videoBefore)};
+    const before = document.documentElement.getAttribute("data-dream-shell");
+    const initial = getComputedStyle(document.querySelector("aside")).backgroundColor;
+    const tints = new Set();
+    for (const color of ${JSON.stringify(swatches)}) {
+      if (!renderer.setStudioPaletteMode(0, color) || !sameMovie()) return false;
+      tints.add(getComputedStyle(document.querySelector("aside")).backgroundColor);
+    }
+    renderer.setStudioPaletteMode(0);
+    return sameMovie() && tints.size === 5 && document.documentElement.getAttribute("data-dream-shell") === before
+      && getComputedStyle(document.querySelector("aside")).backgroundColor === initial;
+  })()`), "A video keeps its source and restores its automatic palette after all five swatches");
   const zoomed = { ...moving, revision: "video-zoom-test", theme: { ...moving.theme,
     wallpaperFraming: { mode: "cover", zoom: 2, x: 0.25, y: 0.65 } } };
   await setWallpaperPresentationOnSession(session, zoomed);
@@ -1680,6 +1895,50 @@ try {
   })()`));
   await assert.rejects(() => applyToSession(session, badVideo), /rejected the completed video/);
   assert.equal(await evaluate(`${active}.themeId`), "moving");
+
+  const mediaBox = "document.getElementById('codex-dream-skin-media')";
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).objectViewBox`), "none");
+
+  const [previousWidth, previousHeight, previousDpr] = await evaluate("[innerWidth, innerHeight, devicePixelRatio]");
+  const priorRootVisibility = await evaluate(`(() => {
+    const root = document.getElementById("root");
+    const prior = root.style.visibility;
+    root.style.visibility = "hidden";
+    return prior;
+  })()`);
+  try {
+    // 96×54 with equal 12px bars and 192×88 with 16px/18px bars.
+    for (const [name, expectedInsets] of [["studio-pillarbox", [12.5]], ["studio-pillarbox-wide", [9.375, 8.333]]]) {
+      const paddedVideo = await readFile(resolve(`windows/tests/fixtures/${name}.webm`));
+      await applyToSession(session, await makePayload(name, "bg.webm", paddedVideo, { type: "video" }));
+      const crop = await evaluate(`(async () => {
+        const media = ${mediaBox};
+        for (let n = 0; n < 80 && !media.style.objectViewBox; n++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        return getComputedStyle(media).objectViewBox;
+      })()`);
+      const insets = [...crop.matchAll(/[\d.]+%/g)].map(([value]) => parseFloat(value));
+      assert.ok(insets.length === expectedInsets.length && insets.every((value, i) => Math.abs(value - expectedInsets[i]) < 1.25),
+        `Crop must match the encoded borders of ${name}: ${crop}`);
+      assert.equal(await evaluate(`(async () => {
+        const captured = await ${active}.captureStudioWallpaper();
+        return captured.style.objectViewBox === ${mediaBox}.style.objectViewBox;
+      })()`), true, "The outgoing transition should keep the crop");
+      for (const [width, height, deviceScaleFactor] of [[2048, 1104, 1.25], [1019, 604, 1.25], [640, 760, 1], [2160, 805, 1]]) {
+        await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+        const edge = await screenPixel(width - 6, Math.round(height / 3));
+        assert.ok(edge[0] > 110 && edge[0] > edge[1] * 1.3 && edge[1] > edge[2] * 1.4,
+          `${name} must cover the right edge at ${width}×${height}: ${edge}`);
+      }
+    }
+  } finally {
+    await evaluate(`document.getElementById("root").style.visibility = ${JSON.stringify(priorRootVisibility)}`);
+    await command("Emulation.setDeviceMetricsOverride", { width: previousWidth, height: previousHeight,
+      deviceScaleFactor: previousDpr, mobile: false });
+  }
+  await applyToSession(session, moving);
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).objectViewBox`), "none", "The next video must not inherit the crop");
 
   const preferencePath = join(fixtureStore, "paused");
   const preference = await readStudioPreferences(preferencePath);
@@ -2436,6 +2695,44 @@ try {
   assert.equal(closedPreview.before, closedPreview.opened);
   assert.equal(closedPreview.editing, false);
   assert.deepEqual(await readControlAction(session), { action: null });
+  const lookA = { ...previewPreferences, wallpaperIdentity: "a".repeat(64), accentColor: "#C29BB5", paletteMode: 2 };
+  const lookB = { ...previewPreferences, wallpaperIdentity: "b".repeat(64), reveal: 68, paletteMode: 3 };
+  await applyToSession(session, blueAlt);
+  assert.equal(await mountControls(session, appearanceSource, lookA), true);
+  const colorRow = settingsRoot + ".querySelector('.look-color')";
+  const reveal = settingsRoot + ".querySelector('[data-setting=\"set-reveal\"]')";
+  assert.equal(await evaluate(colorRow + ".hidden"), false);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#C29BB5");
+  const currentRevision = await evaluate(active + ".revision");
+  const swatch = { ...lookA, accentColor: "#7889C7" };
+  const framePasses = await evaluate(active + ".metrics.rootPasses");
+  assert.equal(await refreshWallpaperLook(session, swatch, "outdated"), false);
+  assert.equal(await refreshWallpaperLook(session, lookB, currentRevision), false);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#C29BB5");
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), true);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#7889C7");
+  assert.equal(await evaluate(active + ".metrics.rootPasses"), framePasses, "Color-only edits must leave media and framing alone");
+  assert.equal(await refreshWallpaperLook(session, { ...swatch, reveal: 62 }, currentRevision), true);
+  assert.equal(await evaluate(reveal + ".value"), "62", "A mixed change must also refresh other fields");
+  assert.equal(await refreshWallpaperLook(session, lookA, currentRevision), true);
+  await evaluate(colorRow + ".querySelector('button').click()");
+  assert.deepEqual(await readControlAction(session, 600),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot acknowledge a pending reset");
+  await updateControls(session, { ...lookA, accentColor: null }, true, null, 600);
+  assert.equal(await evaluate(colorRow + ".hidden"), true);
+  await evaluate(reveal + ".value='24';" + reveal + ".dispatchEvent(new Event('input'))");
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot interrupt dragging");
+  await updateControls(session, lookB);
+  await evaluate(reveal + ".value='28';" + reveal + ".dispatchEvent(new Event('change'))");
+  assert.deepEqual(await readControlAction(session), { action: null }, "A drag never commits to the next wallpaper");
+  assert.equal(await evaluate(reveal + ".value"), "68");
+  await evaluate(reveal + ".dispatchEvent(new PointerEvent('pointerdown'))");
+  await controlChange("set-reveal", 83);
+  assert.deepEqual(await readControlAction(session, 601),
+    { identity: lookB.wallpaperIdentity, action: { kind: "set-reveal", value: 83 } });
+  await updateControls(session, { ...lookB, reveal: 83 }, true, null, 601);
+  await updateControls(session, previewPreferences);
   await controlChange("set-reveal", 41);
   assert.deepEqual(await readControlAction(session, 604), { action: { kind: "set-reveal", value: 41 } });
   await updateControls(session, { ...previewPreferences, reveal: 7 }, true, null, 603);
