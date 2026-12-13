@@ -101,7 +101,7 @@
     "--ds-auto-text", "--ds-auto-muted", "--ds-auto-link", "--ds-auto-surface", "--ds-auto-raised",
     "--ds-auto-accent", "--ds-auto-ink", "--ds-auto-contrast", "--ds-auto-button-shade",
     "--ds-glass-filter", "--ds-glass-blur", "--ds-glass-gloss",
-    "--ds-wallpaper-filter", "--ds-wallpaper-transform",
+    "--ds-wallpaper-filter", "--ds-scene-filter", "--ds-wallpaper-transform",
     "--ds-bg", "--ds-panel", "--ds-panel-2", "--ds-green", "--ds-lime", "--ds-on-accent",
     "--ds-cyan", "--ds-purple", "--ds-text", "--ds-muted", "--ds-line",
     "--ds-bg-rgb", "--ds-panel-rgb", "--ds-panel-2-rgb", "--ds-accent-rgb",
@@ -2457,8 +2457,13 @@
     if (saturation !== 100) filters.push(`saturate(${saturation}%)`);
     if (blur) filters.push(`blur(${blur}px)`);
     const scale = 1 + blur / 200;
+    const filter = filters.join(" ");
     return {
-      filter: filters.join(" ") || "none",
+      filter: filter || "none",
+      // Keep the live canvas on a consistent filter path, including during slider
+      // previews. Without a spatial filter Chromium can leave vertical strips of
+      // stale backdrop pixels when a small foreground SVG repaints over glass.
+      sceneFilter: blur ? filter : [...filters, "blur(0px)"].join(" "),
       transform: `scale(${flip ? -scale : scale}, ${scale})`,
     };
   }
@@ -2485,7 +2490,7 @@
     const canvas = document.getElementById(STUDIO_SCENE_ID);
     const layer = canvas?.hasAttribute("data-ready") ? canvas : document.getElementById(MEDIA_ID) ?? document.body;
     const still = layer === document.body;
-    const frame = { opacity, filter: effects.filter };
+    const frame = { opacity, filter: layer === canvas ? effects.sceneFilter : effects.filter };
     if (framing) {
       const { mode, zoom, x, y } = framing;
       frame[still ? "backgroundSize" : "objectFit"] = mode;
@@ -2731,6 +2736,7 @@
       if (!frame) return false;
       const style = document.documentElement.style;
       setStylePropertyIfChanged(style, "--ds-wallpaper-filter", frame.filter);
+      setStylePropertyIfChanged(style, "--ds-scene-filter", frame.sceneFilter);
       setStylePropertyIfChanged(style, "--ds-wallpaper-transform", frame.transform);
       return true;
     },

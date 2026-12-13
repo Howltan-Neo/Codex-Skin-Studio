@@ -481,6 +481,24 @@ try {
       window.requestAnimationFrame = nativeRequestFrame;
       window.Worker = originalWorker;
     }
+    const sceneLayer = document.getElementById("codex-skin-studio-scene");
+    const neutral = { brightness: 100, contrast: 100, saturation: 100, dim: 0, blur: 0, flip: 0 };
+    const sceneFilter = () => getComputedStyle(sceneLayer).filter;
+    if (!sceneLayer?.hasAttribute("data-ready") || sceneFilter() !== "blur(0px)")
+      throw new Error("The first live frame must preserve the glass compositing boundary");
+    state.setStudioEffects({ ...neutral, brightness: 80 });
+    if (sceneFilter() !== "brightness(0.8) blur(0px)" ||
+        getComputedStyle(document.body, "::before").filter !== "brightness(0.8)")
+      throw new Error("The no-op spatial filter must be confined to the scene");
+    if (!state.previewStudioWallpaper({ opacity: 1, effects: { ...neutral, blur: 4 } }) ||
+        sceneFilter() !== "blur(4px)" ||
+        !state.previewStudioWallpaper({ opacity: 1, effects: neutral }) ||
+        sceneFilter() !== "blur(0px)")
+      throw new Error("Scene filter changed incorrectly during a live slider gesture");
+    state.previewStudioWallpaper(null);
+    if (sceneFilter() !== "brightness(0.8) blur(0px)")
+      throw new Error("Ending the gesture should restore the committed scene filter");
+    state.setStudioEffects(neutral);
     state.clearStudioSceneFrame();
     const cleared = !state.getStudioSceneStats() && !document.getElementById('codex-skin-studio-scene');
     const workerTicket = "1".repeat(32);
@@ -665,6 +683,40 @@ try {
     assert.equal(row.zero[0], "none");
     assert.equal(row.zero[1], "none");
     assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
+  }
+  const runningBadge = await evaluate(`(() => {
+    const wrap = document.createElement('div');
+    wrap.dataset.codexComposerRoot = "";
+    wrap.innerHTML = '<div class="flex justify-center pb-2 select-none">' +
+      '<span class="inline-flex rounded-full border bg-surface"><span class="text-persistent"></span>' +
+      'Working <span class="text-secondary tabular-nums">30:36</span></span></div>' +
+      '<span class="bg-surface rounded-full"></span>';
+    document.getElementById('root').appendChild(wrap);
+    const badge = wrap.firstElementChild.firstElementChild;
+    const root = document.documentElement, theme = root.getAttribute("data-theme");
+    const samples = [];
+    try {
+      for (const mode of ["light", "dark"]) {
+        root.setAttribute("data-theme", mode);
+        const sample = () => {
+          const style = getComputedStyle(badge);
+          return [style.backgroundColor, style.color, style.backdropFilter, style.fontVariantNumeric];
+        };
+        const before = sample();
+        badge.lastElementChild.textContent = "30:37";
+        samples.push({ before, after:sample(), other:getComputedStyle(wrap.lastElementChild).backgroundColor });
+      }
+    } finally {
+      wrap.remove();
+      if (theme === null) root.removeAttribute("data-theme"); else root.setAttribute("data-theme", theme);
+    }
+    return samples;
+  })()`);
+  for (const row of runningBadge) {
+    assert.deepEqual(row.before, row.after, "Elapsed time changes must not repaint a different material");
+    assert.match(row.before[0], /[ /]0?\.94\)/, "Running status has a stable backing above the composer");
+    assert.deepEqual(row.before.slice(2), ["none", "tabular-nums"]);
+    assert.equal(row.other, "rgba(0, 0, 0, 0)", "Unrelated transparent surfaces are preserved");
   }
   const composerRadii = await evaluate(`(() => {
     const composer = document.getElementById("composer");
@@ -2074,7 +2126,8 @@ try {
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
   await finishStudioWorkspace(session, {
     current: { id: "wallpaper-0", title: "Wallpaper 0", type: "场景" },
-    items: manyItems, lists: [], imported: [],
+    items: manyItems, lists: [], imported: [], selected: null,
+    orders: { library: "newest", playlist: "source", favorites: "source" },
   });
   const browsing = await evaluate(`(() => {
     const root = ${root}, menu = root.querySelector('[aria-label="壁纸排序"]');
@@ -2088,7 +2141,23 @@ try {
     return [results, root.querySelector(".studio-current strong").textContent];
   })()`);
   assert.deepEqual(browsing, [["wallpaper-0", "wallpaper-99", "wallpaper-0", "wallpaper-99",
-    "wallpaper-0", "wallpaper-0", "wallpaper-0"], "Wallpaper 0"], "Sorting is independent of playback");
+    "wallpaper-0", "wallpaper-0", "wallpaper-0"], "Wallpaper 0"], "Sorting must not start another wallpaper");
+  for (const value of ["oldest", "newest"]) {
+    assert.deepEqual(await readControlAction(session),
+      { action: null, workspace: { operation: "sort", scope: "library", sort: value } });
+    await finishStudioWorkspace(session, { orders: { library: value, playlist: "source", favorites: "source" } });
+    assert.equal(await evaluate(`${root}.querySelector('[aria-label="壁纸排序"]').value`), "newest",
+      "A delayed sort receipt must not replace the latest intent");
+  }
+  const galleryHead = `[...${root}.querySelectorAll(".studio-tile")].sort((a,b) => a.studioIndex - b.studioIndex)[0]?.dataset.id`;
+  await evaluate(`(() => {
+    const menu = ${root}.querySelector('[aria-label="壁纸排序"]');
+    menu.value = 'oldest'; menu.dispatchEvent(new Event("change"));
+  })()`);
+  assert.equal(await evaluate(galleryHead), "wallpaper-99");
+  assert.equal((await readControlAction(session)).workspace.sort, "oldest");
+  await finishStudioWorkspace(session, null, "排序未能保存");
+  assert.equal(await evaluate(galleryHead), "wallpaper-0", "Restore the acknowledged playback order after a failed save");
   const quickNext = `${root}.querySelector('.studio-bar [aria-label="下一张壁纸"]')`;
   await evaluate(`${quickNext}.click(); ${quickNext}.click()`);
   assert.equal(await evaluate(`${quickNext}.disabled`), true);

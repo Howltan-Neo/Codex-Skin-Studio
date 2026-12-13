@@ -192,6 +192,8 @@ internal sealed class AppSettings
   public int GalleryDensity { get; set; }
   public int GalleryView { get; set; }
   public int GallerySort { get; set; }
+  public int PlaylistSort { get; set; } = (int)CodexDreamSkin.Manager.GallerySort.Original;
+  public int FavoritesSort { get; set; } = (int)CodexDreamSkin.Manager.GallerySort.Original;
   public bool ApplyOnClick { get; set; }
   public int PreviewWidth { get; set; }
   public bool CompactNavigation { get; set; }
@@ -243,6 +245,8 @@ internal sealed class SettingsStore
       }
       settings.AllRotationMinutes = Math.Clamp(settings.AllRotationMinutes, 1, 1440);
       if (settings.GallerySort is < 0 or > 5) settings.GallerySort = 0;
+      if (settings.PlaylistSort is < 0 or > 5) settings.PlaylistSort = (int)GallerySort.Original;
+      if (settings.FavoritesSort is < 0 or > 5) settings.FavoritesSort = (int)GallerySort.Original;
       settings.WallpaperEngineImports ??= new List<WallpaperEngineReference>();
       settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
         .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&
