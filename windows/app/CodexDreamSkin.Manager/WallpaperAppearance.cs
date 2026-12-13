@@ -27,10 +27,11 @@ internal static class WallpaperAppearance
   private static bool Regional(string key, int value, bool allowReset)
   {
     if (!key.StartsWith("region-", StringComparison.Ordinal) || key.Length > 36) return false;
-    var parts = key.Split('-');
-    if (parts.Length != 3 || parts[1] is not ("sidebar" or "menu" or "titlebar" or "composer" or "assistant" or "user"))
+    var binding = key.AsSpan("region-".Length);
+    int dash = binding.IndexOf('-');
+    if (dash < 1 || binding[..dash] is not ("sidebar" or "menu" or "titlebar" or "composer" or "assistant" or "user"))
       return false;
-    return parts[2] switch
+    return binding[(dash + 1)..] switch
     {
       "reset" => allowReset && value == 0,
       "enabled" => value is >= -1 and <= 1,
@@ -92,7 +93,9 @@ internal static class WallpaperAppearance
     try
     {
       CheckPath(file, true);
-      using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+      // ReadExactly already has a bounded destination, so no second 4 KiB
+      // stream buffer is needed for each small look or quick selection.
+      using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
       if (stream.Length is <= 0 or > Limit) throw new InvalidDataException("壁纸外观文件大小无效。");
       var bytes = new byte[(int)stream.Length];
       stream.ReadExactly(bytes);
@@ -105,8 +108,9 @@ internal static class WallpaperAppearance
         throw new InvalidDataException("无法识别壁纸外观设置。");
       foreach (var property in settings.EnumerateObject())
       {
+        string key = property.Name;
         if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out var n) ||
-            !Valid(property.Name, n) || !result.TryAdd(property.Name, n))
+            !Valid(key, n) || !result.TryAdd(key, n))
           throw new InvalidDataException("壁纸外观设置无效。");
       }
     }
@@ -189,7 +193,7 @@ internal static class WallpaperAppearance
     var bytes = JsonSerializer.SerializeToUtf8Bytes(new { version = 1, settings });
     if (bytes.Length > Limit) throw new InvalidDataException("壁纸外观设置过大。");
     var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-    var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+    var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1);
     try
     {
       using (stream) stream.Write(bytes);

@@ -885,7 +885,7 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       if (!WallpaperEngineReferenceCatalog.HasRegularPathComponents(Path.GetPathRoot(path)!, path, file: true))
         throw new InvalidDataException("设置文件路径包含重解析点或不是常规文件。");
-      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
       var length = stream.Length;
       if (length is 0 || length > limit) return null;
       var bytes = new byte[(int)length];

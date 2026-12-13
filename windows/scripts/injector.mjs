@@ -2111,6 +2111,18 @@ export function studioControlValues(preferences, payload) {
   };
 }
 
+export function createStudioLookDeadline() {
+  let previous = -Infinity;
+  let burstStart;
+  return now => {
+    // An atomic replacement can report removal and arrival in the same few
+    // milliseconds. Coalesce the pair once, then debounce rapid further edits.
+    if (now - previous >= 90 || now < previous) burstStart = now;
+    previous = now;
+    return now + (now - burstStart < 6 ? 2 : 32);
+  };
+}
+
 async function runWatch(options) {
   const controlsSource = options.pauseFile
     ? await fs.readFile(path.join(root, "assets", "studio-appearance.js"), "utf8") : null;
@@ -2140,15 +2152,12 @@ async function runWatch(options) {
   let resume;
   const wake = () => { signalled = true; resume?.(); };
   let lookDue = 0;
-  let lastLookEvent = 0;
+  const nextLookDeadline = createStudioLookDeadline();
   const invalidateLook = () => {
     preferencesDue = 0;
-    const now = Date.now();
-    // Send the first choice immediately. During a burst keep only the newest
-    // file, so the renderer never queues whole-page recolors behind the mouse.
-    lookDue = now + (now - lastLookEvent < 90 ? 36 : 0);
-    lastLookEvent = now;
-    resume?.();
+    const deadline = nextLookDeadline(Date.now());
+    if (!lookDue || deadline < lookDue) resume?.();
+    lookDue = deadline;
   };
   const directoryWatchers = [];
   function watchSettings(directory, names, onChange = wake) {

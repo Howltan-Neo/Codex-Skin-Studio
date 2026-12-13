@@ -82,7 +82,9 @@ internal static class WallpaperAppearanceTests
       var imported = Read(theme);
       Check(imported["accent-color"] == 0x010203 && imported["set-reveal"] == 0 && imported["palette-mode"] == 3,
         "Read the compact format used in the embedded inspector");
-      foreach (var (key, n) in new[] { ("accent-color", 0x1000000), ("region-menu-blur", 25), ("scene-fps", 15), ("unknown", 1) })
+      foreach (var (key, n) in new[] { ("accent-color", 0x1000000), ("region-menu-blur", 25),
+        ("region--blur", 1), ("region-user", 1), ("region-user-blur-extra", 1), ("region-unknown-gloss", 1),
+        ("scene-fps", 15), ("unknown", 1) })
       {
         try { await Save(a, key, n); throw new InvalidOperationException("Invalid setting accepted"); }
         catch (ArgumentOutOfRangeException) { }

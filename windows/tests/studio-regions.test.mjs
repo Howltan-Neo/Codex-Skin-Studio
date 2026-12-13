@@ -5,7 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { createStudioLookDeadline } from "../scripts/injector.mjs";
 import { applyStudioAction, readStudioPreferences, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
+
+test("A Windows replacement pair is one click, rapid edits wait for the last value", () => {
+  const due = createStudioLookDeadline();
+  assert.equal(due(1000), 1002);
+  assert.equal(due(1001), 1003);
+  assert.equal(due(1018), 1050);
+  assert.equal(due(1019), 1051);
+  assert.equal(due(1030), 1062);
+  assert.equal(due(1200), 1202);
+  assert.equal(due(880), 882, "A clock adjustment cannot hold a pending edit");
+});
 
 test("Wallpaper colors, framing overlays, filters and six glass regions follow the selected source", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "studio-looks-"));
