@@ -10,7 +10,7 @@ import { applyToSession, isWallpaperPresentationChange, loadPayload, removeFromS
   setWallpaperPresentationOnSession } from "../scripts/injector.mjs";
 import {
   applyStudioAction, beginVideoStage, disposeVideoStage, finishStudioCovers, finishStudioWorkspace, mountControls,
-  readControlAction, readStudioPreferences, updateControls,
+  readControlAction, readStudioPreferences, refreshWallpaperLook, updateControls,
 } from "../scripts/studio-session.mjs";
 
 const browserPaths = [
@@ -2483,17 +2483,32 @@ try {
   assert.deepEqual(await readControlAction(session), { action: null });
   const lookA = { ...previewPreferences, wallpaperIdentity: "a".repeat(64), accentColor: "#C29BB5", paletteMode: 2 };
   const lookB = { ...previewPreferences, wallpaperIdentity: "b".repeat(64), reveal: 68, paletteMode: 3 };
-  await updateControls(session, lookA);
+  await applyToSession(session, blueAlt);
+  assert.equal(await mountControls(session, appearanceSource, lookA), true);
   const colorRow = settingsRoot + ".querySelector('.look-color')";
   const reveal = settingsRoot + ".querySelector('[data-setting=\"set-reveal\"]')";
   assert.equal(await evaluate(colorRow + ".hidden"), false);
   assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#C29BB5");
+  const currentRevision = await evaluate(active + ".revision");
+  const swatch = { ...lookA, accentColor: "#7889C7" };
+  const framePasses = await evaluate(active + ".metrics.rootPasses");
+  assert.equal(await refreshWallpaperLook(session, swatch, "outdated"), false);
+  assert.equal(await refreshWallpaperLook(session, lookB, currentRevision), false);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#C29BB5");
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), true);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#7889C7");
+  assert.equal(await evaluate(active + ".metrics.rootPasses"), framePasses, "Color-only edits must leave media and framing alone");
+  assert.equal(await refreshWallpaperLook(session, { ...swatch, reveal: 62 }, currentRevision), true);
+  assert.equal(await evaluate(reveal + ".value"), "62", "A mixed change must also refresh other fields");
+  assert.equal(await refreshWallpaperLook(session, lookA, currentRevision), true);
   await evaluate(colorRow + ".querySelector('button').click()");
   assert.deepEqual(await readControlAction(session, 600),
     { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot acknowledge a pending reset");
   await updateControls(session, { ...lookA, accentColor: null }, true, null, 600);
   assert.equal(await evaluate(colorRow + ".hidden"), true);
   await evaluate(reveal + ".value='24';" + reveal + ".dispatchEvent(new Event('input'))");
+  assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot interrupt dragging");
   await updateControls(session, lookB);
   await evaluate(reveal + ".value='28';" + reveal + ".dispatchEvent(new Event('change'))");
   assert.deepEqual(await readControlAction(session), { action: null }, "A drag never commits to the next wallpaper");

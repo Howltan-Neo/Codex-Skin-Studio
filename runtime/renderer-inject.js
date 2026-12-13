@@ -2797,10 +2797,18 @@
           (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))) return false;
       const normalized = color?.toLowerCase() ?? null;
       if (studioPaletteMode !== mode || studioPaletteColor !== normalized) {
-        const needsPaint = studioPaletteMode !== mode || mode !== 1;
+        const sameMode = studioPaletteMode === mode;
         studioPaletteMode = mode;
         studioPaletteColor = normalized;
-        if (needsPaint) applyRootState(document.documentElement);
+        const root = document.documentElement;
+        if (!sameMode) applyRootState(root);
+        else if (mode !== 1) {
+          // A swatch changes only colors. Leave artwork, framing, glass,
+          // playback and the active scene stream completely undisturbed.
+          const shell = resolvedShell();
+          if (shell === root.getAttribute(SHELL_ATTR)) applyTheme(root, shell);
+          else applyRootState(root);
+        }
       }
       return true;
     },

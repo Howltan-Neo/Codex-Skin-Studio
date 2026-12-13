@@ -2951,15 +2951,40 @@
       if (view === "panel") heading.focus({ preventScroll: true });
     }
 
-    function refreshHost() {
-      if (destroyed) return;
-      refreshDock();
-      updateNotice.update(state.codexUpdate ?? state.preferences?.codexUpdate);
+    function refreshScheme() {
       const shell = document.documentElement?.getAttribute("data-dream-shell");
       if ((shell === "light" || shell === "dark") && host.getAttribute("data-studio-scheme") !== shell) {
         host.setAttribute("data-studio-scheme", shell);
       }
       for (const surface of [panel, menu]) surface.toggleAttribute?.("data-wallpaper", Boolean(shell));
+    }
+
+    function refreshHost() {
+      if (destroyed) return;
+      refreshDock();
+      updateNotice.update(state.codexUpdate ?? state.preferences?.codexUpdate);
+      refreshScheme();
+    }
+
+    function paintAccent(actions) {
+      const custom = actions.includes("accent-color") && /^#[0-9a-f]{6}$/i.test(state.accentColor) &&
+        !pendingSettings.has("accent-color") && (pendingSettings.get("palette-mode")?.value ?? state.paletteMode) !== 1;
+      colorRow.hidden = !custom;
+      if (custom && colorChip.textContent !== state.accentColor) {
+        colorChip.textContent = state.accentColor;
+        colorChip.style.setProperty("--sample", state.accentColor);
+      }
+    }
+
+    // A native swatch does not move the titlebar or change the control set.
+    // Do not measure Codex's layout immediately after changing inherited colors.
+    function refreshColor() {
+      if (destroyed) return;
+      state = getState();
+      refreshScheme();
+      paintAccent(state.availableActions ?? []);
+      if (!palette.control.editing) palette.paint(pendingSettings.get("palette-mode")?.value ?? state.paletteMode ?? 0);
+      if (!panel.hidden || !menu.hidden) scheduleSurfacePosition();
     }
 
     function refresh() {
@@ -2981,13 +3006,7 @@
       const glassEnabled = Boolean(pendingSettings.get("glass-enabled")?.value ?? state.glass?.enabled ?? true);
       host.setAttribute("data-studio-workspace-glass", glassEnabled && !state.focused ? "on" : "off");
       const actions = Array.isArray(state.availableActions) ? state.availableActions : [];
-      const custom = actions.includes("accent-color") && /^#[0-9a-f]{6}$/i.test(state.accentColor) &&
-        !pendingSettings.has("accent-color") && (pendingSettings.get("palette-mode")?.value ?? state.paletteMode) !== 1;
-      colorRow.hidden = !custom;
-      if (custom && colorChip.textContent !== state.accentColor) {
-        colorChip.textContent = state.accentColor;
-        colorChip.style.setProperty("--sample", state.accentColor);
-      }
+      paintAccent(actions);
       const pauseAction = state.paused ? "resume" : "pause";
       const focusAction = state.focused ? "unfocus" : "focus";
       decorate(pauseButton, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause");
@@ -3102,6 +3121,7 @@
     else anchor.appendChild(host);
     const api = {
       refresh,
+      refreshColor,
       refreshHost,
       isMounted: () => host.isConnected && host.parentElement === anchor,
       destroy() {

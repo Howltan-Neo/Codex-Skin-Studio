@@ -1,6 +1,7 @@
 /* Canonical cross-platform skin. Run tools/sync-runtime-assets.mjs after editing. */
 @layer dreamskin-accessibility, dreamskin-community;
 
+/* begin full UI */
 :root[data-dream-skin="active"][data-dream-ui="full"] {
   color-scheme: dark !important;
   --ds-bg: #111318;
@@ -230,6 +231,7 @@ html[data-dream-skin="active"][data-dream-ui="full"] aside.app-shell-left-panel 
 }
 
 html[data-dream-skin="active"][data-dream-ui="full"] aside.app-shell-left-panel nav { background: transparent !important; }
+/* end full UI */
 
 /* 26.930 adds native paint behind both skin scrims. Clear these structural
    surfaces so the wallpaper remains visible without weakening text contrast. */
@@ -238,6 +240,7 @@ html[data-dream-skin="active"] aside.app-shell-left-panel .sidebar-navigation {
   background: transparent !important;
 }
 
+/* begin full UI */
 html[data-dream-skin="active"][data-dream-ui="full"] aside.app-shell-left-panel button,
 html[data-dream-skin="active"][data-dream-ui="full"] aside.app-shell-left-panel a {
   color: var(--ds-text) !important;
@@ -494,6 +497,7 @@ html[data-dream-skin="active"][data-dream-ui="full"] main:is(.main-surface, [dat
   position: relative;
   z-index: 1;
 }
+/* end full UI */
 
 /* Surface transparency is the wallpaper-only contract: the official
    foreground stays untouched, so only the background paint is cleared. */
@@ -533,6 +537,7 @@ html[data-dream-skin="active"] main:is(.main-surface, [data-app-shell-main-surfa
   background: transparent !important;
 }
 
+/* begin full UI */
 html[data-dream-skin="active"][data-dream-ui="full"] main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"])
   div[class~="bg-token-main-surface-primary"][class~="border-l"] {
   background: rgb(var(--ds-panel-rgb) / var(--ds-upload-panel-alpha, .62)) !important;
@@ -1359,6 +1364,7 @@ html[data-dream-skin="active"][data-dream-ui="full"]:is([data-dream-task-mode="a
     inset 0 0 0 1px var(--ds-immersive-line) !important;
   backdrop-filter: none !important;
 }
+/* end full UI */
 
 /* Pull Requests and similar utility routes wrap their content in a native
    full-size opaque surface. Only clear full-window wrappers, not cards. */
@@ -1403,6 +1409,7 @@ html[data-dream-skin="active"] [data-app-shell-focus-area] [data-sticky]:not(:ha
   backdrop-filter: none !important;
 }
 
+/* begin full UI */
 html[data-dream-skin="active"][data-dream-ui="full"][data-dream-art-wide="true"] main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"])
   .app-shell-main-content-frame {
   border-top: 0 !important;
@@ -1521,6 +1528,7 @@ html[data-dream-skin="active"][data-dream-ui="full"] [data-local-conversation-fi
   html[data-dream-skin="active"][data-dream-ui="full"] [role="main"]:has([data-testid="home-icon"]) [data-feature="game-source"]::after { margin-top: 9px; font-size: 11px; }
   html[data-dream-skin="active"][data-dream-ui="full"] [role="main"]:has([data-testid="home-icon"]) .group\/home-suggestions button { min-height: 112px !important; font-size: 12px !important; }
 }
+/* end full UI */
 
 @layer dreamskin-accessibility {
   @media (prefers-reduced-motion: reduce) {
@@ -2057,6 +2065,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class~="bg-surfa
 }
 
 
+/* begin full UI */
 /* Codex 26.930 footer paint layers. Keep the native footer/composer geometry
    and hit targets; clear only the aria-hidden, pointer-inert decorations. */
 html[data-dream-skin="active"][data-dream-ui="full"][data-dream-art-wide="true"]:not([data-dream-task-mode="off"])
@@ -2310,6 +2319,7 @@ html[data-dream-skin="active"][data-dream-ui="full"] [role="dialog"] [data-testi
 html[data-dream-skin="active"][data-dream-ui="full"] [role="dialog"]:has([data-testid="image-preview-dismiss-area"] table) [data-testid="image-preview-dismiss-area"] [class~="bg-inherit"] {
   background: transparent !important;
 }
+/* end full UI */
 
 /* Conversation cards (thread tool cards, task summaries, sticky headers) keep
    their own official surface paint. In wallpaper-only mode those fills stay

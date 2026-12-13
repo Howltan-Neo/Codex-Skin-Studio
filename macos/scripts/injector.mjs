@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
+import { builtInThemeCss, normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
 import { constants as fsConstants, watch as watchFs } from "node:fs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -873,8 +873,9 @@ export async function loadPayload(themeDir, preferenceOptions = {}) {
     loadStaticPayloadAssets(),
     loadTheme(themeDir, preferenceOptions),
   ]);
-  const { css, template } = staticAssets;
+  const { template } = staticAssets;
   const { art, extension, safeCssRuntime, safeCssStatus, theme } = loaded;
+  const css = builtInThemeCss(staticAssets.css, theme.ui);
   const combinedCss = safeCssRuntime ? `${css}\n${safeCssRuntime}\n` : css;
   const styleRevision = createHash("sha256").update(combinedCss).digest("hex").slice(0, 20);
   const artMetadata = readImageMetadata(art, extension);

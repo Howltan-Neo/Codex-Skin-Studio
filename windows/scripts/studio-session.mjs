@@ -261,8 +261,10 @@ async function writeManagedFile(file, content, limit = 1024) {
   if (Buffer.byteLength(content) > limit) throw new Error("Studio settings exceed the size limit");
   await verifyManagedFile(file, limit);
   const temporary = `${file}.${randomUUID()}.tmp`;
-  await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+  const handle = await fs.open(temporary, "wx", 0o600);
   try {
+    try { await handle.writeFile(content); }
+    finally { await handle.close(); }
     await fs.rename(temporary, file);
   } finally {
     await fs.rm(temporary, { force: true });
@@ -370,6 +372,20 @@ async function saveLook(pauseFile, identity, { kind, value }) {
     await delay(12);
   }
   try {
+    // On Windows a reader can briefly deny a rename or final deletion.
+    // Keep the same lease and validate the destination afresh on every retry.
+    for (let attempt = 0; ; attempt++) {
+      try { return await saveLocked(); }
+      catch (error) {
+        if (attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+        await delay(5 << attempt);
+      }
+    }
+  } finally {
+    await handle.close();
+    await fs.unlink(lock);
+  }
+  async function saveLocked() {
     const [base, settings] = await Promise.all([readStudioDefaults(pauseFile), readLook(file)]);
     const before = JSON.stringify(settings);
     if (kind === "reset-glass") {
@@ -388,9 +404,6 @@ async function saveLook(pauseFile, identity, { kind, value }) {
       else await writeManagedFile(file, JSON.stringify({ version: 1, settings }), lookLimit);
     }
     return mergeLook(base, settings);
-  } finally {
-    await handle.close();
-    await fs.unlink(lock);
   }
 }
 
@@ -844,6 +857,22 @@ export async function mountControls(session, source, preferences) {
         const current = locate();
         return current?.anchor === anchor && current.before === placement.before && view.isMounted();
       },
+      refreshLook(value, revision) {
+        const renderer = window.${rendererKey};
+        if (!renderer || renderer !== lastRenderer || renderer.revision !== revision ||
+            !value.wallpaperIdentity || value.wallpaperIdentity !== selected.wallpaperIdentity ||
+            pending || dragging || preview.size || !this.isCurrent()) return false;
+        const snapshot = JSON.stringify(value);
+        if (snapshot === lastControls) return true;
+        const otherSettings = ({ accentColor, paletteMode, ...rest }) => JSON.stringify(rest);
+        if (view.refreshColor && otherSettings(selected) === otherSettings(value)) {
+          renderer.setStudioPaletteMode(value.paletteMode ?? 0, value.accentColor ?? null);
+          selected = value;
+          lastControls = snapshot;
+          view.refreshColor();
+        } else this.update(value);
+        return true;
+      },
       update(value, applied = false, error = null, receipt = null) {
         if (applied && receipt !== null && pending?.receipt !== receipt) return;
         const snapshot = JSON.stringify(value);
@@ -918,6 +947,18 @@ export function finishStudioCovers(session, value, error = null, receipt = null)
 
 export function updateControls(session, preferences, applied = false, error = null, receipt = null) {
   return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)}, ${JSON.stringify(receipt)})`);
+}
+
+// Only refresh a look on an existing, verified attachment. Never discover a
+// target, transfer media, accept a command or acknowledge a pending edit here.
+export async function refreshWallpaperLook(session, preferences, revision) {
+  const mounted = mountedControls.get(session);
+  if (!mounted || session.closed || !validIdentity(preferences.wallpaperIdentity) || !revision) return false;
+  return session.evaluate(`(() => {
+    const view = window.${controlsKey};
+    return view?.version === ${JSON.stringify(mounted.version)} &&
+      view.refreshLook?.(${JSON.stringify(preferences)}, ${JSON.stringify(revision)}) === true;
+  })()`);
 }
 
 // Called before Chromium presents the first frame of a replacement wallpaper.

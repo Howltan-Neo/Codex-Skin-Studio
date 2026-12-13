@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import fs, { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -78,6 +78,29 @@ test("Wallpaper colors, framing overlays, filters and six glass regions follow t
     await set(lone, "accent-color", 0x5f386a);
     await set(lone, "accent-color", -1);
     await assert.rejects(stat(join(folder, lone + ".json")), { code: "ENOENT" });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("An open reader only delays a look commit, a persistent conflict keeps the last good file", async (t) => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-reader-"));
+  try {
+    const id = "e".repeat(64), pause = join(root, "paused");
+    const folder = join(root, "wallpaper-appearance"), file = join(folder, id + ".json");
+    const save = value => applyStudioAction(pause, { kind: "accent-color", value }, id);
+    await save(0xabcdef);
+    const rename = fs.rename;
+    let denied = 2;
+    const mock = t.mock.method(fs, "rename", async (source, destination) => {
+      if (destination === file && denied-- > 0) throw Object.assign(new Error("Reader open"), { code: "EPERM" });
+      return rename(source, destination);
+    });
+    assert.equal((await save(0x112233)).accentColor, "#112233");
+    assert.equal(mock.mock.callCount(), 3);
+    denied = 100;
+    await assert.rejects(save(0x555555), { code: "EPERM" });
+    assert.equal(mock.mock.callCount(), 9);
+    assert.equal((await readStudioPreferences(pause, id)).accentColor, "#112233");
+    assert.deepEqual(await readdir(folder), [id + ".json"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

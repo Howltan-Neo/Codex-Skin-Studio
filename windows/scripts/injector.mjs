@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
+import { builtInThemeCss, normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
 import { constants as fsConstants, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -10,7 +10,7 @@ import {
   applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, prepareImage,
   finishStudioCovers, finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences,
   requestStudioCovers, requestStudioWorkspace, requestStudioHint, studioDefaults, studioLooksDirectory,
-  studioLookTransition, studioWallpaperIdentity, updateControls,
+  refreshWallpaperLook, studioLookTransition, studioWallpaperIdentity, updateControls,
 } from "./studio-session.mjs";
 import {
   normalizeThemeColor,
@@ -970,10 +970,11 @@ export async function loadTheme(themeDir, preferenceOptions = {}) {
 
 export async function loadPayload(themeDir = path.join(root, "assets"), candidateTheme = null) {
   const loadedTheme = candidateTheme ?? await loadTheme(themeDir);
-  const [css, template] = await Promise.all([
+  const [styles, template] = await Promise.all([
     fs.readFile(path.join(root, "assets", "dream-skin.css"), "utf8"),
     fs.readFile(path.join(root, "assets", "renderer-inject.js"), "utf8"),
   ]);
+  const css = builtInThemeCss(styles, loadedTheme.theme.ui);
   const combinedCss = loadedTheme.safeCssRuntime
     ? `${css}\n${loadedTheme.safeCssRuntime}\n` : css;
   // Static image themes ship their wallpaper as the CSS art layer. Scene
@@ -2138,6 +2139,17 @@ async function runWatch(options) {
   let signalled = false;
   let resume;
   const wake = () => { signalled = true; resume?.(); };
+  let lookDue = 0;
+  let lastLookEvent = 0;
+  const invalidateLook = () => {
+    preferencesDue = 0;
+    const now = Date.now();
+    // Send the first choice immediately. During a burst keep only the newest
+    // file, so the renderer never queues whole-page recolors behind the mouse.
+    lookDue = now + (now - lastLookEvent < 90 ? 36 : 0);
+    lastLookEvent = now;
+    resume?.();
+  };
   const directoryWatchers = [];
   function watchSettings(directory, names, onChange = wake) {
     const accepted = typeof names === "function" ? names : name => names.includes(name);
@@ -2157,7 +2169,7 @@ async function runWatch(options) {
     watchSettings(path.dirname(options.pauseFile), ["studio-appearance.json", path.basename(options.pauseFile).toLowerCase()], invalidate);
     try {
       watchSettings(await studioLooksDirectory(options.pauseFile),
-        name => name === loadedPayload?.wallpaperIdentity + ".json", invalidate);
+        name => name === loadedPayload?.wallpaperIdentity + ".json", invalidateLook);
     } catch { watchedPreferences = false; }
   }
   let lastPreferencesError = 0;
@@ -2165,6 +2177,7 @@ async function runWatch(options) {
     if (!controlsSource || !loadedPayload) return;
     const identity = loadedPayload.wallpaperIdentity;
     if (identity === preferencesFor && watchedPreferences && Date.now() < preferencesDue) return;
+    lookDue = 0;
     preferencesDue = Date.now() + 15000;
     preferencesFor = identity;
     try { preferences = await readStudioPreferences(options.pauseFile, identity); }
@@ -2502,11 +2515,30 @@ async function runWatch(options) {
           rejectTarget(target, 2500, error);
         }
       }
-      if (!signalled && !stopping) await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 1200);
-        resume = () => { clearTimeout(timer); resolve(); };
-      });
-      resume = undefined;
+      // Use the existing sleep, not another timer or a concurrent reader.
+      // Native edits can touch only already-attached sessions for this exact
+      // wallpaper. A window, pause, theme or control event takes the full path.
+      const nextAudit = Date.now() + 1200;
+      while (!signalled && !stopping && !identityAnchor.closed && Date.now() < nextAudit) {
+        const due = !paused && lookDue ? Math.min(nextAudit, lookDue) : nextAudit;
+        if (Date.now() < due) {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, due - Date.now());
+            resume = () => { clearTimeout(timer); resolve(); };
+          });
+          resume = undefined;
+          continue;
+        }
+        if (paused || !lookDue) break;
+        await refreshPreferences();
+        if (lookDue || signalled || stopping || identityAnchor.closed) continue;
+        const payload = loadedPayload;
+        if (!payload || preferencesFor !== payload.wallpaperIdentity) break;
+        const values = { ...studioControlValues(preferences, payload), codexUpdate };
+        await Promise.allSettled([...sessions.values()]
+          .filter(session => session.studioPayload?.revision === payload.revision)
+          .map(session => refreshWallpaperLook(session, values, payload.revision)));
+      }
       if (signalled && !stopping) {
         const remaining = cycleStart + 75 - Date.now();
         if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));

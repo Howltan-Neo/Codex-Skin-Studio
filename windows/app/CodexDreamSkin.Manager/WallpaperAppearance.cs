@@ -141,27 +141,48 @@ internal static class WallpaperAppearance
       Directory.CreateDirectory(directory);
       CheckPath(directory, false);
       using var lease = await AcquireAsync(file + ".lock", token).ConfigureAwait(false);
-      var settings = Read(file);
-      if (key.EndsWith("-reset", StringComparison.Ordinal))
+      for (int attempt = 0; ; attempt++)
       {
-        // -1 also removes a regional value inherited from the legacy defaults.
-        foreach (var field in RegionFields) settings[key[..^5] + field] = -1;
+        token.ThrowIfCancellationRequested();
+        try
+        {
+          SaveLocked(file, key, value, baseMode, token);
+          return;
+        }
+        catch (Exception error) when (attempt < 5 && error is IOException or UnauthorizedAccessException &&
+          (error.HResult & 0xffff) is 5 or 32 or 33)
+        {
+          // A reader can briefly block replacement on Windows. Hold the lease
+          // and revalidate the file on retry, without waiting on the UI thread.
+          await Task.Delay(5 << attempt, token).ConfigureAwait(false);
+          CheckPath(directory, false);
+        }
       }
-      else if (key == "accent-color" && value == -1)
-      {
-        if (!settings.Remove(key)) return;
-      }
-      else
-      {
-        if (settings.TryGetValue(key, out var stored) && stored == value) return;
-        if (key == "accent-color" && settings.GetValueOrDefault("palette-mode", baseMode) == 1) settings["palette-mode"] = 0;
-        if (key == "palette-mode" && value == 1) settings.Remove("accent-color");
-        settings[key] = value;
-      }
-      token.ThrowIfCancellationRequested();
-      if (settings.Count == 0) File.Delete(file);
-      else Write(file, settings, overwrite: true);
     }, token);
+
+  private static void SaveLocked(string file, string key, int value, int baseMode, CancellationToken token)
+  {
+    var settings = Read(file);
+    if (key.EndsWith("-reset", StringComparison.Ordinal))
+    {
+      // -1 also removes a regional value inherited from the legacy defaults.
+      foreach (var field in RegionFields) settings[key[..^5] + field] = -1;
+    }
+    else if (key == "accent-color" && value == -1)
+    {
+      if (!settings.Remove(key)) return;
+    }
+    else
+    {
+      if (settings.TryGetValue(key, out var stored) && stored == value) return;
+      if (key == "accent-color" && settings.GetValueOrDefault("palette-mode", baseMode) == 1) settings["palette-mode"] = 0;
+      if (key == "palette-mode" && value == 1) settings.Remove("accent-color");
+      settings[key] = value;
+    }
+    token.ThrowIfCancellationRequested();
+    if (settings.Count == 0) File.Delete(file);
+    else Write(file, settings, overwrite: true);
+  }
 
   private static void Write(string file, Dictionary<string, int> settings, bool overwrite)
   {

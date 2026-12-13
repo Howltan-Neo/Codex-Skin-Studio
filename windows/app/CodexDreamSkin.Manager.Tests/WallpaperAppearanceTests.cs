@@ -48,8 +48,27 @@ internal static class WallpaperAppearanceTests
       var staleLease = FileOf(theme) + ".lock";
       File.WriteAllBytes(staleLease, []);
       File.SetLastWriteTimeUtc(staleLease, DateTime.UtcNow.AddHours(-1));
-      await WallpaperAppearance.SaveAsync(root, theme, "accent-color", 0x123456, 0, CancellationToken.None);
+      Task SaveColor(int rgb) => WallpaperAppearance.SaveAsync(root, theme, "accent-color", rgb, 0, CancellationToken.None);
+      await SaveColor(0x123456);
       Check(!File.Exists(staleLease), "Recover an empty lease abandoned by a stopped watcher");
+      if (OperatingSystem.IsWindows())
+      {
+        Task replacing;
+        using (var reader = File.Open(FileOf(theme), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+          replacing = SaveColor(0x345678);
+          await Task.Delay(35);
+        }
+        await replacing;
+        Check(Read(theme)["accent-color"] == 0x345678, "A short read lock must not lose the last color");
+        using (var reader = File.Open(FileOf(theme), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+          try { await SaveColor(0x998877); throw new InvalidOperationException("Replaced locked file"); }
+          catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        Check(Read(theme)["accent-color"] == 0x345678 && !File.Exists(staleLease) &&
+          !Directory.EnumerateFiles(folder, "*.tmp").Any(), "An extended lock must preserve the previous color and release its lease");
+      }
       await Save(theme, "accent-color", -1);
       Check(!File.Exists(FileOf(theme)), "Clearing the last custom color removes an empty profile");
       await Save(a, "accent-color", -1);
