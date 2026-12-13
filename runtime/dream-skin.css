@@ -3146,8 +3146,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   color: var(--ds-auto-text);
 }
 
-/* Keep the table aligned with the reply. The native scroller, not the
-   reply itself, provides room for columns that cannot fit. */
+/* Keep the table aligned with the reply. Wide columns scroll inside the
+   native viewport. Copy actions are siblings of it and must not be clipped. */
 html[data-dream-skin="active"]
   [data-markdown-text-style="assistant-message"]
   :is([data-markdown-table="true"],
@@ -3161,7 +3161,7 @@ html[data-dream-skin="active"]
 
 html[data-dream-skin="active"]
   [data-markdown-text-style="assistant-message"]
-  :is([data-markdown-table="true"] > .horizontal-scroll-fade-mask,
+  :is([data-markdown-table="true"] > :is(.horizontal-scroll-fade-mask, div:first-child:not([data-block-actions])),
       [data-dil-response] [data-d-component="table"] > [data-d-table-viewport]):not(:where([data-d-component="card"] *)) {
   box-sizing: border-box;
   width: 100% !important;
@@ -3169,22 +3169,63 @@ html[data-dream-skin="active"]
   max-width: 100% !important;
   padding-inline: 0 !important;
   overflow-x: auto !important;
+
+  /* Current Markdown has an extra wrapper between the scroller and table. */
+  & > table, & > div > table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
 }
 
-html[data-dream-skin="active"]
-  [data-markdown-text-style="assistant-message"]
-  :is([data-markdown-table="true"] > .horizontal-scroll-fade-mask,
-      [data-dil-response] [data-d-component="table"] > [data-d-table-viewport])
-  > table:not(:where([data-d-component="card"] *)) {
-  width: 100% !important;
-  min-width: 0 !important;
-}
-
-/* Paint the table itself so the backing follows its cells while scrolling. */
+/* Reuse the answer's glass instead of laying opaque paper over it. Only
+   standalone tables need the full reading surface. Round the viewport so
+   the corners stay put even when the first or last column scrolls away. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
   [data-markdown-text-style="assistant-message"]
-  :is([data-markdown-table="true"], [data-dil-response] [data-d-component="table"]) table:not(:where([data-d-component="card"] *)) {
-  background-color: var(--ds-auto-surface) !important;
+  :is([data-markdown-table="true"] > :is(.horizontal-scroll-fade-mask, div:first-child:not([data-block-actions])),
+      [data-dil-response] [data-d-component="table"] > [data-d-table-viewport]):not(:where([data-d-component="card"] *)) {
+  --ds-table-rule: color-mix(in srgb, var(--ds-auto-text) 10%, transparent);
+  border-radius: .75rem;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
+
+  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant],
+             [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
+             [data-live-response-surface]) *) {
+    background-color: color-mix(in srgb, var(--ds-auto-raised) 16%, transparent) !important;
+  }
+
+  /* The native final answer already extends the glass at its leading edge. */
+  &:where([data-local-conversation-final-assistant] *) {
+    max-width: calc(100% - var(--ds-transcript-start-gutter)) !important;
+  }
+
+  & table {
+    background-color: transparent !important;
+    border-collapse: separate;
+    border-spacing: 0;
+    color: var(--ds-auto-text);
+  }
+
+  & :is(th, td) {
+    padding-inline: clamp(.625rem, .8vw, .75rem) !important;
+    background-color: transparent !important;
+    border-block: 0 !important;
+  }
+
+  & :is(thead, tbody) > tr:not(:last-child) > :is(th, td) {
+    border-block-end: 1px solid var(--ds-table-rule) !important;
+  }
+
+  & thead > tr > th, & tbody:first-child > tr:first-child > th {
+    background-color: color-mix(in srgb, var(--ds-auto-text) 7%, transparent) !important;
+    border-block-end: 1px solid var(--ds-table-rule) !important;
+  }
+
+  @media (hover: hover) {
+    & tbody > tr:hover > td {
+      background-color: color-mix(in srgb, var(--ds-auto-text) 4%, transparent) !important;
+    }
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]

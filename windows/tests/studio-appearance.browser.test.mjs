@@ -945,7 +945,19 @@ try {
     }, 0);
     return checks.map(([foreground, background, pseudo, backingPseudo]) => {
       const ink = luminance(pixel(getComputedStyle(document.querySelector(foreground), pseudo).color));
-      const paper = pixel(getComputedStyle(document.querySelector(background), backingPseudo).backgroundColor);
+      // A translucent table is layered over the answer, not directly over
+      // the wallpaper. Composite the actual cell, scroller and reply paints.
+      let paper;
+      if (Array.isArray(background)) {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const selector of background) {
+          ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        paper = [...ctx.getImageData(0, 0, 1, 1).data];
+      } else {
+        paper = pixel(getComputedStyle(document.querySelector(background), backingPseudo).backgroundColor);
+      }
       const alpha = paper[3] / 255;
       const surface = luminance(paper.slice(0, 3).map((c) => c * alpha + wallpaper * (1 - alpha)));
       return (Math.max(ink, surface) + .05) / (Math.min(ink, surface) + .05);
@@ -1326,7 +1338,7 @@ try {
         <p id="structured-paragraph" data-d-text-flow data-d-component="text">Prose <strong>emphasis</strong> <a href="#">link</a></p>
         <ul id="structured-list" data-d-component="list"><li>Item</li></ul>
         <div data-d-component="table" style="width:calc(100% + 112px);margin-inline:-56px">
-          <div data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
+          <div id="structured-viewport" data-d-table-viewport style="overflow:auto;padding-inline-start:56px">
             <table id="structured-table" style="width:calc(100% + 32px)">
               <tbody><tr><th id="structured-table-heading" data-d-component="table-cell">Header</th>
               <td id="structured-cell" data-d-component="table-cell">Entry</td></tr></tbody>
@@ -1370,6 +1382,21 @@ try {
       </div><div data-dil-response>
         <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
+      <div id="native-table-container" data-markdown-table="true" style="position:relative">
+        <div id="native-table-scroll" style="overflow:auto">
+          <div><table id="native-table" style="width:calc(100% + 32px)">
+            <thead><tr><th>Chapter</th><th>Topics</th><th>Review</th></tr></thead>
+            <tbody>
+              <tr><td style="padding-left:0;border-bottom:1px solid black">One</td><td>Probability</td><td>4/4</td></tr>
+              <tr><td>Two</td><td>Statistics</td><td style="padding-right:0">3/4</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <div data-block-actions="true" style="position:absolute;top:-4px;right:0"><button>Copy</button></div>
+      </div>
+      <div data-d-component="card"><div data-markdown-table="true"><div style="border-radius:2px">
+        <table id="card-table" style="background:rgb(28 42 55);width:125px"><tbody><tr><td>Kept native</td></tr></tbody></table>
+      </div></div></div>
     </div>`;
   await evaluate(`(() => {
     const assistant = document.getElementById("assistant");
@@ -1383,7 +1410,10 @@ try {
   structuredChecks.push(["#structured-box h2", "#structured-box"], ["#structured-box span", "#structured-box"],
     ["#structured-card p", "#structured-card"], ["#structured-badge span", "#structured-badge"],
     ["#structured-badge strong", "#structured-badge"], ["#structured-progress", "#structured-progress"],
-    ["#structured-table-heading", "#structured-table"], ["#structured-cell", "#structured-table"], ...quizChecks);
+    ...["#structured-table-heading", "#structured-cell"].map(cell =>
+      [cell, ["#assistant", "#structured-viewport", "#structured-table", cell]]),
+    ...["#native-table th", "#native-table td"].map(cell =>
+      [cell, ["#assistant", "#native-table-scroll", "#native-table", cell]]), ...quizChecks);
   await command("DOM.enable");
   await command("CSS.enable");
   const { root: { nodeId: quizRoot } } = await command("DOM.getDocument");
@@ -1450,16 +1480,79 @@ try {
       scroller.scrollLeft = scroller.scrollWidth;
       const lastCell = wide.querySelector("td:last-child").getBoundingClientRect();
       const ctx = document.createElement("canvas").getContext("2d");
-      const hasBacking = node => {
+      const paintAlpha = node => {
         ctx.clearRect(0, 0, 1, 1);
         ctx.fillStyle = getComputedStyle(node).backgroundColor;
         ctx.fillRect(0, 0, 1, 1);
-        return ctx.getImageData(0, 0, 1, 1).data[3] === 255;
+        return ctx.getImageData(0, 0, 1, 1).data[3];
       };
-      return [isAligned(table), isAligned(document.getElementById("plain-markdown-table")),
-        isAligned(scroller), scroller.scrollLeft > 0,
-        lastCell.left >= reply.left - 1 && lastCell.right <= reply.right + 1, [table, wide].every(hasBacking)];
-    })()`), [true, true, true, true, true, true], "Reply tables align with the text and keep wide cells reachable inside their own scroller");
+      const plain = document.getElementById("plain-markdown-table");
+      const native = document.getElementById("native-table");
+      const area = document.getElementById("native-table-container");
+      const scroll = document.getElementById("native-table-scroll");
+      const head = native.querySelector("th");
+      const first = native.querySelector("td");
+      const last = native.querySelector("tbody tr:last-child td:last-child");
+      const card = document.getElementById("card-table");
+      const viewports = [table.parentElement, plain.parentElement, scroller, scroll];
+      return {
+        aligned: [table, plain, native, ...viewports].every(isAligned),
+        reachable: scroller.scrollLeft > 0 && lastCell.left >= reply.left - 1 && lastCell.right <= reply.right + 1,
+        singleSurface: [area, table, plain, wide, native, last].every(n => paintAlpha(n) === 0)
+          && viewports.every(n => paintAlpha(n) > 0 && paintAlpha(n) <= 64 && parseFloat(getComputedStyle(n).borderRadius) >= 8),
+        header: paintAlpha(head) > 0 && paintAlpha(head) < 50,
+        singleRule: parseFloat(getComputedStyle(first).borderBottomWidth) > 0
+          && getComputedStyle(last).borderTopWidth === "0px" && getComputedStyle(last).borderBottomWidth === "0px",
+        padding: parseFloat(getComputedStyle(first).paddingInlineStart) >= 8
+          && getComputedStyle(first).paddingInlineStart === getComputedStyle(last).paddingInlineEnd,
+        controls: getComputedStyle(area).overflow === "visible" && getComputedStyle(area.lastElementChild).position === "absolute",
+        card: getComputedStyle(card).backgroundColor === "rgb(28, 42, 55)" && getComputedStyle(card).width === "125px",
+      };
+    })()`), { aligned: true, reachable: true, singleSurface: true, header: true, singleRule: true, padding: true,
+      controls: true, card: true }, "Reply tables use a single rounded scroller without clipping native actions, cards or wide columns");
+    for (const backdrop of [0, 255]) {
+      const tableChecks = structuredChecks.filter(([, background]) => Array.isArray(background));
+      const values = await evaluate(`(${contrastOf})(${JSON.stringify(tableChecks)}, ${backdrop})`);
+      assert.ok(values.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, tableContrast: values }));
+    }
+    if (index < 2) {
+      // Match the extra leading glass gutter of desktop final responses.
+      // Zoom a real scroller with an inner wrapper, leaving its action rail still.
+      const layouts = await evaluate(`(() => {
+        const shell = document.createElement("div");
+        shell.style.cssText = "position:fixed;left:16px;top:0;width:360px;pointer-events:none";
+        shell.innerHTML = '<div data-local-conversation-final-assistant><div data-markdown-text-style="assistant-message"></div></div>';
+        const answer = shell.firstElementChild;
+        const box = document.getElementById("native-table-container").cloneNode(true);
+        for (const n of [box, ...box.querySelectorAll("[id]")]) n.removeAttribute("id");
+        const viewport = box.firstElementChild;
+        const action = box.lastElementChild;
+        const body = box.querySelector("tbody");
+        body.querySelector("td:nth-child(2)").style.minWidth = "570px";
+        answer.firstElementChild.append(box);
+        document.body.append(shell);
+        const results = [];
+        try {
+          for (const zoom of [.8, 1, 1.1, 1.2, 1.5]) {
+            shell.style.zoom = zoom;
+            viewport.scrollLeft = 0;
+            const actionX = action.getBoundingClientRect().x;
+            const outer = answer.getBoundingClientRect();
+            const rect = viewport.getBoundingClientRect();
+            const left = rect.left - outer.left;
+            const right = outer.right - rect.right;
+            viewport.scrollLeft = viewport.scrollWidth;
+            const end = body.querySelector("tr:last-child td:last-child").getBoundingClientRect();
+            results.push({ zoom, insets: left > 4 && Math.abs(left - right) < 1,
+              accessible: viewport.scrollLeft > 0 && end.left >= rect.left && end.right <= rect.right + 1,
+              corners: parseFloat(getComputedStyle(viewport).borderRadius) >= 8 && getComputedStyle(viewport).overflowX === "auto",
+              fixed: Math.abs(action.getBoundingClientRect().x - actionX) < .5 });
+          }
+          return results;
+        } finally { shell.remove(); }
+      })()`);
+      assert.ok(layouts.every(r => r.insets && r.accessible && r.corners && r.fixed), JSON.stringify(layouts));
+    }
     assert.equal(await evaluate("document.getElementById('structured-submit-disabled').disabled"), true);
     assert.equal(await evaluate("document.getElementById('structured-submit-aria-disabled').getAttribute('aria-disabled')"), "true");
     const submitFill = await evaluate(quizFill);
@@ -1482,6 +1575,8 @@ try {
     assert.ok(featureRatios.every((ratio) => ratio >= 4.5), `${palette} feature page contrast: ${featureRatios}`);
     await evaluate(`${active}.setStudioPaletteMode(1)`);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-palette')"), false);
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('native-table-scroll')).backgroundColor"),
+      "rgba(0, 0, 0, 0)", "Disabling the wallpaper palette removes the table tint");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
       native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('root')).color"),
