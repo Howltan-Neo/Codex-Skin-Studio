@@ -1126,6 +1126,15 @@ try {
           </div>
         </div>
       </div>
+      <div id="rail-popup" data-slot="popover-content" role="dialog">
+        <div data-thread-user-message-navigation-tooltip-preview="true">
+          <strong>预览标题</strong>
+          <div data-markdown-text-style="preview" style="color:rgba(26,28,31,.49)">
+            <p>消息摘要 <a style="color:var(--markdown-link-color)">链接</a></p>
+            <table><tbody><tr><td>内容</td></tr></tbody></table>
+          </div>
+        </div>
+      </div>
       <div id="rename" class="codex-dialog text-default" role="dialog">
         <h2>重命名聊天</h2>
         <p class="text-codex-description">保持简短且易于识别</p>
@@ -1300,6 +1309,8 @@ try {
     ["#composer-model-menu .text-tertiary", "#composer-model-menu"],
     ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
+    ["#rail-popup strong", "#rail-popup"], ["#rail-popup p", "#rail-popup"],
+    ["#rail-popup a", "#rail-popup"], ["#rail-popup td", "#rail-popup"],
     ["#project-name input", "#project-name"], ["#project-name input", "#project-name", "::placeholder"],
     ["#project-name .text-codex-icon", "#project-name"],
     ["#project-sources button", "#project-sources"], ["#project-sources span", "#project-sources"],

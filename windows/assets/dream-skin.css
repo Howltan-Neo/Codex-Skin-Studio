@@ -2429,6 +2429,30 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   background-color: rgb(from var(--ds-wallpaper-popup) r g b / 1) !important;
 }
 
+/* The message rail portals its Markdown preview into a separate dialog. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] {
+  & [data-slot="popover-content"]:has(> [data-thread-user-message-navigation-tooltip-preview]) {
+    border-radius: 12px;
+  }
+  & [data-thread-user-message-navigation-tooltip-preview] {
+    color: var(--ds-wallpaper-ink);
+    & [data-markdown-text-style] {
+      color: var(--ds-auto-muted, var(--ds-wallpaper-ink)) !important;
+      --markdown-link-color: currentColor !important;
+    }
+  }
+  & [data-thread-user-message-navigation-item-id] > span {
+    opacity: 0.7;
+    &::before {
+      background-color: var(--ds-wallpaper-ink);
+      box-shadow: 0 0 0 1px rgb(from var(--ds-wallpaper-popup) r g b / 0.65);
+    }
+  }
+  & [data-thread-user-message-navigation-item-id]:is(:hover, :focus-visible, [aria-current="true"]) > span {
+    opacity: 1;
+  }
+}
+
 /* Portaled menus and dialogs must pair their descriptions with their glass. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   :is([role="menu"], [role="listbox"], [role="menu"] [data-model-picker-view], .codex-dialog[role="dialog"]) {
