@@ -8,11 +8,20 @@
 2. **下载安装包。** 打开[公开发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases)，在同一版本的 **Assets** 下选 `CodexSkinStudio-Setup-v版本.exe`。下载页面同时提供 `SHA256SUMS.txt`，供核对完整性。普通安装只需双击 EXE，安装包已包含 .NET 和 Node 运行时。
 3. **选择磁盘和文件夹。** 在安装向导的「选择目标位置」页点「浏览」，选当前 Windows 账户可以写入的目录，例如 `D:\Apps\Codex Skin Studio`，也可接受默认位置。完成向导后，桌面会出现蓝色的 <img src="showcase/studio-icon.png" alt="Studio 蓝色图标" width="20"> **Codex Skin Studio** 图标。开始菜单也有同名入口。
 4. **双击桌面上的 Codex Skin Studio。** 如果 Codex 没有运行，点 **启动 Codex**。若 Studio 识别到未加载皮肤的普通窗口，先等任务结束并保存草稿，再点 **重启并应用**。[「尝试回到当前会话」](showcase/restart.png)默认开启。链接留空时，Studio 会尝试恢复之前选中的本地会话。也可以粘贴 `codex://threads/…` 链接指定会话。无法确认同名会话，或你已经在操作新窗口时，自动跳转会停止。可从历史记录打开原会话，任务不会自动续跑。若普通窗口拒绝退出，Studio 会停止重启。也可以手动退出普通 Codex 后，从开始菜单选 **Codex - 带壁纸启动**。首次使用可能需要在官方客户端重新登录。
-5. **用内置主题确认效果。** 在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。回到 Codex，确认背景已经改变。点会话标题栏右侧的图片按钮打开 **壁纸工作区**，也可用顶部 **外观** 入口。
+5. **选一张已有的壁纸。** 在 **WE 壁纸** 里单击预览，点 **应用到 Codex**。也可以用「添加壁纸」导入本地媒体，或在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。回到 Codex，点会话标题栏右侧的图片按钮打开 **壁纸工作区**，也可从顶部 **外观** 进入。
 
 [![Studio 主窗口，左侧选择壁纸来源，中央浏览，右侧预览](showcase/studio-light.png)](showcase/studio-light.png)
 
 [查看工作区与外观示例](showcase/README.md#workspace) · [查看内置主题](showcase/themes.png)
+
+<a id="wallpaper-engine"></a>
+
+## 把 Wallpaper Engine 的壁纸和播单用在 Codex 里
+
+1. **找到原来的壁纸。** 让 Wallpaper Engine 完成下载，再打开 Studio 的 **WE 壁纸**。Studio 会在本机 Steam 库和 Wallpaper Engine 项目目录查找素材。刚下载完可以按 **F5** 重新扫描。请保留源文件，部分视频和实时场景会直接读取它们。
+2. **确认动态效果。** 支持的场景可以点 **试播场景**。实时渲染需要 Chrome 或 Edge，以及 Wallpaper Engine 安装目录里的资源。场景无法实时运行时，某些项目仍可播放内置视频或显示预览图。[查看支持范围](skin-studio/windows-preview.md)
+3. **适配窗口。** 用 **F11** 查看完整预览。返回后打开 **画面 → 放大取景**。当侧栏或输入框遮住主体时，拖动平移，再用滚轮缩放。按 **Ctrl + Enter** 应用。[看日落山谷的三步实拍](showcase/README.md#frame)
+4. **沿用播单。** 在图库底部选 **管理列表 → 导入 Wallpaper Engine 列表**。只有能匹配到本机素材的条目会出现在列表中。点 **保存列表** 后，Studio 单独保存这份播单，随后在 Studio 修改顺序或间隔都不会改动 Wallpaper Engine 的原播单。
 
 ## 功能怎么用
 
@@ -36,7 +45,7 @@
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
 - **从旧版升级到 2.0.2** 时，1.9.5、2.0.0 和 2.0.1 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
-- **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。下载有进度显示，可在下载期间取消；安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
+- **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消；安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **更新官方 Codex** 仍从 Codex 自身入口进行。两个产品的版本互相独立。
 - **顶栏没有「外观」**时，先确认通过管理器的 **启动 Codex** 或 **重新应用** 或开始菜单 **Codex - 带壁纸启动** 进入，然后等工作界面加载。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览**时，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。

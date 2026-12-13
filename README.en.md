@@ -1,5 +1,5 @@
 <h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
-<p align="center"><strong>Bring wallpapers into Codex. Browse, frame and rotate them on Windows, or switch backgrounds and themes from the Mac menu bar.</strong></p>
+<p align="center"><strong>Bring your Wallpaper Engine collection into Codex.</strong></p>
 <p align="center">
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="macos/README.md#english"><img alt="macOS 13+ · Apple Silicon and Intel" src="https://img.shields.io/badge/macOS_13%2B-Apple_Silicon_%2F_Intel-495768?style=flat-square"></a>
@@ -17,43 +17,61 @@
 
 [2.0.2 release](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [SHA-256 for both downloads](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) · [简体中文](README.md)
 
-**Codex Skin Studio 2.0.2** is an actively maintained [MIT-licensed](LICENSE) project. Windows uses the Microsoft Store version of Codex and has Chinese controls. The Mac app is called **Codex Dynamic Skin** and requires a compatible official client. The gallery, framing and glass controls shown below are from the Windows app.
+**On Windows, Studio adapts your Wallpaper Engine projects to the Codex chat window.** It reads local downloads directly, so you can skip exporting each wallpaper. Import your playlists, play compatible videos, render supported scenes in real time and reframe each image to keep the subject clear of the sidebar and composer.
 
-[Quick start](#install) · [2.0.2 release notes](docs/releases/v2.0.2-en.md) · [26 full-size screenshots](docs/showcase/README.en.md) · [Playlists](#playback) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
+The Windows app has Chinese controls and requires the Microsoft Store version of Codex. On Mac, **Codex Dynamic Skin** switches backgrounds and themes from the menu bar in a compatible official client. The Wallpaper Engine library, framing and glass controls shown below are Windows features.
+
+[Wallpaper Engine in Codex](#wallpaper-engine) · [Quick start](#install) · [2.0.2 release notes](docs/releases/v2.0.2-en.md) · [26 full-size screenshots](docs/showcase/README.en.md) · [Playlists](#playback) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
 
 [![Codex with a moonlit wallpaper, a dark teal toolbar and grass showing through the composer](docs/showcase/codex-moon.png)](docs/showcase/codex-moon.png)
 
-To try the [bundled theme](docs/showcase/codex-preset.png), open **DreamSkin主题** (Themes), select **Gothic Void Crusade**, then click **应用主题** (Apply theme). Compare a [sunset in light mode](docs/showcase/codex-framed.png) and the [Appearance menu](docs/showcase/codex-menu-live.png).
+The moon sits above the title and the grass shows through the composer. Compare the [sunset in light mode](docs/showcase/codex-framed.png), the [bundled theme](docs/showcase/codex-preset.png) and the [Appearance menu](docs/showcase/codex-menu-live.png).
 
+<a id="wallpaper-engine"></a>
 <a id="studio-gallery"></a>
 
-## 🖼️ Choose a wallpaper in Studio
+## 🖼️ Bring your Wallpaper Engine collection into Codex
+
+Download wallpapers in Wallpaper Engine, then open **WE 壁纸** (WE wallpapers) in Studio. Studio looks for downloaded projects in local Steam libraries and Wallpaper Engine project folders. Press **F5** to rescan after a download. Keep the original files in place because some videos and live scenes still use them.
+
+### Preview a wallpaper before switching
 
 **Click to preview, double-click to apply.** The first tile has a selection outline. The black-and-white video in row four still has the active badge. Preview the sunset in motion without switching your current wallpaper.
 
 [![Light Studio gallery with a sunset selected, the active video in row four and hearts on favorites](docs/showcase/studio-light.png)](docs/showcase/studio-light.png)
 
-Local images and videos work without Steam. Browse downloaded Wallpaper Engine projects under **WE 壁纸** (WE wallpapers), or add local images and videos with **添加壁纸** (Add wallpaper). Search with Ctrl + F, resize cards with Ctrl + scroll, or switch to [list view](docs/showcase/list.png) to read longer names.
+Search with **Ctrl + F**, resize cards with **Ctrl + scroll**, or switch to [list view](docs/showcase/list.png) for long titles. Studio plays compatible video files directly and renders supported scenes locally without a screen recording. Some projects only offer an embedded video or preview image. [Check compatibility](#media-support)
 
-### See the whole scene, then frame it for your window
+### Frame a desktop wallpaper for a chat window
 
-| F11 · Full preview | Framing · 119% zoom |
+A landscape composed for the whole desktop can disappear behind the sidebar or composer in a narrow window. Press **F11** to inspect the full scene and use the same corner button to return. In this example, the river in *Sunset Valley 4K* follows the left grid line and runs alongside the composer in Codex.
+
+| Studio · Full scene | Codex · Framed at 119% |
 | :---: | :---: |
-| [![Wide valley scene, with the clock at left and the cottage at right](docs/showcase/full-preview.png)](docs/showcase/full-preview.png) | [![The river moves toward the left grid line and the small navigator shows the selected crop](docs/showcase/framing-sunset.png)](docs/showcase/framing-sunset.png) |
+| [![Wide valley scene, with the clock at left and the cottage at right](docs/showcase/full-preview.png)](docs/showcase/full-preview.png) | [![The same sunset in Codex, with the river curving alongside the composer](docs/showcase/codex-framed.png)](docs/showcase/codex-framed.png) |
 
-Open **画面 → 放大取景** (Image → Frame). Pan the image or drag the white box in the navigator. Use the wheel to zoom. Hold Compare to see the original, double-click to reset, press Ctrl + Enter to apply, or Esc to cancel. Choose Fit and reset zoom to see the entire image. Choose Fill to cover the window. Click the same corner to shrink the preview. Studio keeps framing drafts while you browse.
+Open **画面 → 放大取景** (Image → Frame). Pan the image or drag the white box in the navigator. Use the wheel to zoom. Hold Compare to see the original, double-click to reset, press Ctrl + Enter to apply, or Esc to cancel. Choose Fit and reset zoom to see the entire image. Choose Fill to cover the window. Studio keeps framing drafts while you browse.
 
-[See the result in Codex](docs/showcase/codex-framed.png) · [Frame the moon using the rule-of-thirds grid](docs/showcase/framing.png)
+<details>
+<summary>See the framing controls and crop at 119% zoom in Studio</summary>
+
+[![The river moves toward the left grid line and the small navigator shows the selected crop](docs/showcase/framing-sunset.png)](docs/showcase/framing-sunset.png)
+
+</details>
+
+[Compare the original, crop and result](docs/showcase/README.en.md#frame) · [Frame the moon using the rule-of-thirds grid](docs/showcase/framing.png)
 
 <a id="playback"></a>
 
-### Make Next follow the order you chose
+### Import a Wallpaper Engine playlist and choose the order
+
+Below the gallery, choose **管理列表 → 导入 Wallpaper Engine 列表** (Manage lists → Import a Wallpaper Engine playlist). Studio matches entries to projects it can find on this PC. Review the order and click **保存列表** (Save list). You can now edit the list and set its interval in Studio without changing the original. You can also create a new list or rotate your favorites.
 
 | Playlist editor · Order added | Favorites · Press F to add or remove |
 | :---: | :---: |
 | [![Dark playlist editor with six numbered tiles and controls to save or cancel](docs/showcase/playlist.png)](docs/showcase/playlist.png) | [![Studio Favorites with a moon and flowers in the preview and rotation controls below](docs/showcase/favorites.png)](docs/showcase/favorites.png) |
 
-Create, edit or import a local Wallpaper Engine playlist below the gallery. In **2.0.2**, Next and timed rotation use the sort order of the active playlist in sequential mode. Choose newest first to play recent additions first. Choose Original order to return to your saved sequence. Search and filters only affect what you see. Shuffle remains random.
+In **2.0.2**, Next and timed rotation use the sort order of the active playlist in sequential mode. Choose newest first to play recent additions first. Choose Original order to return to your saved sequence. Search and filters only affect what you see. Shuffle remains random.
 
 <a id="glass"></a>
 
@@ -91,7 +109,7 @@ Choose the **menu bar, sidebar, title bar, composer, your messages or assistant 
 
 1. Download [CodexSkinStudio-Setup-v2.0.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) and choose the destination.
 2. Open **Codex Skin Studio** from the desktop and start Codex. If ordinary Codex is running, finish active tasks and save drafts before choosing Restart and apply. Leave [return to the current conversation](docs/showcase/restart.png) on and the link field blank to reopen a matching local conversation. Running tasks must be restarted separately.
-3. Try the bundled DreamSkin theme or select a wallpaper. Click to preview, then double-click or choose Apply. Restore the official appearance from More settings or the tray.
+3. In **WE 壁纸**, select a downloaded project and click **应用到 Codex** (Apply to Codex). If you don’t use Wallpaper Engine, choose **添加壁纸** (Add wallpaper) for local media, or open **DreamSkin主题** (Themes), select **Gothic Void Crusade** and click **应用主题** (Apply theme). Restore the official appearance from More settings or the tray.
 
 <a id="install-with-an-agent"></a>
 
@@ -112,9 +130,12 @@ Launch the desktop shortcut, then report the version, path and result. Keep my a
 
 [What’s new in 2.0](docs/releases/v2.0.0-en.md) · [2.0.1 glass fix](docs/releases/v2.0.1-en.md) · [2.0.2 rotation, restart and flicker fixes](docs/releases/v2.0.2-en.md)
 
+<a id="media-support"></a>
+
 ### Compatibility and resource use
 
-- Supported media include PNG, JPEG, WebP, GIF and compatible MP4 and WebM files. Live scenes require Chrome or Edge. Some effects, scripts and audio cannot be reproduced. Some projects offer only a static preview. The wallpapers shown belong to their respective creators and are not bundled.
+- **Wallpaper Engine** · Supported live scenes require Chrome or Edge, the original project and assets from the Wallpaper Engine installation. General SceneScript execution and scene audio are disabled. Some effects may differ from the desktop. Web and slideshow projects use available previews or still images. The wallpapers shown belong to their creators and are not bundled. [Media and scene compatibility](docs/skin-studio/windows-preview.md)
+- **Local files** · PNG, JPEG, WebP, GIF and compatible MP4 and WebM files work without Steam.
 - Hiding Studio releases previews. Active wallpaper playback and rotation follow your settings. Memory combines the working sets of the manager, connected wallpaper service and scene processes. Shared pages may be counted more than once. The official Codex client is excluded.
 - Studio and the official Codex app update separately. Neither package has a distribution signature. Verify downloads with the checksums for the same release.
 
@@ -142,7 +163,7 @@ If you enjoy using Studio, you can support its author. Open either QR code for t
 | :---: | :---: |
 | <a href="docs/showcase/support-wechat.png"><img src="docs/showcase/support-wechat.png" width="176" alt="WeChat Pay support code"></a> | <a href="docs/showcase/support-alipay.png"><img src="docs/showcase/support-alipay.png" width="176" alt="Alipay support code"></a> |
 
-[MIT license](LICENSE) · [Credits and third-party licenses](README.md#许可与致谢)
+Codex Skin Studio is actively maintained under the [MIT license](LICENSE). [Credits and third-party licenses](README.md#许可与致谢)
 
 ## 📊 Project activity
 

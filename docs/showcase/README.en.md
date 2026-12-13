@@ -2,6 +2,8 @@
 
 [Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
 
+Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
+
 These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.0.2 release notes](../releases/v2.0.2-en.md).
 
 [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
@@ -16,7 +18,7 @@ Click a screenshot to see it at full size. With the sidebar collapsed, note the 
 
 <a id="library"></a>
 
-## Preview one wallpaper while another plays
+## Select Sunset Valley 4K in the Wallpaper Engine library
 
 The first tile has a selection outline. Its preview appears on the right. The black-and-white video in row four has the active badge and keeps playing until you double-click a different item or choose Apply. Hearts mark favorites.
 
@@ -52,7 +54,7 @@ Choose Fit and reset zoom to keep all four edges visible. Choose Fill to cover t
 
 ## Make Next follow your sort
 
-Open the playlist editor below the library. Numbers show the order in which you picked the tiles. The moon is 1 and Mount Fuji is 2. Save and choose Original order to keep them in that sequence. To put recent additions first for a while, change the sort.
+Choose **管理列表 → 导入 Wallpaper Engine 列表** below the library to save locally matched entries as a Studio playlist. You can also create or edit a list here. Numbers show the order in which you picked the tiles. The moon is 1 and Mount Fuji is 2. Save and choose Original order to keep them in that sequence. To put recent additions first for a while, change the sort.
 
 [![Six numbered selections in the dark playlist editor with the moon first and Mount Fuji second](playlist.png)](playlist.png)
 
