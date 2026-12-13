@@ -78,14 +78,17 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
     const row = {
       isConnected: true,
       getClientRects: () => [{}],
+      getBoundingClientRect: () => ({ top: 50, bottom: 82, left: 8, right: 198 }),
       closest: () => null,
       getAttribute: name => name === "aria-current" ? current ? "page" : null
-        : name.endsWith("-id") ? "local:12345678-1234-5678-9123-123456789abc" : " Studio   工作区 ",
+        : name.endsWith("-id") ? options.recycled && tick > 0 ? "local:12345678-1234-5678-9123-123456789def"
+          : "local:12345678-1234-5678-9123-123456789abc" : " Studio   工作区 ",
       click() { clicks++; current = true; },
     };
     const env = {
       TextEncoder, crypto, proof: options.proof ?? proof,
       window: {
+        innerWidth: 1200, innerHeight: 720,
         addEventListener: (type, handler) => events.set(type, handler),
         removeEventListener: type => events.delete(type),
       },
@@ -96,6 +99,17 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
         hidden: false, querySelector: () => null,
         querySelectorAll: selector => {
           assert.ok(selector.includes("aside.app-shell-left-panel") && selector.includes('host-id="local"'));
+          if (options.secondEntry) {
+            const other = {
+              ...row,
+              getBoundingClientRect: () => ({ top: 1200, bottom: 1232, left: 8, right: 198 }),
+              getAttribute: name => name === "aria-current" ? null
+                : name.endsWith("-id") && options.differentId ? "local:12345678-1234-5678-9123-123456789aaa"
+                : row.getAttribute(name),
+              click() { assert.fail("A second sidebar entry should not be invoked"); },
+            };
+            return [other, row];
+          }
           return options.duplicate ? [row, { ...row }] : [row];
         },
       },
@@ -106,6 +120,11 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
   }
   assert.deepEqual(await simulate(), { clicks: 1, result: true });
   assert.deepEqual(await simulate({ selected: true }), { clicks: 0, result: true });
+  assert.deepEqual(await simulate({ secondEntry: true }), { clicks: 1, result: true });
+  assert.deepEqual(await simulate({ secondEntry: true, selected: true }), { clicks: 0, result: true });
+  assert.deepEqual(await simulate({ secondEntry: true, differentId: true }), { clicks: 0, result: false });
+  assert.deepEqual(await simulate({ secondEntry: true, selected: true, differentId: true }), { clicks: 0, result: false });
+  assert.deepEqual(await simulate({ recycled: true }), { clicks: 0, result: false });
   for (const options of [{ duplicate: true }, { proof: "0".repeat(96) }, { proof: "not a digest" }, { interrupt: true }]) {
     assert.deepEqual(await simulate(options), { clicks: 0, result: false });
   }

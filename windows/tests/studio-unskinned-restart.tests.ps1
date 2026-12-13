@@ -43,7 +43,9 @@ function Get-DreamSkinReplacementProcesses {
   if ($script:running) { return $script:entries }; return @()
 }
 function Get-NetTCPConnection { param($State, $ErrorAction) return $script:listeners }
-function Test-DreamSkinOwnedMainWindow { param($ProcessId, $Handle) return $script:windowValid }
+function Test-DreamSkinOwnedMainWindow { param($ProcessId, $Handle) return $script:windowValid -and $Handle -ne [IntPtr]::Zero }
+function Get-DreamSkinNormalQuitCommand { param($Target) return $script:menuAction }
+$script:menuAction = $null
 function Test-DreamSkinExternalDebugger { param($Process) return $script:debugged }
 function Get-Process {
   param($Id, $ErrorAction)
@@ -63,6 +65,9 @@ function Reject-Replacement {
 }
 
 Reject-Replacement -Label 'a different PID' -Id 424243
+$script:fake.MainWindowHandle = [IntPtr]::Zero
+Reject-Replacement -Label 'a tray-only process'
+$script:fake.MainWindowHandle = [IntPtr]42
 Reject-Replacement -Label 'a reused PID' -Ticks ($script:created.Ticks + 1)
 Reject-Replacement -Label 'a recorded managed PID' -Previous @{ managedCodexPid = 424242 }
 $script:registered = $false
@@ -113,6 +118,29 @@ if ($script:closeCount -ne 2 -or !$script:running) { throw 'Timeout did not pres
 $script:exitAccepted = $true
 Request-DreamSkinAuthorizedReplacement -Codex $script:install -ProcessId 424242 -StartedTicks $script:created.Ticks -PreviousState $null
 if ($script:closeCount -ne 3 -or $script:running) { throw 'Verified normal close did not finish.' }
+
+# A recognized app menu must get one ordinary Quit. Never follow a rejected
+# or delayed invocation with a second request to close the same window.
+if (!(Test-DreamSkinQuitMenuItem 'Quit ChatGPT Ctrl+Q') -or !(Test-DreamSkinQuitMenuItem 'Exit Codex' 'Ctrl+Q') -or
+    (Test-DreamSkinQuitMenuItem 'Close Window Ctrl+W') -or (Test-DreamSkinQuitMenuItem 'Quit Codex Ctrl+Q now') -or
+    (Test-DreamSkinQuitMenuItem 'Quit Codex' 'Ctrl+W')) { throw 'Quit menu command validation failed.' }
+$script:running = $true
+$script:fake.HasExited = $false
+$script:menuAction = [pscustomobject]@{ Cancelled = $true }
+Reject-Replacement -Label 'a dismissed file menu'
+$script:invoked = 0
+$cmd = [pscustomobject]@{}
+$cmd | Add-Member ScriptMethod Invoke { $script:invoked++ }
+$script:menuAction = [pscustomobject]@{ Cancelled = $false; Window = [IntPtr]43; Command = $cmd }
+Reject-Replacement -Label 'a different application window'
+$script:menuAction.Window = [IntPtr]42
+$script:exitAccepted = $false
+Reject-Replacement -Label 'a declined normal quit'
+if ($script:invoked -ne 1 -or !$script:running) { throw 'Quit rejection did not preserve the process.' }
+$script:exitAccepted = $true
+Request-DreamSkinAuthorizedReplacement -Codex $script:install -ProcessId 424242 -StartedTicks $script:created.Ticks -PreviousState $null
+if ($script:invoked -ne 2 -or $script:closeCount -ne 3 -or $script:running) { throw 'Quit was not the only exit request.' }
+$script:menuAction = $null
 
 $script:cimEntries = @([pscustomobject]@{ ProcessId = 1; ExecutablePath = $null })
 $rejected = $false

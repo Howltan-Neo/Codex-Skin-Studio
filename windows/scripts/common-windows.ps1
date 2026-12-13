@@ -2288,6 +2288,73 @@ function Get-DreamSkinAuthorizedReplacement {
   }
 }
 
+function Test-DreamSkinQuitMenuItem {
+  param([string]$Name, [string]$Accelerator)
+  # Match the app's Quit command, never Close Window, Close Tab or a
+  # similarly named user document. Do not dispatch global keyboard input.
+  $caption = ($Name -replace '\s+', ' ').Trim()
+  return $caption -match '^(?:退出|Quit|Exit) (?:ChatGPT|Codex) Ctrl\+Q$' -or
+    ($caption -match '^(?:退出|Quit|Exit) (?:ChatGPT|Codex)$' -and $Accelerator -eq 'Ctrl+Q')
+}
+
+function Get-DreamSkinNormalQuitCommand {
+  param([Parameter(Mandatory = $true)][object]$Target)
+  # CloseMainWindow may only hide the last window. Prefer the app's own
+  # File > Quit when its accessibility tree exposes the exact command.
+  # Only a previously authorized, visible Store window can get here.
+  $menu = $null
+  $found = $false
+  try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop
+    $element = [System.Windows.Automation.AutomationElement]
+    $control = [System.Windows.Automation.ControlType]
+    $scope = [System.Windows.Automation.TreeScope]
+    $root = $element::FromHandle($Target.MainWindowHandle)
+    if (!$root -or $root.Current.ProcessId -ne $Target.Id -or !$root.Current.IsEnabled -or $root.Current.IsOffscreen) { return }
+    $barCondition = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, $control::MenuBar)
+    $itemCondition = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, $control::MenuItem)
+    $popupCondition = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, $control::Menu)
+    $bars = $root.FindAll($scope::Descendants, $barCondition)
+    if ($bars.Count -ne 1 -or $bars[0].Current.ProcessId -ne $Target.Id -or
+        $bars[0].Current.BoundingRectangle.Top -gt $root.Current.BoundingRectangle.Top + 160) { return }
+    $file = @($bars[0].FindAll($scope::Children, $itemCondition) | Where-Object {
+      $_.Current.ProcessId -eq $Target.Id -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
+        $_.Current.Name -in @('文件', 'File')
+    })
+    if ($file.Count -ne 1 -or $root.FindAll($scope::Descendants, $popupCondition).Count -ne 0) { return }
+    $menu = $file[0].GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($menu.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $menu = $null; return }
+    $menu.Expand()
+    for ($i = 0; $i -lt 10; $i++) {
+      Start-Sleep -Milliseconds 100
+      $popups = $root.FindAll($scope::Descendants, $popupCondition)
+      if ($popups.Count -eq 0) {
+        if ($menu.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+          return [pscustomobject]@{ Cancelled = $true }
+        }
+        continue
+      }
+      if ($popups.Count -ne 1 -or $popups[0].Current.ProcessId -ne $Target.Id -or
+          $menu.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { return }
+      $commands = @($popups[0].FindAll($scope::Children, $itemCondition) | Where-Object {
+        $_.Current.ProcessId -eq $Target.Id -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
+          (Test-DreamSkinQuitMenuItem -Name $_.Current.Name -Accelerator $_.Current.AcceleratorKey)
+      })
+      if ($commands.Count -eq 0) { continue }
+      if ($commands.Count -ne 1) { return }
+      $action = $commands[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+      if (!$action) { return }
+      $found = $true
+      return [pscustomobject]@{ Cancelled = $false; Command = $action; Menu = $menu; Window = $Target.MainWindowHandle }
+    }
+  } catch {
+    # Accessibility is optional. No quit has been requested at this point.
+    return
+  } finally {
+    if ($menu -and !$found) { try { $menu.Collapse() } catch {} }
+  }
+}
+
 function Request-DreamSkinAuthorizedReplacement {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,
@@ -2302,7 +2369,24 @@ function Request-DreamSkinAuthorizedReplacement {
         !(Test-DreamSkinOwnedMainWindow -ProcessId $ProcessId -Handle $target.MainWindowHandle)) {
       throw 'The authorized Codex window identity changed.'
     }
-    if (!$target.CloseMainWindow()) { throw 'Codex did not accept the normal close request.' }
+    $window = $target.MainWindowHandle
+    $quit = Get-DreamSkinNormalQuitCommand -Target $target
+    if ($quit -and $quit.Cancelled) { throw 'The Quit menu was dismissed. Codex was left open.' }
+    $target.Refresh()
+    if ($target.HasExited -or $target.StartTime.ToUniversalTime().Ticks -ne $StartedTicks -or
+        $target.MainWindowHandle -ne $window -or (Test-DreamSkinExternalDebugger -Process $target) -or
+        !(Test-DreamSkinOwnedMainWindow -ProcessId $ProcessId -Handle $window)) {
+      if ($quit) { try { $quit.Menu.Collapse() } catch {} }
+      throw 'The authorized Codex window changed while selecting the quit command.'
+    }
+    if ($quit) {
+      # Invoke exactly once. Do not follow with WM_CLOSE if the app declines
+      # or the accessibility provider disconnects during shutdown.
+      if ($quit.Window -ne $window) { throw 'Unexpected quit command window.' }
+      try { $quit.Command.Invoke() } catch {
+        if (!$target.WaitForExit(1000)) { throw 'Codex did not accept the normal Quit command.' }
+      }
+    } elseif (!$target.CloseMainWindow()) { throw 'Codex did not accept the normal close request.' }
     if (!$target.WaitForExit(15000) -or !$target.HasExited) {
       throw 'Codex did not exit. It may have been minimized to the tray or the close was cancelled.'
     }
