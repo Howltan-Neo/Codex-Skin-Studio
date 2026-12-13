@@ -67,6 +67,78 @@ try {
   }
   if ($cursor.HasMore -or $result) { throw 'Backlogged cancellation was missed.' }
   'PASS updater log baseline, long update, expiry, rotation and backlog cancellation'
+  # The same click is delivered to the running renderer and separately to
+  # Windows' app activator. Only the log of the managed browser counts.
+  $clickLog = Join-Path $directory 'codex-desktop-events-9999-t0-i1-000001-0.log'
+  $now = [DateTimeOffset]::UtcNow
+  $clickLine = ' info [desktop-notifications] notification click open notificationId=turn-["fixture"]'
+  [IO.File]::WriteAllText($clickLog, $now.ToString('o') + $clickLine + "`n")
+  $events = New-DreamSkinUpdaterLogCursor -LogRoot $scratch -ProcessId 9999 -Family $family -Version $version
+  $click = [DateTimeOffset]::UtcNow.AddMilliseconds(1)
+  $record = $click.ToString('o') + $clickLine
+  [IO.File]::AppendAllText($otherProcess, $record + "`n")
+  [IO.File]::AppendAllText($clickLog, $now.AddMinutes(-1).ToString('o') + $clickLine + "`n" + $record)
+  $null = Read-DreamSkinUpdaterLog -Cursor $events
+  if ($events.ClickAt) { throw 'Historical, partial or wrong-process click was accepted' }
+  [IO.File]::AppendAllText($clickLog, "`n")
+  if ((Read-DreamSkinUpdaterLog -Cursor $events) -or $events.ClickAt -ne $click) { throw 'Click was missed or treated as an update' }
+  $launch = $click.AddMilliseconds(-32)
+  $shown = $click.AddSeconds(6)
+  if (!(Test-DreamSkinToastPair $events $shown $launch $shown)) { throw 'Cold toast launch was missed' }
+  if (!(Test-DreamSkinToastPair $events $click.AddMilliseconds(500) $click.AddHours(-1) $click.AddSeconds(1))) { throw 'Tray reactivation was missed' }
+  if ((Test-DreamSkinToastPair $events $shown $launch $shown.AddSeconds(4)) -or
+      (Test-DreamSkinToastPair $events $shown $click.AddHours(-1) $shown) -or
+      (Test-DreamSkinToastPair $events $shown $click.AddSeconds(4) $shown)) { throw 'Unrelated window was paired' }
+  $events.ClickAt = $null
+  [IO.File]::AppendAllText($clickLog, $record + "`n")
+  $null = Read-DreamSkinUpdaterLog -Cursor $events
+  if ($events.ClickAt) { throw 'Duplicate click was replayed' }
+
+  $exe = 'C:\Store App\ChatGPT.exe'
+  $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
+  $parent = @{ProcessId=11;SessionId=2;CreationDate=$launch.AddDays(-1);ExecutablePath=$service;CommandLine="$service -k UnistackSvcGroup -s WpnUserService"}
+  $child = @{ProcessId=12;ParentProcessId=11;SessionId=2;CreationDate=$launch;ExecutablePath=$exe;CommandLine=('"'+$exe+'" type=click&tag=12345678901234567890')}
+  if (!(Test-DreamSkinToastLaunch $child $parent $exe 2 8)) { throw 'Exact Windows notification launch was rejected' }
+  foreach ($argsText in '', ' --user-data-dir=other', ' type=click&tag=x', ' type=click&tag=5 --other', ' type=click&tag=1&open=2', (' type=click&tag=3' + [char]10)) {
+    $bad = $child.Clone()
+    $bad.CommandLine = '"' + $exe + '"' + $argsText
+    if (Test-DreamSkinToastLaunch $bad $parent $exe 2 8) { throw 'Non-toast arguments were accepted' }
+  }
+  foreach ($badKey in 'ProcessId','ParentProcessId','SessionId','ExecutablePath') {
+    $bad = $child.Clone()
+    $bad[$badKey] = 8
+    if (Test-DreamSkinToastLaunch $bad $parent $exe 2 8) { throw "Invalid identity $badKey was accepted" }
+  }
+  $parent.CreationDate = $launch.AddSeconds(1)
+  if (Test-DreamSkinToastLaunch $child $parent $exe 2 8) { throw 'Parent PID reuse was accepted' }
+  $parent.CreationDate = $launch.AddDays(-1)
+  $parent.CommandLine = "$service -k different-service"
+  if (Test-DreamSkinToastLaunch $child $parent $exe 2 8) { throw 'Ordinary parent was accepted' }
+  'PASS scoped notification click, duplicate suppression, freshness and process identity'
+
+  & {
+    $pinned = @{ Id=9; StartTime=[DateTime]::Now; Path=$exe; HasExited=$false }
+    $state = @{ managedCodexPid=9; managedCodexStartedAt=$pinned.StartTime.ToUniversalTime().ToString('o'); port=1234; browserId='original' }
+    $app = @{ Executable=$exe }
+    $probe = @{ pass=0; changeAt=3; page=$true; browser='original' }
+    function Get-DreamSkinPortListeners {
+      $probe.pass++
+      $owner = if ($probe.pass -eq $probe.changeAt) { 10 } else { 9 }
+      return @(@{ LocalAddress='127.0.0.1'; OwningProcess=$owner })
+    }
+    function Get-DreamSkinCdpBrowserIdentity { return @{ BrowserId=$probe.browser } }
+    function Get-DreamSkinCdpTargets { if ($probe.page) { [pscustomobject]@{ type='page' } } }
+    if (!(Test-DreamSkinToastEndpoint $state $pinned $app) -or $probe.pass -ne 2) { throw 'Single-page managed session was missed' }
+    foreach ($at in 1,2) {
+      $probe.pass=0; $probe.changeAt=$at
+      if (Test-DreamSkinToastEndpoint $state $pinned $app) { throw 'Changed port owner was accepted' }
+    }
+    $probe.changeAt=0; $probe.page=$false
+    if (Test-DreamSkinToastEndpoint $state $pinned $app) { throw 'Missing page was accepted' }
+    $probe.page=$true; $probe.browser='other'
+    if (Test-DreamSkinToastEndpoint $state $pinned $app) { throw 'Browser replacement was accepted' }
+  }
+  'PASS pinned notification endpoint checks before and after single-page detection'
 } finally {
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop
 }

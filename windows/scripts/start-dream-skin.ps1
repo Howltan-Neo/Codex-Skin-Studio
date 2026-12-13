@@ -87,6 +87,15 @@ if ($TaskbarWatcherFor) {
           } else {
             [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $browser.Id -StartedAt $state.managedCodexStartedAt)
           }
+          if (('CodexDreamSkin.TaskbarWindow' -as [type]) -and
+              ([CodexDreamSkin.TaskbarWindow]::NewToastCandidate -or $updateLogCursor.PendingWindow)) {
+            try {
+              $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+              if (!$attemptId) {
+                Resolve-DreamSkinToastWindow -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex
+              }
+            } catch { Write-Verbose 'Unable to verify a duplicate notification window.' }
+          }
         }
         if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
         else { [void]$owner.WaitForExit(750) }
