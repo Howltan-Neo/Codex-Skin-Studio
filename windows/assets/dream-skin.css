@@ -2517,9 +2517,21 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  .codex-dialog[role="dialog"] :is(input, textarea).bg-primary-soft {
+  .codex-dialog[role="dialog"] :is(input, textarea, div.border).bg-primary-soft {
   --color-background-primary-soft: var(--ds-auto-raised);
   --color-border-primary-outline: color-mix(in srgb, var(--ds-auto-muted) 45%, var(--ds-auto-raised));
+}
+
+/* Project forms paint the field group and folder list on bordered wrappers. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  .codex-dialog[role="dialog"] div.border.bg-primary-soft {
+  background-color: var(--ds-auto-raised);
+  color: var(--ds-wallpaper-ink);
+  & .text-codex-icon,
+  & input.bg-transparent::placeholder {
+    color: var(--ds-auto-muted);
+    opacity: 1;
+  }
 }
 
 /* Inline chat titles use a soft input owned by the header, outside the dialog. */

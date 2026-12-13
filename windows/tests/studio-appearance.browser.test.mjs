@@ -1133,6 +1133,16 @@ try {
         <button id="rename-cancel" class="bg-background-neutral-soft-alpha text-default">取消</button>
         <button id="rename-save">保存</button>
       </div>
+      <div class="codex-dialog text-default" role="dialog">
+        <div id="project-name" class="border bg-primary-soft text-default">
+          <button><span class="text-codex-icon">图标</span></button>
+          <input class="bg-transparent text-default" placeholder="项目名称" value="示例项目">
+        </div>
+        <div id="project-sources" class="border bg-primary-soft divide-y overflow-y-auto">
+          <button class="text-secondary">在<span class="text-default">此电脑</span>上添加文件夹</button>
+          <button class="text-default">添加</button>
+        </div>
+      </div>
       <div data-app-shell-header-slot="start">
         <input id="inline-title" class="no-drag border-ring bg-primary-soft text-default" size="16"
           aria-label="聊天标题" value="Skin Studio">
@@ -1290,6 +1300,10 @@ try {
     ["#composer-model-menu .text-tertiary", "#composer-model-menu"],
     ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
+    ["#project-name input", "#project-name"], ["#project-name input", "#project-name", "::placeholder"],
+    ["#project-name .text-codex-icon", "#project-name"],
+    ["#project-sources button", "#project-sources"], ["#project-sources span", "#project-sources"],
+    ["#project-sources button:last-child", "#project-sources"],
     ["#rename input", "#rename input"], ["#rename input", "#rename input", "::placeholder"],
     ["#inline-title", "#inline-title"],
     ["#rename-cancel", "#rename-cancel"], ["#rename-save", "#rename-save"],
