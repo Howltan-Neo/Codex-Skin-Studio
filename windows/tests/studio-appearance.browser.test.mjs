@@ -1494,6 +1494,20 @@ try {
     document.getElementById("process-fixture").remove();
     document.getElementById("usage-scroll").remove();
     document.getElementById("assistant").style.removeProperty("width")`);
+  const effortFixture = `
+    <div id="effort-popup" role="menu" style="position:fixed">
+      <div data-model-picker-view="simple">
+        <span id="effort-caption" style="color:light-dark(var(--blue-600,#0156a4),var(--blue-100,#99ceff))">High</span>
+        <span id="persistent-caption" style="color:var(--color-text-persistent,#be95fa)">Persistent</span>
+        <div data-model-picker-power-slider>
+          <span id="effort-range" style="color:var(--blue-400,#0285ff);background:currentColor"></span>
+          <span id="effort-tick" class="Tick-fixture" data-selected="true" data-locked="false"
+            style="background:currentColor"></span>
+          <span id="effort-handle" style="color:var(--color-control-thumb-foreground,#6b6c7a);background:var(--white,#fff)">∞</span>
+        </div>
+      </div>
+    </div>`;
+  await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(effortFixture)})`);
   const appliedColors = [];
   for (const wallpaper of [blue, blueAlt]) {
     await applyToSession(session, wallpaper);
@@ -1502,7 +1516,7 @@ try {
       for (let i = 0; i < 40 && !${active}.analysis; i++) await new Promise(r => setTimeout(r, 25));
       return {
         shell: document.documentElement.dataset.dreamWallpaperPalette,
-        colors: ["#composer", "aside", "aside button", "#send", "#popup", "#settings"].map(selector => {
+        colors: ["#composer", "aside", "aside button", "#send", "#popup", "#settings", "#effort-range"].map(selector => {
           const ctx = document.createElement("canvas").getContext("2d");
           ctx.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
           ctx.fillRect(0, 0, 1, 1);
@@ -1540,12 +1554,40 @@ try {
   }));
   const fileCardFills = `(${JSON.stringify(fileCardChecks)}).map(([selector]) =>
     getComputedStyle(document.querySelector(selector)).backgroundColor)`;
+  const effortChecks = [["#effort-caption", "#effort-popup"], ["#persistent-caption", "#effort-popup"],
+    ["#effort-handle", "#effort-handle"], ["#effort-range", "#effort-popup"], ["#effort-tick", "#effort-range"]];
+  const effortPalette = `['effort-caption', 'persistent-caption', 'effort-range', 'effort-tick', 'effort-handle']
+    .map(id => getComputedStyle(document.getElementById(id)).color)`;
+  const effortColors = [];
   for (const [mode, shell] of [[2, "light"], [3, "dark"]]) {
     await evaluate(`${active}.setStudioPaletteMode(${mode})`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), shell);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), true);
     const ratios = await evaluate(`(${contrastOf})(${JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...featureChecks, ...homeChecks])}, ${shell === "light" ? 0 : 255})`);
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `Fixed ${shell} color contrast: ${ratios}`);
+    const sliderRatios = await evaluate(`(${contrastOf})(${JSON.stringify(effortChecks)}, ${shell === "light" ? 0 : 255})`);
+    assert.ok(sliderRatios.every((ratio, i) => ratio >= (i < 3 ? 4.5 : 3)), `Fixed ${shell} effort control contrast: ${sliderRatios}`);
+    const palette = await evaluate(effortPalette);
+    const tint = "document.documentElement.style.getPropertyValue('--ds-wallpaper-accent')";
+    const automatic = await evaluate(tint);
+    const chosen = new Set();
+    for (const color of ["#000000", "#ffffff", "#c29bb5", "#ff0000", "#ffff00", "#00ff00", "#0000ff"]) {
+      assert.equal(await evaluate(active + ".setStudioPaletteMode(" + mode + "," + JSON.stringify(color) + ")"), true);
+      chosen.add(await evaluate(tint));
+      const ratios = await evaluate("(" + contrastOf + ")(" +
+        JSON.stringify([...checks, ["#send", "#send"], ...nativeControlChecks, ...effortChecks.slice(0, 3)]) +
+        ", " + (shell === "light" ? 0 : 255) + ")");
+      assert.ok(ratios.every(ratio => ratio >= 4.5), "Selected " + shell + " " + color + " contrast: " + ratios);
+    }
+    assert.equal(chosen.size, 7, "Very light, dark, neutral and saturated swatches remain distinguishable");
+    const blue = await evaluate(tint);
+    assert.equal(await evaluate(active + ".setStudioPaletteMode(" + mode + ", 'red;opacity:0')"), false);
+    assert.equal(await evaluate(tint), blue);
+    await evaluate(active + ".setStudioPaletteMode(" + mode + ", null)");
+    assert.equal(await evaluate(tint), automatic, "Clearing a swatch must restore the original theme");
+    assert.equal(palette[0], palette[1], "Normal and persistent effort highlights use the wallpaper palette");
+    assert.notEqual(palette[2], "rgb(2, 133, 255)");
+    effortColors.push(palette);
     assert.deepEqual(await evaluate(`(() => {
       const panel = document.getElementById('add-menu');
       const scrollArea = panel.firstElementChild;
@@ -1597,6 +1639,9 @@ try {
   await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
   await evaluate(`${active}.setStudioPaletteMode(1)`);
   assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-colors')"), false);
+  assert.notDeepEqual(effortColors[0], effortColors[1], "Effort colors update when switching wallpaper appearance");
+  assert.equal((await evaluate(effortPalette))[2], "rgb(2, 133, 255)", "Disabling wallpaper colors restores the native effort range");
+  await evaluate("document.getElementById('effort-popup').remove()");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('send')).backgroundColor"), "rgb(255, 255, 255)");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('mode-track')).backgroundColor"), "rgb(246, 246, 246)");
   await evaluate("document.getElementById('native-control-fixture').remove()");
@@ -2436,6 +2481,29 @@ try {
   assert.equal(closedPreview.before, closedPreview.opened);
   assert.equal(closedPreview.editing, false);
   assert.deepEqual(await readControlAction(session), { action: null });
+  const lookA = { ...previewPreferences, wallpaperIdentity: "a".repeat(64), accentColor: "#C29BB5", paletteMode: 2 };
+  const lookB = { ...previewPreferences, wallpaperIdentity: "b".repeat(64), reveal: 68, paletteMode: 3 };
+  await updateControls(session, lookA);
+  const colorRow = settingsRoot + ".querySelector('.look-color')";
+  const reveal = settingsRoot + ".querySelector('[data-setting=\"set-reveal\"]')";
+  assert.equal(await evaluate(colorRow + ".hidden"), false);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#C29BB5");
+  await evaluate(colorRow + ".querySelector('button').click()");
+  assert.deepEqual(await readControlAction(session, 600),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
+  await updateControls(session, { ...lookA, accentColor: null }, true, null, 600);
+  assert.equal(await evaluate(colorRow + ".hidden"), true);
+  await evaluate(reveal + ".value='24';" + reveal + ".dispatchEvent(new Event('input'))");
+  await updateControls(session, lookB);
+  await evaluate(reveal + ".value='28';" + reveal + ".dispatchEvent(new Event('change'))");
+  assert.deepEqual(await readControlAction(session), { action: null }, "A drag never commits to the next wallpaper");
+  assert.equal(await evaluate(reveal + ".value"), "68");
+  await evaluate(reveal + ".dispatchEvent(new PointerEvent('pointerdown'))");
+  await controlChange("set-reveal", 83);
+  assert.deepEqual(await readControlAction(session, 601),
+    { identity: lookB.wallpaperIdentity, action: { kind: "set-reveal", value: 83 } });
+  await updateControls(session, { ...lookB, reveal: 83 }, true, null, 601);
+  await updateControls(session, previewPreferences);
   await controlChange("set-reveal", 41);
   assert.deepEqual(await readControlAction(session, 604), { action: { kind: "set-reveal", value: 41 } });
   await updateControls(session, { ...previewPreferences, reveal: 7 }, true, null, 603);

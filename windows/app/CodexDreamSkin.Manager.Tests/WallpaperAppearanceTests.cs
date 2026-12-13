@@ -1,0 +1,83 @@
+using CodexDreamSkin.Manager;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+internal static class WallpaperAppearanceTests
+{
+  internal static async Task RunAsync()
+  {
+    static void Check(bool ok, string label)
+    {
+      if (!ok) throw new InvalidOperationException(label);
+    }
+    var root = Directory.CreateTempSubdirectory("studio-looks-").FullName;
+    try
+    {
+      var a = WallpaperAppearance.Identity(Path.Combine(root, "壁纸", "scene.pkg"))!;
+      var b = WallpaperAppearance.Identity(Path.Combine(root, "同名", "scene.pkg"))!;
+      var theme = WallpaperAppearance.Identity("theme:MyTheme")!;
+      Check(a != b && a == WallpaperAppearance.Identity(Path.Combine(root, "壁纸", "SCENE.PKG")) &&
+        WallpaperAppearance.ValidIdentity(a) && WallpaperAppearance.ValidIdentity(b), "Use the stable Windows media path");
+      Check(theme == Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("theme:MyTheme"))).ToLowerInvariant(),
+        "Saved theme identity must match PowerShell and the watcher");
+      Check(!WallpaperAppearance.ValidIdentity(a + "/") && !WallpaperAppearance.ValidIdentity("..") &&
+        WallpaperAppearance.Identity("entry:missing") is null, "Do not use gallery names or arbitrary paths as keys");
+      var folder = Path.Combine(root, "wallpaper-appearance");
+      string FileOf(string id) => Path.Combine(folder, id + ".json");
+      Dictionary<string, int> Read(string id)
+      {
+        var defaults = new Dictionary<string, int> { ["palette-mode"] = 1, ["region-user-blur"] = 17 };
+        WallpaperAppearance.Load(root, id, defaults);
+        return defaults;
+      }
+      Task Save(string id, string key, int n) => WallpaperAppearance.SaveAsync(root, id, key, n, 1, CancellationToken.None);
+      var initial = Read(a);
+      Check(!Directory.Exists(folder), "Reading an unedited wallpaper cannot create an appearance profile");
+      await Task.WhenAll(Save(a, "accent-color", 0), Save(b, "accent-color", 0xffffff),
+        Save(a, "region-sidebar-gloss", 18), Save(a, "region-user-reset", 0), Save(a, "effect-flip", 1));
+      var result = Read(a);
+      Check(result["accent-color"] == 0 && result["palette-mode"] == 0 && result["region-sidebar-gloss"] == 18 &&
+        result["effect-flip"] == 1 && !result.ContainsKey("region-user-blur"), "Independent properties must survive a concurrent save");
+      Check(Read(b)["accent-color"] == 0xffffff && Read(b)["region-user-blur"] == 17 && initial.SequenceEqual(Read(theme)),
+        "A look can neither override a different picture nor change defaults");
+      Check(new FileInfo(FileOf(a)).Length < 2048 && Directory.GetFiles(folder).Length == 2, "No abandoned temp files or locks");
+      var copy = WallpaperAppearance.ThemeIdentity("SavedCopy");
+      WallpaperAppearance.SaveThemeCopy(root, a, "SavedCopy");
+      Check(Read(copy).SequenceEqual(result), "Save as theme includes all current overrides");
+      var staleLease = FileOf(theme) + ".lock";
+      File.WriteAllBytes(staleLease, []);
+      File.SetLastWriteTimeUtc(staleLease, DateTime.UtcNow.AddHours(-1));
+      await WallpaperAppearance.SaveAsync(root, theme, "accent-color", 0x123456, 0, CancellationToken.None);
+      Check(!File.Exists(staleLease), "Recover an empty lease abandoned by a stopped watcher");
+      await Save(theme, "accent-color", -1);
+      Check(!File.Exists(FileOf(theme)), "Clearing the last custom color removes an empty profile");
+      await Save(a, "accent-color", -1);
+      Check(!Read(a).ContainsKey("accent-color"), "A second click restores the automatic palette");
+      Check(Read(copy)["accent-color"] == 0, "A named theme and its original stay independent");
+      await Save(a, "accent-color", 0xaabbcc);
+      await Save(a, "palette-mode", 1);
+      Check(!Read(a).ContainsKey("accent-color") && Read(a)["palette-mode"] == 1, "Respect native colors");
+      await File.WriteAllTextAsync(FileOf(theme),
+        """{"version":1,"settings":{"palette-mode":3,"accent-color":66051,"set-reveal":0,"region-menu-blur":7}}""");
+      var imported = Read(theme);
+      Check(imported["accent-color"] == 0x010203 && imported["set-reveal"] == 0 && imported["palette-mode"] == 3,
+        "Read the compact format used in the embedded inspector");
+      foreach (var (key, n) in new[] { ("accent-color", 0x1000000), ("region-menu-blur", 25), ("scene-fps", 15), ("unknown", 1) })
+      {
+        try { await Save(a, key, n); throw new InvalidOperationException("Invalid setting accepted"); }
+        catch (ArgumentOutOfRangeException) { }
+      }
+      foreach (var damaged in new[] { new string('x', 2049), "[]", """{"version":1,"settings":{"effect-flip":2}}""" })
+      {
+        await File.WriteAllTextAsync(FileOf(theme), damaged);
+        Check(Read(theme).SequenceEqual(initial), "A damaged profile must fall back to shared defaults");
+        try { await Save(theme, "glass-enabled", 1); throw new InvalidOperationException("Replaced damaged settings"); }
+        catch (Exception e) when (e is InvalidDataException or JsonException) { }
+        Check(await File.ReadAllTextAsync(FileOf(theme)) == damaged, "Never overwrite invalid input");
+      }
+    }
+    finally { Directory.Delete(root, recursive: true); }
+    Console.WriteLine("PASS independent wallpaper looks, atomic writes, named copies and invalid settings");
+  }
+}

@@ -477,6 +477,32 @@
     };
   };
 
+  // Keep the selected hue, including neutral greys. Source chroma influences
+  // the surfaces so pastel and vivid colors of the same hue remain distinct.
+  const makeStudioSelectedPalette = (sample, shell) => {
+    const source = rgbToHsl(sample);
+    const chroma = (Math.max(sample.r, sample.g, sample.b) - Math.min(sample.r, sample.g, sample.b)) / 255;
+    const saturation = source.s < .015 ? 0 : clamp(source.s * (.42 + .58 * chroma), .05, .78);
+    const light = shell === "light";
+    const tone = (s, l, offset = 0) => rgbToHex(hslToRgb({ h: source.h + offset, s, l }));
+    const accentSaturation = source.s < .015 ? 0 : clamp(source.s * (.55 + .45 * chroma), .08, .82);
+    const accentLightness = light ? .29 + source.l * .12 : .60 + source.l * .15;
+    const accent = tone(accentSaturation, accentLightness);
+    const accentRgb = parseRgb(accent);
+    return {
+      background: tone(saturation * .55, light ? .965 : .055),
+      panel: tone(saturation * .65, light ? .95 : .10),
+      panelAlt: tone(saturation * .70, light ? .90 : .16),
+      accent,
+      accentAlt: tone(accentSaturation * .85, light ? accentLightness + .08 : accentLightness + .06, 8),
+      secondary: tone(accentSaturation * .70, light ? .42 : .68, -16),
+      highlight: tone(accentSaturation * .80, light ? .37 : .65, 16),
+      text: tone(saturation * .25, light ? .11 : .95),
+      muted: tone(saturation * .30, light ? .32 : .78),
+      line: `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${light ? ".24" : ".28"})`,
+    };
+  };
+
   const wallpaperTextRoles = (palette, shell) => {
     const light = shell === "light";
     const accent = rgbToHsl(parseRgb(palette.accent));
@@ -567,10 +593,11 @@
     if (Object.values(uploadAlphas).some((alpha) => alpha !== null)) {
       setAttribute(root, "data-dream-upload-alpha", "true");
     } else root.removeAttribute("data-dream-upload-alpha");
-    const adaptive = makeAdaptivePalette(artAnalysis?.accentRgb, shell);
+    const selected = studioPaletteMode !== 1 && studioPaletteColor ? parseRgb(studioPaletteColor) : null;
+    const adaptive = selected ? makeStudioSelectedPalette(selected, shell) : makeAdaptivePalette(artAnalysis?.accentRgb, shell);
     if (UI_MODE === "wallpaper-only") {
-      const useWallpaperColors = artAnalysis && [0, 2, 3].includes(studioPaletteMode);
-      const palette = useWallpaperColors ? makeStudioWallpaperPalette(artAnalysis.accentRgb, shell, adaptive) : adaptive;
+      const useWallpaperColors = Boolean(selected || (artAnalysis && [0, 2, 3].includes(studioPaletteMode)));
+      const palette = selected ? adaptive : useWallpaperColors ? makeStudioWallpaperPalette(artAnalysis.accentRgb, shell, adaptive) : adaptive;
       setStyleProperty(root, "--ds-wallpaper-base", palette.background);
       setStyleProperty(root, "--ds-wallpaper-tint", palette.panel);
       setStyleProperty(root, "--ds-wallpaper-accent", palette.accent);
@@ -593,11 +620,11 @@
       && THEME.colorMode !== "explicit" && shell === "light";
     const structural = new Set(["background", "panel", "panelAlt", "text", "muted"]);
     const pick = (name) => {
-      const allowExplicit = explicit.has(name) && !(legacyLight && structural.has(name));
+      const allowExplicit = !selected && explicit.has(name) && !(legacyLight && structural.has(name));
       return allowExplicit && typeof colors[name] === "string" ? colors[name] : adaptive[name];
     };
     const accent = pick("accent");
-    const accentAlt = explicit.has("accentAlt") ? pick("accentAlt") : (explicit.has("accent") ? accent : adaptive.accentAlt);
+    const accentAlt = !selected && explicit.has("accentAlt") ? pick("accentAlt") : (!selected && explicit.has("accent") ? accent : adaptive.accentAlt);
     const variables = {
       "--ds-bg": pick("background"),
       "--ds-panel": pick("panel"),
@@ -608,20 +635,21 @@
       "--ds-purple": pick("highlight"),
       "--ds-text": pick("text"),
       "--ds-muted": pick("muted"),
-      "--ds-line": explicit.has("line") && typeof colors.line === "string" ? colors.line : adaptive.line,
+      "--ds-line": !selected && explicit.has("line") && typeof colors.line === "string" ? colors.line : adaptive.line,
     };
 
     for (const [name, value] of Object.entries(variables)) {
       if (typeof value === "string" && value) setStyleProperty(root, name, value);
     }
-    if (explicit.has("accent")) {
+    if (selected || explicit.has("accent")) {
       const accentInk = readableAccentInk(
         accent,
         variables["--ds-panel"],
         panelAlpha ?? 0.94,
       );
       if (accentInk) setStyleProperty(root, "--ds-on-accent", accentInk);
-    }
+    } else if (studioSelectedInk) root.style.removeProperty("--ds-on-accent");
+    studioSelectedInk = Boolean(selected);
     const publicColors = {
       "--ds-theme-color-background": `rgb(${rgbString(variables["--ds-bg"])} / ${backgroundAlpha})`,
       "--ds-theme-color-panel": `rgb(${rgbString(variables["--ds-panel"])} / ${panelAlpha})`,
@@ -738,6 +766,8 @@
   let panelTransparency = THEME.userTransparency;
   let studioGlass = null;
   let studioPaletteMode = null;
+  let studioPaletteColor = null;
+  let studioSelectedInk = false;
   let titlebarGlass = null;
 
   const clearTitlebarGlass = () => {
@@ -2762,11 +2792,15 @@
       }
       return true;
     },
-    setStudioPaletteMode(mode) {
-      if (![0, 1, 2, 3].includes(mode)) return false;
-      if (studioPaletteMode !== mode) {
+    setStudioPaletteMode(mode, color = null) {
+      if (![0, 1, 2, 3].includes(mode) ||
+          (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))) return false;
+      const normalized = color?.toLowerCase() ?? null;
+      if (studioPaletteMode !== mode || studioPaletteColor !== normalized) {
+        const needsPaint = studioPaletteMode !== mode || mode !== 1;
         studioPaletteMode = mode;
-        applyRootState(document.documentElement);
+        studioPaletteColor = normalized;
+        if (needsPaint) applyRootState(document.documentElement);
       }
       return true;
     },

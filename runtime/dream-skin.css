@@ -2413,6 +2413,36 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [role="menu"] {
   --color-text-danger: light-dark(#a02323, #ff9191);
 }
 
+/* The model picker's effort labels and slider use their own accent tokens. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-colors]
+  [role="menu"] [data-model-picker-view] {
+  --blue-100: var(--ds-auto-link);
+  --blue-600: var(--ds-auto-link);
+  --color-chart-purple: var(--ds-auto-link);
+  --color-text-chat-accent-purple: var(--ds-auto-link);
+  --color-text-persistent: var(--ds-auto-link);
+  --color-background-secondary-ghost-hover: var(--ds-auto-hover);
+
+  & [data-model-picker-power-slider] {
+    --ds-effort-fill: color-mix(in srgb, var(--ds-auto-link) 65%, var(--ds-auto-accent));
+    --blue-400: var(--ds-effort-fill);
+    --purple-800: var(--ds-effort-fill);
+    --color-persistent-solid: var(--ds-auto-link);
+    --white: color-mix(in srgb, var(--ds-wallpaper-popup) 89%, var(--ds-auto-link));
+    --color-border-strong: var(--ds-auto-link);
+    --color-control-thumb-foreground: var(--ds-auto-link);
+    --color-ring: var(--ds-auto-link);
+
+    & [class*="Tick-"][data-locked="false"][data-selected="false"] {
+      color: var(--ds-auto-muted);
+    }
+
+    & [class*="Tick-"][data-locked="false"][data-selected="true"] {
+      color: var(--ds-wallpaper-popup);
+    }
+  }
+}
+
 /* Composer suggestions use a separate popup with sticky section headings. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area]) {

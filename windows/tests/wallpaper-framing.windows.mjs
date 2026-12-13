@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -104,6 +105,15 @@ try {
   await command("UseTheme", "-ThemeId", legacyId);
   assert.equal((await active()).wallpaperFraming, undefined);
   assert.equal((await active()).art.focusX, 0.2);
+  const legacyIdentity = createHash("sha256").update("theme:" + legacyId).digest("hex");
+  assert.equal((await active()).wallpaperFramingIdentity, legacyIdentity);
+  await command("SetWallpaperFraming", "-ExpectedWallpaperIdentity", legacyIdentity, ...crop);
+  await command("SetWallpaper", "-Path", otherImage);
+  const beforeLateEdit = await active();
+  await assert.rejects(execute("SetWallpaperFraming", "-ExpectedWallpaperIdentity", legacyIdentity, ...contain));
+  assert.deepEqual(await active(), beforeLateEdit, "A late save cannot move the next wallpaper");
+  await command("UseTheme", "-ThemeId", legacyId);
+  assert.deepEqual((await active()).wallpaperFraming, firstFrame, "First crop of a legacy theme survives rotation");
 
   console.log("Wallpaper framing tests passed for images, video, saved themes, and the previous theme format.");
 } finally {

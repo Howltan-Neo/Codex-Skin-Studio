@@ -163,7 +163,7 @@ export function requestStudioHint(id) {
 
 function normalizeAction(action) {
   if (actions.has(action)) return action;
-  if (!action || typeof action !== "object" || !Number.isInteger(action.value)) return null;
+  if (!action || typeof action !== "object" || typeof action.kind !== "string" || !Number.isInteger(action.value)) return null;
   const { kind, value } = action;
   const region = regionSetting(kind);
   if (region) {
@@ -178,6 +178,7 @@ function normalizeAction(action) {
   }
   const allowed = kind === "set-panel-scale" ? panelScales.has(value)
     : kind === "palette-mode" ? value >= 0 && value <= 3
+    : kind === "accent-color" ? value >= -1 && value <= 0xffffff
     : kind === "scene-fps" ? [15, 30, 60].includes(value)
     : ["glass-enabled", "glass-sidebar", "glass-titlebar"].includes(kind) ? value === 0 || value === 1
     : kind === "glass-blur" ? value >= 0 && value <= 24
@@ -189,7 +190,7 @@ function normalizeAction(action) {
   return null;
 }
 
-async function verifyManagedFile(file) {
+async function verifyManagedFile(file, limit = 1024) {
   const directory = path.dirname(file);
   if (path.relative(directory, await fs.realpath(directory)) !== "") {
     throw new Error("Studio settings directory cannot be a link");
@@ -198,7 +199,7 @@ async function verifyManagedFile(file) {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (stats && (!stats.isFile() || stats.size > 1024)) {
+  if (stats && (!stats.isFile() || stats.size > limit)) {
     throw new Error("Studio settings must be a small regular file");
   }
   return stats;
@@ -227,7 +228,7 @@ export async function readInstalledCodexUpdate(pauseFile, browserId) {
   finally { await handle?.close(); }
 }
 
-export async function readStudioPreferences(pauseFile) {
+async function readStudioDefaults(pauseFile) {
   if (!pauseFile) return studioDefaults;
   const file = path.join(path.dirname(pauseFile), "studio-appearance.json");
   if (!await verifyManagedFile(file)) return studioDefaults;
@@ -256,8 +257,9 @@ export async function readStudioPreferences(pauseFile) {
   return value;
 }
 
-async function writeManagedFile(file, content) {
-  await verifyManagedFile(file);
+async function writeManagedFile(file, content, limit = 1024) {
+  if (Buffer.byteLength(content) > limit) throw new Error("Studio settings exceed the size limit");
+  await verifyManagedFile(file, limit);
   const temporary = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
   try {
@@ -267,12 +269,142 @@ async function writeManagedFile(file, content) {
   }
 }
 
-export async function applyStudioAction(pauseFile, action) {
+// The native inspector and this watcher share a sparse, bounded map of integer
+// settings. Key by original media (or saved theme), never by a temporary poster.
+// The pre-upgrade appearance stays intact as the default for unedited pictures.
+const lookLimit = 2048;
+const validIdentity = identity => typeof identity === "string" && /^[\da-f]{64}$/.test(identity);
+export function studioWallpaperIdentity(theme) {
+  if (validIdentity(theme?.wallpaperFramingIdentity)) return theme.wallpaperFramingIdentity;
+  const id = typeof theme?.id === "string" && theme.id.length <= 80 && theme.id ? theme.id : "custom";
+  return createHash("sha256").update("theme:" + id).digest("hex");
+}
+
+export async function studioLooksDirectory(pauseFile) {
+  const root = path.dirname(pauseFile);
+  const dir = path.join(root, "wallpaper-appearance");
+  if (path.relative(root, await fs.realpath(root))) throw new Error("Redirected Studio settings");
+  await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+  if (!(await fs.lstat(dir)).isDirectory() || path.relative(dir, await fs.realpath(dir))) {
+    throw new Error("Redirected wallpaper settings");
+  }
+  return dir;
+}
+
+function lookPath(pauseFile, identity) {
+  if (!validIdentity(identity)) throw new Error("Invalid wallpaper identity");
+  return path.join(path.dirname(pauseFile), "wallpaper-appearance", identity + ".json");
+}
+function isLookField(kind) {
+  return kind === "accent-color" || kind === "palette-mode" || kind === "set-reveal" || kind === "set-transparency" ||
+    Object.hasOwn(glassFields, kind) || (kind.startsWith("effect-") && Object.hasOwn(effectRanges, kind.slice(7))) ||
+    Boolean(regionSetting(kind) && !kind.endsWith("-reset"));
+}
+async function readLook(file) {
+  let handle;
+  try {
+    if (!await verifyManagedFile(file, lookLimit)) return {};
+    handle = await fs.open(file, "r");
+    const bytes = Buffer.alloc(lookLimit + 1);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (!bytesRead || bytesRead > lookLimit) throw new Error("Invalid wallpaper settings length");
+    const raw = JSON.parse(bytes.toString("utf8", 0, bytesRead));
+    if (raw?.version !== 1 || Object.keys(raw).length !== 2 ||
+        !raw.settings || typeof raw.settings !== "object" || Array.isArray(raw.settings)) {
+      throw new Error("Invalid wallpaper settings");
+    }
+    for (const [kind, value] of Object.entries(raw.settings)) {
+      if (!isLookField(kind) || !normalizeAction({ kind, value })) throw new Error("Invalid wallpaper setting");
+    }
+    return raw.settings;
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+    throw error;
+  } finally { await handle?.close(); }
+}
+
+function mergeLook(base, settings) {
+  const value = { ...base };
+  for (const [kind, n] of Object.entries(settings)) {
+    if (kind === "palette-mode") value.paletteMode = n;
+    else if (kind === "accent-color" && n >= 0) value.accentColor = "#" + n.toString(16).toUpperCase().padStart(6, "0");
+    else if (kind === "set-reveal") value.reveal = n;
+    else if (kind === "set-transparency") value.transparency = n;
+    else if (kind.startsWith("effect-")) value.effects = { ...(value.effects ?? effectDefaults), [kind.slice(7)]: n };
+    else if (Object.hasOwn(glassFields, kind)) {
+      const field = glassFields[kind];
+      value.glass = { ...(value.glass ?? glassDefaults), [field]: typeof glassDefaults[field] === "boolean" ? Boolean(n) : n };
+    } else if (kind.startsWith("region-")) {
+      const { area, field } = regionSetting(kind);
+      value.glass = { ...(value.glass ?? glassDefaults) };
+      applyRegion(value.glass, area, field, n);
+    }
+  }
+  return value;
+}
+
+export async function readStudioPreferences(pauseFile, identity = null) {
+  const base = await readStudioDefaults(pauseFile);
+  if (!pauseFile || identity === null) return base;
+  return mergeLook(base, await readLook(lookPath(pauseFile, identity)));
+}
+
+async function saveLook(pauseFile, identity, { kind, value }) {
+  const file = lookPath(pauseFile, identity);
+  await studioLooksDirectory(pauseFile);
+  const lock = file + ".lock";
+  let handle;
+  for (let attempt = 0; ; attempt++) {
+    try { handle = await fs.open(lock, "wx", 0o600); break; }
+    catch (error) {
+      if (!["EEXIST", "EACCES", "EPERM"].includes(error.code) || attempt === 30) throw error;
+      // Native leases delete on close. A killed Node process can leave an
+      // empty lease behind. Never follow a link or remove a non-empty file.
+      if (!attempt && error.code === "EEXIST") {
+        const info = await fs.lstat(lock).catch(() => null);
+        if (info?.isFile() && !info.size && Date.now() - info.mtimeMs > 10 * 60_000) {
+          await fs.unlink(lock).catch(() => {});
+        }
+      }
+    }
+    await delay(12);
+  }
+  try {
+    const [base, settings] = await Promise.all([readStudioDefaults(pauseFile), readLook(file)]);
+    const before = JSON.stringify(settings);
+    if (kind === "reset-glass") {
+      for (const [key, field] of Object.entries(glassFields)) settings[key] = Number(glassDefaults[field]);
+    } else if (kind === "reset-filters") {
+      for (const field of ["blur", "brightness", "contrast", "saturation"]) settings["effect-" + field] = effectDefaults[field];
+    } else if (regionSetting(kind)?.field === "reset") {
+      for (const field of regionFields) settings[kind.slice(0, -5) + field] = -1;
+    } else {
+      settings[kind] = value;
+      if (kind === "accent-color" && value >= 0 && (settings["palette-mode"] ?? base.paletteMode) === 1) settings["palette-mode"] = 0;
+      if ((kind === "accent-color" && value < 0) || (kind === "palette-mode" && value === 1)) delete settings["accent-color"];
+    }
+    if (before !== JSON.stringify(settings)) {
+      if (Object.keys(settings).length === 0) await fs.unlink(file);
+      else await writeManagedFile(file, JSON.stringify({ version: 1, settings }), lookLimit);
+    }
+    return mergeLook(base, settings);
+  } finally {
+    await handle.close();
+    await fs.unlink(lock);
+  }
+}
+
+export async function applyStudioAction(pauseFile, action, identity = null) {
   action = normalizeAction(action);
-  if (!pauseFile || !action) throw new Error("Unknown Studio action");
+  if (!pauseFile || !action || (identity !== null && !validIdentity(identity)) ||
+      (action.kind === "accent-color" && !identity)) throw new Error("Unknown Studio action");
   if (action === "restore") {
     await writeManagedFile(pauseFile, "paused\r\n");
     return studioDefaults;
+  }
+  if (identity && typeof action === "object" && (isLookField(action.kind) ||
+      ["reset-glass", "reset-filters"].includes(action.kind) || regionSetting(action.kind)?.field === "reset")) {
+    return saveLook(pauseFile, identity, action);
   }
   if (themeCommands.has(action.kind)) {
     const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -287,8 +419,9 @@ export async function applyStudioAction(pauseFile, action) {
     await runProcess(powershell, [
       "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", script,
       "-Action", themeCommands.get(action.kind), ...argumentsForAction, "-StateRoot", path.dirname(pauseFile),
+      ...(identity ? ["-ExpectedWallpaperIdentity", identity] : []),
     ], { windowsHide: true, timeout: 10000, maxBuffer: 64 * 1024 });
-    return readStudioPreferences(pauseFile);
+    return readStudioPreferences(pauseFile, identity);
   }
   const file = path.join(path.dirname(pauseFile), "studio-appearance.json");
   const lockDirectory = `${file}.lock`;
@@ -325,7 +458,7 @@ export async function applyStudioAction(pauseFile, action) {
     }
     else value.focused = action === "focus";
     await writeManagedFile(file, JSON.stringify({ version: 1, ...value }));
-    return value;
+    return identity ? mergeLook(value, await readLook(lookPath(pauseFile, identity))) : value;
   } finally {
     await fs.rmdir(lockDirectory);
   }
@@ -458,7 +591,7 @@ export async function mountControls(session, source, preferences) {
     if (current) return true;
   }
   const version = previous?.source === source ? previous.version
-    : createHash("sha256").update("studio-controls-v2\n").update(source).digest("hex");
+    : createHash("sha256").update("studio-controls-v3\n").update(source).digest("hex");
   const ready = await session.evaluate(`(() => {
     const key = ${JSON.stringify(controlsKey)};
     const version = ${JSON.stringify(version)};
@@ -491,7 +624,17 @@ export async function mountControls(session, source, preferences) {
     if (!anchor || previous?.version !== version || previous.anchor !== anchor || !previous.isCurrent()) previous?.destroy();
     const preferences = ${JSON.stringify(preferences)};
     window.${rendererKey}?.setStudioPlayback?.(preferences);
-    if (!anchor) return false;
+    if (!anchor) {
+      const target = window.${rendererKey};
+      target?.setStudioGlass?.({ ...${JSON.stringify(glassDefaults)}, ...preferences.glass });
+      target?.setStudioPaletteMode?.(preferences.paletteMode ?? 0, preferences.accentColor ?? null);
+      target?.setStudioEffects?.({ ...${JSON.stringify(effectDefaults)}, ...preferences.effects });
+      if (preferences.wallpaperIdentity && Number.isFinite(preferences.reveal)) {
+        target?.setWallpaperPresentation?.({ framing: preferences.framing, opacity: preferences.reveal / 100,
+          transparency: preferences.transparency ?? null }, true);
+      }
+      return false;
+    }
     if (window[key]) { window[key].update(preferences); return true; }
     const create = (() => {
       const scope = {};
@@ -499,6 +642,8 @@ export async function mountControls(session, source, preferences) {
       return scope.createStudioAppearance;
     })();
     let selected = preferences;
+    let lastControls = JSON.stringify(selected);
+    let lastRenderer = window.${rendererKey};
     let pending = null;
     const channels = { workspace: null, covers: null };
     function submit(channel, request) {
@@ -544,8 +689,24 @@ export async function mountControls(session, source, preferences) {
       }
       const renderer = window.${rendererKey};
       renderer?.setStudioGlass?.(glass);
-      renderer?.setStudioPaletteMode?.(preview.get('palette-mode') ?? selected.paletteMode ?? 0);
+      renderer?.setStudioPaletteMode?.(preview.get('palette-mode') ?? selected.paletteMode ?? 0,
+        preview.get('accent-color') === -1 ? null : selected.accentColor ?? null);
       renderer?.setStudioEffects?.(readEffects());
+    };
+    let presentedRenderer;
+    let presented;
+    const syncPresentation = () => {
+      const renderer = window.${rendererKey};
+      if (!renderer || !selected.wallpaperIdentity || !Number.isFinite(selected.reveal)) return;
+      // A color or glass change must not reapply the crop, reload media or
+      // discard an active drag. A new renderer still needs its initial look.
+      const signature = [selected.wallpaperIdentity, selected.reveal, selected.transparency,
+        selected.framing?.mode, selected.framing?.zoom, selected.framing?.x, selected.framing?.y].join('|');
+      if (renderer === presentedRenderer && signature === presented) return;
+      renderer.setWallpaperPresentation?.({ framing: selected.framing ?? null,
+        opacity: selected.reveal / 100, transparency: selected.transparency ?? null });
+      presentedRenderer = renderer;
+      presented = signature;
     };
     const paint = (time) => {
       previewFrame = 0;
@@ -607,6 +768,7 @@ export async function mountControls(session, source, preferences) {
       }
     };
     syncGlass();
+    syncPresentation();
     const view = create({
       ...placement,
       getState: () => ({
@@ -614,6 +776,7 @@ export async function mountControls(session, source, preferences) {
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
         availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',
+          ...(selected.wallpaperIdentity ? ['accent-color'] : []),
           ...(Number.isFinite(selected.reveal) ? ['reset-filters', 'reset-framing', 'set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
       }),
@@ -635,7 +798,7 @@ export async function mountControls(session, source, preferences) {
           pending = null;
           reject(new Error('外观服务未响应'));
         }, 15000);
-        pending = {action, timer, resolve, reject, sent: false};
+        pending = {action, timer, resolve, reject, sent: false, identity: selected.wallpaperIdentity};
         console.debug('skin-studio:request-ready');
       }),
     });
@@ -656,6 +819,7 @@ export async function mountControls(session, source, preferences) {
         pending.receipt = receipt;
         return pending.action;
       },
+      get pendingIdentity() { return pending?.identity; },
       takeWorkspace(channel = 'workspace', receipt = null) {
         const workspace = channels[channel];
         if (!workspace || workspace.sent) return null;
@@ -682,9 +846,28 @@ export async function mountControls(session, source, preferences) {
       },
       update(value, applied = false, error = null, receipt = null) {
         if (applied && receipt !== null && pending?.receipt !== receipt) return;
+        const snapshot = JSON.stringify(value);
+        const renderer = window.${rendererKey};
+        if (!applied && renderer === lastRenderer && snapshot === lastControls) {
+          // Codex can replace toolbar slots and its native update notice
+          // independently. Keep those live without repainting the inspector.
+          view.refreshHost?.();
+          return;
+        }
+        lastControls = snapshot;
+        lastRenderer = renderer;
+        if (selected.wallpaperIdentity !== value.wallpaperIdentity) {
+          if (previewFrame) cancelAnimationFrame(previewFrame);
+          previewFrame = 0;
+          dragging = wasFraming = false;
+          preview.clear();
+          if (fastLayer) { fastLayer.previewStudioWallpaper(null); fastLayer = null; }
+          if (glassLayer) { glassLayer.previewStudioGlass(null); glassLayer = null; }
+        }
         selected = value;
         window.${rendererKey}?.setStudioPlayback?.(value);
         if (applied) settle(error);
+        if (!dragging) syncPresentation();
         if (preview.size) {
           if (!previewFrame) previewFrame = requestAnimationFrame(paint);
         } else syncGlass();
@@ -718,9 +901,10 @@ export async function readControlAction(session, receipt = null) {
     const workspace = controls.takeWorkspace('workspace', receipt);
     const covers = controls.takeWorkspace('covers', receipt);
     const hint = controls.takeHint?.();
-    return {action: controls.take(receipt), ...(workspace ? { workspace } : {}), ...(covers ? { covers } : {}), ...(hint ? { hint } : {})};
+    return {action: controls.take(receipt), identity: controls.pendingIdentity, ...(workspace ? { workspace } : {}), ...(covers ? { covers } : {}), ...(hint ? { hint } : {})};
   })()`);
-  return pending ? { action: normalizeAction(pending.action), ...(pending.workspace ? { workspace: pending.workspace } : {}),
+  return pending ? { action: normalizeAction(pending.action), ...(pending.action && pending.identity ? { identity: pending.identity } : {}),
+    ...(pending.workspace ? { workspace: pending.workspace } : {}),
     ...(pending.covers ? { covers: pending.covers } : {}), ...(pending.hint ? { hint: pending.hint } : {}) } : null;
 }
 
@@ -734,6 +918,13 @@ export function finishStudioCovers(session, value, error = null, receipt = null)
 
 export function updateControls(session, preferences, applied = false, error = null, receipt = null) {
   return session.evaluate(`window.${controlsKey}?.update(${JSON.stringify(preferences)}, ${applied}, ${JSON.stringify(error)}, ${JSON.stringify(receipt)})`);
+}
+
+// Called before Chromium presents the first frame of a replacement wallpaper.
+// Reuse the mounted inspector, without embedding a copy of the media payload.
+export function studioLookTransition(session, preferences) {
+  if (!preferences || !mountedControls.has(session)) return "";
+  return `try { window.${controlsKey}?.update(${JSON.stringify(preferences)}); } catch {}`;
 }
 
 // A cold switch starts the trusted metadata process while Chromium renders.

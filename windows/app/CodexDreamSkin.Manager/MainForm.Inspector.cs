@@ -5,6 +5,23 @@ internal sealed partial class MainForm
   private bool _playbackSuspended;
   private readonly ActionButton _revertDraft = new(ActionGlyph.Reset);
   private string? _draftKey;
+  private string? _previewIdentity;
+  private long _lookGeneration;
+  private string? LookIdentity => _draftKey is null ? _lastStatus?.AppearanceIdentity : _previewIdentity;
+
+  private async Task LoadSelectionLookAsync(CancellationToken token)
+  {
+    if (_previewIdentity is not { } identity) return;
+    var generation = _lookGeneration;
+    var status = _lastStatus;
+    try
+    {
+      var values = await Task.Run(() => _service.ReadStudioSettings(identity, status, WallpaperFraming.Default), token);
+      if (!_disposed && !token.IsCancellationRequested && generation == _lookGeneration && identity == _previewIdentity)
+        _receiveStudioSettings?.Invoke(values, false);
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+  }
   private readonly List<(string Key, WallpaperFraming Saved, WallpaperFraming Draft)> _recentFraming = [];
 
   // Drafts belong to the underlying item. Keep only numeric values and a
@@ -17,6 +34,8 @@ internal sealed partial class MainForm
       _recentFraming.Add((key, _savedFraming, _editingCrop ? _beforeCrop : _draftFraming));
     }
     _draftKey = null;
+    _previewIdentity = null;
+    _lookGeneration++;
     _hasCropDraft = false;
     _framingReady = false;
   }
@@ -45,6 +64,7 @@ internal sealed partial class MainForm
   private void StartFraming(string key)
   {
     _draftKey = key;
+    _previewIdentity = WallpaperAppearance.Identity(key);
     _framingReady = _cropResetRequested = false;
     int i = _recentFraming.FindLastIndex(entry => string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase));
     _hasCropDraft = i >= 0;
@@ -87,7 +107,9 @@ internal sealed partial class MainForm
 
   private Func<string, int, Task>? _saveSetting;
   private int _settingsPending;
-  private bool IsAppliedSelection => _gallerySelection is { Source: "saved-theme" } theme
+  private bool IsAppliedSelection => _previewIdentity is { } identity && _lastStatus?.FramingIdentity is { Length: 64 } active
+    ? identity == active
+    : _gallerySelection is { Source: "saved-theme" } theme
     ? _lastStatus?.ActiveThemeId == theme.Id : _activeItem is not null &&
     (_gallerySelection?.Id == _activeItem.Id ||
      _localLibraryButton.StudioSelected && _selectedWallpaper is { } local &&
@@ -157,29 +179,31 @@ internal sealed partial class MainForm
     }
 
     var readers = new List<Action<IReadOnlyDictionary<string, int>>>();
-    var pending = new Dictionary<string, (int Value, long Order)>();
-    var writes = new SemaphoreSlim(1, 1);
+    var pending = new Dictionary<(string? Identity, string Key), (int Value, long Order)>();
+    var appearanceWrites = new SemaphoreSlim(1, 1);
+    var commandWrites = new SemaphoreSlim(1, 1);
     var saved = new Dictionary<string, int>(StringComparer.Ordinal);
     var live = new Dictionary<string, int>(StringComparer.Ordinal);
+    var cancelEdits = new List<Action>();
+    string? savedFor = null;
     bool reading = false;
     long sequence = 0;
     const string framingSlot = "framing";
     static bool IsFraming(string key) => key is "set-fit" or "set-x" or "set-y" or "set-zoom";
-    static void ApplySetting(IDictionary<string, int> values, string key, int value)
+    void SwitchLook()
     {
-      if (key.StartsWith("region-", StringComparison.Ordinal) && key.EndsWith("-reset", StringComparison.Ordinal))
-      {
-        var prefix = key[..^"reset".Length];
-        foreach (var field in new[] { "enabled", "blur", "gloss", "transparency" }) values.Remove(prefix + field);
-      }
-      else if (key.StartsWith("region-", StringComparison.Ordinal) && value == -1) values.Remove(key);
-      else values[key] = value;
+      if (savedFor == LookIdentity) return;
+      savedFor = LookIdentity;
+      foreach (var cancel in cancelEdits) cancel();
+      live.Clear();
+      saved = saved.Where(entry => WallpaperAppearance.IsGlobal(entry.Key)).ToDictionary();
     }
     Dictionary<string, int> Values()
     {
       var values = new Dictionary<string, int>(saved, StringComparer.Ordinal);
-      foreach (var (key, change) in pending.OrderBy(item => item.Value.Order)) ApplySetting(values, key, change.Value);
-      foreach (var (key, item) in live) ApplySetting(values, key, item);
+      foreach (var (slot, change) in pending.OrderBy(item => item.Value.Order))
+        if (slot.Identity is null || slot.Identity == LookIdentity) WallpaperAppearance.Apply(values, slot.Key, change.Value);
+      foreach (var (key, item) in live) WallpaperAppearance.Apply(values, key, item);
       values["set-fit"] = _draftFraming.Mode == "contain" ? 1 : 0;
       values["set-zoom"] = (int)Math.Round(_draftFraming.Zoom * 100);
       values["set-x"] = (int)Math.Round(_draftFraming.X * 100);
@@ -192,18 +216,22 @@ internal sealed partial class MainForm
       reading = true;
       try
       {
+        SwitchLook();
         var values = Values();
+        if (_previewIdentity is not null)
+          _swatches.SetAccent(values.TryGetValue("accent-color", out var rgb) && rgb >= 0 ? $"#{rgb:X6}" : null);
         foreach (var update in readers) update(values);
         _preview.SetEffects(PreviewEffects.Read(values));
       }
       finally { reading = false; }
     }
 
-    _receiveStudioSettings = values =>
+    _receiveStudioSettings = (values, includeFraming) =>
     {
+      SwitchLook();
       saved = values;
-      if (IsAppliedSelection && _framingReady && !_editingCrop && !_hasCropDraft &&
-          !pending.ContainsKey(framingSlot) && !live.Keys.Any(IsFraming))
+      if (includeFraming && _previewIdentity == _lastStatus?.AppearanceIdentity && _framingReady && !_editingCrop && !_hasCropDraft &&
+          !pending.ContainsKey((LookIdentity, framingSlot)) && !live.Keys.Any(IsFraming))
       {
         // The canvas saves sub-percent precision. Preserve it until the user
         // actually changes a value at the precision of the quick controls.
@@ -227,11 +255,19 @@ internal sealed partial class MainForm
       live.Remove(kind);
       var target = FavoriteTarget?.Id;
       var wallpaper = _lastStatus;
+      var identity = WallpaperAppearance.IsGlobal(kind) ? null : LookIdentity;
+      if (identity is null && !WallpaperAppearance.IsGlobal(kind))
+      {
+        ShowMessage("请先选择一张可用的壁纸。", false);
+        ReadSettings();
+        return;
+      }
+      int mode = saved.GetValueOrDefault("palette-mode");
       if (IsFraming(kind))
       {
         if (!CanFrameSource) return;
         SetFramingValue(kind, value);
-        if (!IsAppliedSelection || _hasCropDraft || _gallerySelection?.Source == "saved-theme")
+        if (!IsAppliedSelection || identity != wallpaper?.AppearanceIdentity || _hasCropDraft)
         {
           _hasCropDraft = _draftFraming != _savedFraming;
           UpdateActionState();
@@ -243,8 +279,11 @@ internal sealed partial class MainForm
       // started, replace any queued edits with the newest complete frame.
       // This also keeps the canvas' sub-percent positions intact.
       bool framing = IsFraming(kind);
+      // A slow crop commit must not block a color or glass update. The two
+      // queues target different files and retain order within each file.
+      var writes = framing || identity is null ? commandWrites : appearanceWrites;
       var frame = _draftFraming;
-      string slot = framing ? framingSlot : kind;
+      var slot = (identity, framing ? framingSlot : kind);
       var order = ++sequence;
       pending[slot] = (value, order);
       _settingsPending = pending.Count;
@@ -255,14 +294,12 @@ internal sealed partial class MainForm
         try
         {
           if (!pending.TryGetValue(slot, out var latest) || latest.Order != order) return;
-          if (framing || kind is "set-reveal" or "set-transparency")
+          if (framing)
           {
-            bool applied = framing
-              ? target == _activeItem?.Id && await _service.SaveWallpaperFramingAsync(frame, wallpaper, _lifetime.Token)
-              : await _service.SetWallpaperSettingAsync(kind, value, wallpaper, _lifetime.Token);
+            bool applied = await _service.SaveWallpaperFramingAsync(frame, wallpaper, _lifetime.Token);
             if (!applied)
             {
-              if (!_disposed && framing && target == FavoriteTarget?.Id)
+              if (!_disposed && identity == LookIdentity)
               {
                 _hasCropDraft = _draftFraming != _savedFraming;
                 UpdateActionState();
@@ -271,12 +308,23 @@ internal sealed partial class MainForm
               return;
             }
           }
-          else await _service.SetStudioSettingAsync(kind, value, _lifetime.Token);
+          else await _service.SetStudioSettingAsync(kind, value, identity, mode, _lifetime.Token);
           if (framing)
           {
-            if (!_disposed && target == FavoriteTarget?.Id) _savedFraming = frame;
+            if (!_disposed && identity == LookIdentity)
+            {
+              _lookGeneration++;
+              _savedFraming = frame;
+            }
           }
-          else ApplySetting(saved, kind, value);
+          else if (identity is null || identity == LookIdentity)
+          {
+            _lookGeneration++;
+            WallpaperAppearance.Apply(saved, kind, value);
+            if (!_disposed && kind == "accent-color" && pending.TryGetValue(slot, out var current) && current.Order == order)
+              ShowMessage(value < 0 ? "已恢复自动配色" :
+                identity == _lastStatus?.AppearanceIdentity ? "主题色已保存" : "已记住 · 应用后生效", false);
+          }
         }
         finally { writes.Release(); }
       }
@@ -300,11 +348,30 @@ internal sealed partial class MainForm
         if (!_disposed)
         {
           ReadSettings();
-          if (pending.Count == 0) RefreshStatus();
+          if (pending.Count == 0 && (framing || identity is null)) RefreshStatus();
         }
       }
     }
     _saveSetting = SaveAsync;
+    _swatches.AccentRequested += async hex =>
+    {
+      if (_previewIdentity is null) return;
+      await SaveAsync("accent-color", hex is null ? -1 : Convert.ToInt32(hex[1..], 16));
+    };
+    cancelEdits.Add(() => { _revealSlider.CancelEdit(); _panelSlider.CancelEdit(); _revealLabel.CancelEdit(); _panelLabel.CancelEdit(); });
+    readers.Add(values =>
+    {
+      if (!_revealSlider.Capture && !_revealSlider.Editing)
+      {
+        _revealSlider.Value = Math.Clamp(values.GetValueOrDefault("set-reveal", 100), 0, 100);
+        UpdateRevealLabel();
+      }
+      if (!_panelSlider.Capture && !_panelSlider.Editing)
+      {
+        _panelSlider.Value = Math.Clamp(values.GetValueOrDefault("set-transparency", 30), 0, 100);
+        UpdatePanelLabel(!values.ContainsKey("set-transparency"));
+      }
+    });
     bool Available(string key, IReadOnlyDictionary<string, int> values) => key switch
     {
       "set-fit" => CanFrameSource,
@@ -331,6 +398,9 @@ internal sealed partial class MainForm
         {
           toggle.Enabled = Available(key, values);
           toggle.Checked = values.GetValueOrDefault(key, fallback) == 1;
+          if (key == "glass-enabled")
+            toggle.Detail = LookIdentity is null ? "请先选择壁纸" : LookIdentity == _lastStatus?.AppearanceIdentity
+              ? "随这张壁纸保存" : "随壁纸保存 · 应用后生效";
         });
         toggle.Click += async (_, _) => await SaveAsync(key, toggle.Checked ? 1 : 0);
         groups.Controls.Add(toggle);
@@ -377,6 +447,7 @@ internal sealed partial class MainForm
         ResetValue = fallback,
       };
       void UpdateValue() => value.Text = $"{slider.Value}{unit}";
+      cancelEdits.Add(() => { slider.CancelEdit(); value.CancelEdit(); });
       UpdateValue();
       slider.ValueChanged += (_, _) =>
       {
@@ -444,7 +515,7 @@ internal sealed partial class MainForm
     {
       if (field == "effect-blur")
       {
-        AddSection("全局滤镜");
+        AddSection("此壁纸的滤镜");
         AddSelect("水平翻转", "effect-flip", ["关闭", "开启"], [0, 1], 0);
       }
       AddSlider(label, field, min, max, fallback, unit);
@@ -519,9 +590,10 @@ internal sealed partial class MainForm
       reset.Margin = new Padding(2, 2, 0, 2);
       reset.BackColor = Surface;
       reset.AccessibleName = "复位分区" + label;
-      _toolTip.SetToolTip(reset, $"恢复{label}跟随全局");
+      _toolTip.SetToolTip(reset, $"让{label}跟随这张壁纸的默认值");
       reset.Click += async (_, _) => await SaveAsync(RegionKey(glassMap.SelectedKey, field), -1);
       string? dragRegion = null;
+      cancelEdits.Add(() => { dragRegion = null; slider.CancelEdit(); readout.CancelEdit(); });
       slider.MouseDown += (_, args) => { if (args.Button == MouseButtons.Left) dragRegion = glassMap.SelectedKey; };
       slider.ValueChanged += (_, _) =>
       {
@@ -583,15 +655,16 @@ internal sealed partial class MainForm
       regionToggle.AccessibleName = regionToggle.Text;
       ReadSettings();
     };
-    AddSection("全局玻璃与配色");
+    AddSection("此壁纸的玻璃与配色");
     AddSelect("Codex 配色", "palette-mode", ["随壁纸", "跟随 Codex", "浅色", "深色"], [0, 1, 2, 3], 0);
-    AddSelect("外观弹窗缩放", "set-panel-scale", ["85%", "100%", "115%", "130%", "150%"], [85, 100, 115, 130, 150], 100);
     groups.Controls.Add(revealRow);
     groups.Controls.Add(panelRow);
     AddSlider("雾化", "glass-blur", 0, 24, 12, " px");
     AddSlider("边缘高光", "glass-gloss", 0, 100, 80, "%");
     AddSelect("侧栏默认开关", "glass-sidebar", ["关闭", "开启"], [0, 1], 0);
     AddSelect("顶部默认开关", "glass-titlebar", ["关闭", "开启"], [0, 1], 0);
+    AddSection("通用设置");
+    AddSelect("外观弹窗缩放", "set-panel-scale", ["85%", "100%", "115%", "130%", "150%"], [85, 100, 115, 130, 150], 100);
 
     groups = playback;
     var transport = new TableLayoutPanel

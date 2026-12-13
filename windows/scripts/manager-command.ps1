@@ -13,6 +13,8 @@ param(
   [switch]$WaitForSceneReady,
   [switch]$PrepareGeneratedPoster,
   [string]$FramingSourcePath,
+  [ValidatePattern('^[a-f0-9]{64}$')]
+  [string]$ExpectedWallpaperIdentity,
   [ValidateSet('cover', 'contain')]
   [string]$FramingMode,
   [double]$FramingZoom = 1.0,
@@ -227,6 +229,17 @@ switch ($Action) {
     $operationLock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 3000
     try {
       $theme = (Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata).Theme
+      # A workspace request can be delayed by a concurrent rotation. Verify
+      # the initiating picture under the same lock used to switch media.
+      if ($ExpectedWallpaperIdentity) {
+        $currentIdentity = $theme.wallpaperFramingIdentity
+        if ($currentIdentity -isnot [string] -or $currentIdentity -cnotmatch '^[a-f0-9]{64}$') {
+          $fallbackId = if ($theme.id) { "$($theme.id)" } else { 'custom' }
+          $currentIdentity = Get-DreamSkinWallpaperFramingIdentity -ThemeId $fallbackId
+        }
+        if ($currentIdentity -cne $ExpectedWallpaperIdentity) { throw '壁纸已切换，已取消上张壁纸的取景请求。' }
+        $theme | Add-Member -NotePropertyName wallpaperFramingIdentity -NotePropertyValue $currentIdentity -Force
+      }
       $framing = ConvertTo-DreamSkinWallpaperFraming -Value $theme.wallpaperFraming
       if ($null -eq $framing) {
         $framing = ConvertTo-DreamSkinWallpaperFraming -Value ([pscustomobject]@{

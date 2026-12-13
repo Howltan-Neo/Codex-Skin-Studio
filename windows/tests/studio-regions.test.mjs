@@ -1,11 +1,113 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { applyStudioAction, readStudioPreferences, restoreStudioSelection } from "../scripts/studio-session.mjs";
+import { applyStudioAction, readStudioPreferences, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
+
+test("Wallpaper colors, framing overlays, filters and six glass regions follow the selected source", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-looks-"));
+  try {
+    const pause = join(root, "paused");
+    const folder = join(root, "wallpaper-appearance");
+    const a = "a".repeat(64), b = "b".repeat(64);
+    const look = id => readStudioPreferences(pause, id);
+    const set = (id, kind, value) => applyStudioAction(pause, { kind, value }, id);
+    assert.equal(studioWallpaperIdentity({ id: "same", wallpaperFramingIdentity: a }), a);
+    assert.equal(studioWallpaperIdentity({ id: "same", wallpaperFramingIdentity: b }), b);
+    assert.equal(studioWallpaperIdentity({ id: "same", wallpaperFramingIdentity: "../bad" }),
+      createHash("sha256").update("theme:same").digest("hex"));
+    await set(null, "palette-mode", 1);
+    await set(null, "region-user-enabled", 1);
+    await set(null, "effect-brightness", 120);
+    const original = await readFile(join(root, "studio-appearance.json"), "utf8");
+    const defaults = await look(null);
+    assert.deepEqual(await look(a), defaults);
+    assert.deepEqual(await look(b), defaults);
+    assert.deepEqual(await readdir(root), ["studio-appearance.json"], "Browsing must not allocate a file per wallpaper");
+    const chosen = await set(a, "accent-color", 0);
+    assert.equal(chosen.accentColor, "#000000");
+    assert.equal(chosen.paletteMode, 0, "Choosing a color enables the wallpaper palette");
+    await Promise.all([
+      set(a, "effect-saturation", 6), set(a, "glass-blur", 8), set(a, "set-reveal", 0),
+      set(a, "set-transparency", 33), set(b, "accent-color", 0xffffff), set(b, "region-user-reset", 0),
+    ]);
+    const areas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+    for (const [i, area] of areas.entries()) {
+      for (const [key, value] of [["enabled", i % 2], ["blur", i], ["gloss", i + 10], ["transparency", i + 50]]) {
+        await set(a, "region-" + area + "-" + key, value);
+      }
+    }
+    const first = await look(a);
+    for (const [i, area] of areas.entries()) {
+      assert.deepEqual(first.glass.regions[area], { enabled: Boolean(i % 2), blur: i, gloss: i + 10, transparency: i + 50 });
+    }
+    assert.equal(first.glass.blur, 8);
+    assert.equal(first.reveal, 0);
+    assert.equal(first.transparency, 33);
+    assert.equal(first.effects.brightness, 120);
+    assert.equal(first.effects.saturation, 6);
+    const second = await look(b);
+    assert.equal(second.accentColor, "#FFFFFF");
+    assert.equal(second.glass.regions?.user, undefined);
+    assert.equal(second.reveal, undefined);
+    assert.equal(second.effects.saturation, defaults.effects.saturation);
+    assert.deepEqual(await look(a), first, "A → B → A restores the original composition");
+    assert.deepEqual(await look("c".repeat(64)), defaults);
+    assert.equal(await readFile(join(root, "studio-appearance.json"), "utf8"), original);
+    assert.ok((await stat(join(folder, a + ".json"))).size < 2048);
+    assert.deepEqual((await readdir(folder)).sort(), [a + ".json", b + ".json"]);
+    assert.equal((await set(a, "accent-color", -1)).accentColor, undefined);
+    assert.equal((await set(a, "accent-color", 0x01a0b9)).accentColor, "#01A0B9");
+    assert.equal((await set(a, "palette-mode", 1)).accentColor, undefined);
+    await set(a, "reset-filters", 0);
+    assert.equal((await look(a)).effects.brightness, 100);
+    assert.deepEqual(await look(b), second);
+    await set(a, "scene-fps", 60);
+    await set(a, "set-panel-scale", 115);
+    assert.equal((await look(b)).sceneFps, 60);
+    assert.equal((await look(b)).panelScale, 115);
+    assert.equal((await look(b)).accentColor, "#FFFFFF");
+    const lone = "d".repeat(64);
+    await set(null, "palette-mode", 0);
+    const staleLease = join(folder, lone + ".json.lock");
+    await writeFile(staleLease, "");
+    await utimes(staleLease, new Date(0), new Date(0));
+    await set(lone, "accent-color", 0x5f386a);
+    await set(lone, "accent-color", -1);
+    await assert.rejects(stat(join(folder, lone + ".json")), { code: "ENOENT" });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("An invalid or redirected wallpaper profile cannot overwrite other settings", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-look-boundary-"));
+  try {
+    const pause = join(root, "paused"), id = "0".repeat(64);
+    const folder = join(root, "wallpaper-appearance"), file = join(folder, id + ".json");
+    const set = (key, value = 0) => applyStudioAction(pause, { kind: "accent-color", value }, key);
+    for (const key of [null, "", "../x", "A".repeat(64), "a".repeat(63), id + "/x"]) await assert.rejects(set(key));
+    for (const value of [-2, 1.5, 0x1000000, "#ff00ff"]) await assert.rejects(set(id, value));
+    await mkdir(folder);
+    for (const invalid of ["x".repeat(2049), "{}", '{"version":1,"settings":{"accent-color":16777216}}',
+      '{"version":1,"settings":{"paused":1}}', '{"version":1,"settings":{"region-menu-reset":0}}']) {
+      await writeFile(file, invalid);
+      await assert.rejects(readStudioPreferences(pause, id));
+      await assert.rejects(set(id));
+      assert.equal(await readFile(file, "utf8"), invalid);
+      assert.deepEqual(await readdir(folder), [id + ".json"]);
+    }
+    await rm(folder, { recursive: true });
+    const target = join(root, "redirect");
+    await mkdir(target);
+    await symlink(target, folder, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(set(id));
+    await assert.rejects(readStudioPreferences(pause, id));
+    assert.deepEqual(await readdir(target), []);
+    await unlink(folder);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("Studio's six surfaces store bounded overrides and restore individual defaults", async () => {
   // Hosted Windows can expose TEMP through its 8.3 name. Use the actual parent

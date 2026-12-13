@@ -34,7 +34,7 @@ internal sealed partial class MainForm : Form
   private readonly ToolTip _toolTip = new();
   private readonly StudioThemeSwitch _themeSwitch = new();
   private Action? _refreshStudioSettings;
-  private Action<Dictionary<string, int>>? _receiveStudioSettings;
+  private Action<Dictionary<string, int>, bool>? _receiveStudioSettings;
   private bool _statusRequested, _readingStatus, _windowSuspended = true;
   private DreamSkinStatus? _lastStatus;
   private bool _pictureSelected;
@@ -1485,6 +1485,7 @@ internal sealed partial class MainForm : Form
     UpdateCropTools();
     _selectionLoad = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     var token = _selectionLoad.Token;
+    _ = LoadSelectionLookAsync(token);
     if (!_previewSuspended) _preview.BeginLoad(_libraryGrid.Poster(WallpaperRotation.MediaIdentity(item.Path)));
     _ = ShowPreviewAsync(item, token);
     _ = LoadWallpaperFramingAsync(item, token);
@@ -1958,12 +1959,13 @@ internal sealed partial class MainForm : Form
     if (_editingCrop) return;
     CancelSelectionPreview();
     _gallerySelection = item;
-    StartFraming(FramingKey(item));
     _swatches.Clear();
+    StartFraming(FramingKey(item));
     _previewDetail = 0;
     var selection = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     var token = selection.Token;
     _selectionLoad = selection;
+    _ = LoadSelectionLookAsync(token);
     _selectionTitle.Text = item.Title;
     _selectionMeta.Text = item.Source == "saved-theme" ? $"已保存主题 · {item.TypeLabel}" : !item.CanApply ? "素材不可用" :
       item.ScenePath is not null ? "实时场景 · 正在读取原画…" :
@@ -1997,7 +1999,9 @@ internal sealed partial class MainForm : Form
       }
       else await RestoreGalleryImageAsync(item, token);
       token.ThrowIfCancellationRequested();
-      var read = item.Source == "saved-theme" ? _themesPage?.Framing(item.Id) : await _service.GetGalleryFramingAsync(item, token);
+      var read = item.Source == "saved-theme"
+        ? await _service.ReadSavedFramingAsync(item.Id, _themesPage?.Framing(item.Id) ?? WallpaperFraming.Default, token)
+        : await _service.GetGalleryFramingAsync(item, token);
       if (read is { } crop && !token.IsCancellationRequested)
       {
         CompleteFraming(crop);
@@ -2340,14 +2344,17 @@ internal sealed partial class MainForm : Form
       {
         _statusRequested = false;
         var visible = Visible && WindowState != FormWindowState.Minimized;
-        var (status, settings) = await Task.Run(() => _service.ReadManagerStatus(visible), _lifetime.Token);
+        var identity = _previewIdentity;
+        var generation = _lookGeneration;
+        var (status, settings) = await Task.Run(() => _service.ReadManagerStatus(visible, identity), _lifetime.Token);
         if (_disposed || _statusRequested) continue;
         _lastStatus = status;
         _trayIcon.Text = $"{DisplayName} · {status.Summary}";
         _pauseRequested = status.Paused;
         if (!Visible || WindowState == FormWindowState.Minimized) continue;
         ApplyStatus(status, settings);
-        if (settings is not null) _receiveStudioSettings?.Invoke(settings);
+        if (settings is not null && identity == _previewIdentity && generation == _lookGeneration)
+          _receiveStudioSettings?.Invoke(settings, true);
       }
     }
     catch (OperationCanceledException) when (_disposed || _lifetime.IsCancellationRequested) { }
@@ -2400,25 +2407,6 @@ internal sealed partial class MainForm : Form
     UpdateActionState();
     _toolTip.SetToolTip(_pauseButton, _pauseButton.Text);
     UpdatePlaylistStatus();
-    if (!_revealSlider.Focused && !_revealSlider.Capture && !_busy && _settingsPending == 0)
-    {
-      _revealSlider.Value = Math.Clamp(status.RevealPercent, 0, 100);
-      UpdateRevealLabel();
-    }
-    if (!_panelSlider.Focused && !_panelSlider.Capture && !_busy && _settingsPending == 0)
-    {
-      // A theme with no stored preference must not have its slider snapped back
-      // to the default. status.PanelTransparencyPercent is null both before the
-      // user touches the slider and right after a theme switch, so the old
-      // "?? 30" reset undid every drag: the value returned to 30, which renders
-      // at exactly the same alpha as the unset fallback, so the slider looked
-      // dead. Only mirror a real stored value and otherwise leave the knob be.
-      if (status.PanelTransparencyPercent is int storedPanelPercent)
-      {
-        _panelSlider.Value = Math.Clamp(storedPanelPercent, 0, 100);
-      }
-      UpdatePanelLabel(status.PanelTransparencyPercent is null);
-    }
   }
 
   private void UpdateRevealLabel()

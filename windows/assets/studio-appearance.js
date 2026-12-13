@@ -284,6 +284,14 @@
       .setting:focus-within { background: var(--field); }
       .setting-caption { display: inline-flex; gap: .3em; min-width: 0; align-items: center; }
       .setting-caption label { min-width: 0; overflow-wrap: anywhere; }
+      .look-color { display: flex; align-items: center; gap: .55em; flex-wrap: wrap; }
+      .look-color .sample { display: inline-flex; align-items: center; gap: .45em;
+        font-size: .92em; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .look-color .sample::before { content: ""; width: 1em; height: 1em; border-radius: 50%;
+        background: var(--sample); box-shadow: inset 0 0 0 1px var(--line); }
+      .surface .look-color .item { padding: .35em .55em; margin-inline-start: auto;
+        background: var(--field); color: var(--accent); font-size: .9em; white-space: nowrap; }
+      .look-color[hidden] { display: none; }
       .surface .setting .item[data-reset] {
         flex: none; width: 1.8em; height: 1.8em; border-radius: .45em; color: var(--muted);
         opacity: .62; transition: opacity .12s, background-color .12s, color .12s;
@@ -993,6 +1001,7 @@
     const resetValues = { "glass-enabled": 1, "set-reveal": 100, "set-transparency": 30, "set-zoom": 100,
       "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
+    const cancelPictureEdits = [];
     function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
@@ -1008,7 +1017,9 @@
       caption.htmlFor = control.id;
       control.setAttribute("aria-label", label);
       control.setAttribute("data-setting", kind);
+      let abandoned = false;
       const commit = () => {
+        if (abandoned) { refresh(); return; }
         control.editing = false;
         livePreviews.delete(kind);
         void run({ kind, value: Number(control.value) });
@@ -1024,7 +1035,7 @@
       if (resetButton) {
         resetButton.setAttribute("aria-label", "复位" + label);
         resetButton.setAttribute("data-reset", kind);
-        resetButton.title = "复位" + label + (regional ? "，跟随全局" : "至 " + (resetValues[kind] ?? 0) + unit);
+        resetButton.title = "复位" + label + (regional ? "，跟随本张壁纸的默认值" : "至 " + (resetValues[kind] ?? 0) + unit);
       }
       const readout = document.createElement("input");
       const suffix = document.createElement("span");
@@ -1069,8 +1080,9 @@
         control.type = "range";
         control.min = String(min);
         control.max = String(max);
-        control.title = regional ? "双击恢复跟随全局" : "双击恢复到 " + (resetValues[kind] ?? 0) + unit;
+        control.title = regional ? "双击恢复本张壁纸的默认值" : "双击恢复到 " + (resetValues[kind] ?? 0) + unit;
         const preview = () => {
+          if (abandoned) { refresh(); return; }
           control.editing = true;
           const value = Number(control.value);
           paint(value);
@@ -1100,7 +1112,17 @@
         readout.setAttribute("autocomplete", "off");
         readout.maxLength = 3;
         let changed = false;
+        cancelPictureEdits.push(() => {
+          // A range can still have a captured pointer while native focus is
+          // elsewhere. Ignore its remaining input/change until a new gesture.
+          abandoned ||= Boolean(control.editing);
+          changed = control.editing = false;
+          if (root.activeElement === readout) readout.blur();
+        });
+        control.addEventListener("pointerdown", () => { abandoned = false; });
+        control.addEventListener("keydown", () => { abandoned = false; });
         readout.addEventListener("focus", () => {
+          abandoned = false;
           changed = false;
           readout.value = control.value;
           suffix.textContent = unit.trim();
@@ -1169,6 +1191,18 @@
     const palette = setting("界面配色", "palette-mode", {
       options: [[0, "随壁纸"], [1, "跟随 Codex"], [2, "浅色"], [3, "深色"]],
     });
+    const colorRow = document.createElement("div");
+    colorRow.className = "setting look-color";
+    colorRow.hidden = true;
+    const colorCaption = document.createElement("span");
+    colorCaption.textContent = "此壁纸主题色";
+    const colorChip = document.createElement("span");
+    colorChip.className = "sample";
+    colorRow.appendChild(colorCaption);
+    colorRow.appendChild(colorChip);
+    const resetAccent = button(colorRow, "恢复自动", () => void run({ kind: "accent-color", value: -1 }), "reset");
+    resetAccent.setAttribute("aria-label", "恢复这张壁纸的自动配色");
+    panel.appendChild(colorRow);
     const scaling = setting("外观弹窗缩放", "set-panel-scale", {
       options: [85, 100, 115, 130, 150].map((percent) => [percent, `${percent}%`]),
     });
@@ -1275,17 +1309,17 @@
       const active = Boolean(current.enabled ?? follow);
       const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
         transparency: ({ composer: 30, assistant: 14, user: 30 })[activeArea] ?? 40 };
-      const message = !enabled ? "全局已关闭" : changed ? "已自定义" : "跟随全局";
+      const message = !enabled ? "玻璃已关闭" : changed ? "已自定义" : "跟随默认";
       if (regionStatus.textContent !== message) regionStatus.textContent = message;
       regionControls.setAttribute("aria-label", areaLabel + "玻璃参数");
-      regionReset.title = "让" + areaLabel + "重新跟随全局";
+      regionReset.title = "让" + areaLabel + "跟随本张壁纸的默认值";
       regionReset.setAttribute("aria-label", "复位" + areaLabel + "玻璃");
       regionReset.disabled = !enabled || !changed;
       regionButtons.forEach((item, index) => {
         const [area, label] = areaNames[index];
         const custom = Object.keys(overrides(area)).length > 0;
         item.toggleAttribute?.("data-custom", custom);
-        item.title = label + (custom ? " · 已自定义" : " · 跟随全局");
+        item.title = label + (custom ? " · 已自定义" : " · 跟随默认");
         item.setAttribute("aria-checked", String(area === activeArea));
         item.tabIndex = area === activeArea ? 0 : -1;
       });
@@ -1863,10 +1897,10 @@
       const quickGlass = [glass, blur, gloss, glassSidebar, glassTitlebar];
       editor.className = "studio-controls-group glass-editor";
       look.appendChild(editor);
-      group(look, "主题与界面", [palette, transparency, scaling], "palette").setAttribute("data-wide", "");
-      const material = group(look, "全局玻璃", quickGlass, "stack");
+      group(look, "主题与界面", [palette, { control: colorChip }, transparency, scaling], "palette").setAttribute("data-wide", "");
+      const material = group(look, "此壁纸的默认玻璃", quickGlass, "stack");
       material.setAttribute("data-wide", "");
-      addReset(material, "全局玻璃", quickGlass, "reset-glass");
+      addReset(material, "此壁纸的默认玻璃", quickGlass, "reset-glass");
       const rotation = group(play, "播放列表与自动轮播");
       rotation.classList.add("studio-rotation");
       const rotationControls = element("div", "studio-list-tools");
@@ -2917,18 +2951,43 @@
       if (view === "panel") heading.focus({ preventScroll: true });
     }
 
-    function refresh() {
+    function refreshHost() {
       if (destroyed) return;
       refreshDock();
-      const next = getState();
-      state = next && typeof next === "object" ? next : {};
       updateNotice.update(state.codexUpdate ?? state.preferences?.codexUpdate);
+      const shell = document.documentElement?.getAttribute("data-dream-shell");
+      if ((shell === "light" || shell === "dark") && host.getAttribute("data-studio-scheme") !== shell) {
+        host.setAttribute("data-studio-scheme", shell);
+      }
+      for (const surface of [panel, menu]) surface.toggleAttribute?.("data-wallpaper", Boolean(shell));
+    }
+
+    function refresh() {
+      if (destroyed) return;
+      const next = getState();
+      const switched = state.wallpaperIdentity && state.wallpaperIdentity !== next?.wallpaperIdentity;
+      state = next && typeof next === "object" ? next : {};
+      if (switched) {
+        // Old optimistic layers and drafts belong to the previous picture.
+        // Keep the independent playback and workspace settings in the queue.
+        const scoped = kind => !["pause", "resume", "restore", "focus", "unfocus", "scene-fps", "set-panel-scale"].includes(kind);
+        for (const key of writes.keys()) if (scoped(key)) writes.delete(key);
+        for (const key of pendingSettings.keys()) if (scoped(key)) pendingSettings.delete(key);
+        livePreviews.clear();
+        for (const cancel of cancelPictureEdits) cancel();
+        publishPreview();
+      }
+      refreshHost();
       const glassEnabled = Boolean(pendingSettings.get("glass-enabled")?.value ?? state.glass?.enabled ?? true);
       host.setAttribute("data-studio-workspace-glass", glassEnabled && !state.focused ? "on" : "off");
-      const shell = document.documentElement?.getAttribute("data-dream-shell");
-      if (shell === "light" || shell === "dark") host.setAttribute("data-studio-scheme", shell);
-      for (const surface of [panel, menu]) surface.toggleAttribute?.("data-wallpaper", Boolean(shell));
       const actions = Array.isArray(state.availableActions) ? state.availableActions : [];
+      const custom = actions.includes("accent-color") && /^#[0-9a-f]{6}$/i.test(state.accentColor) &&
+        !pendingSettings.has("accent-color") && (pendingSettings.get("palette-mode")?.value ?? state.paletteMode) !== 1;
+      colorRow.hidden = !custom;
+      if (custom && colorChip.textContent !== state.accentColor) {
+        colorChip.textContent = state.accentColor;
+        colorChip.style.setProperty("--sample", state.accentColor);
+      }
       const pauseAction = state.paused ? "resume" : "pause";
       const focusAction = state.focused ? "unfocus" : "focus";
       decorate(pauseButton, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause");
@@ -3043,6 +3102,7 @@
     else anchor.appendChild(host);
     const api = {
       refresh,
+      refreshHost,
       isMounted: () => host.isConnected && host.parentElement === anchor,
       destroy() {
         if (destroyed) return;
