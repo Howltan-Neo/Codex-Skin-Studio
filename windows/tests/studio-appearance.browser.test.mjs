@@ -1126,6 +1126,9 @@ try {
           </div>
         </div>
       </div>
+      <div id="empty-list" data-sidebar-nav-list style="background:var(--ds-wallpaper-popup)">
+        <div class="py-2 text-base text-codex-description opacity-50">No matching projects</div>
+      </div>
       <div id="rail-popup" data-slot="popover-content" role="dialog">
         <div data-thread-user-message-navigation-tooltip-preview="true">
           <strong>预览标题</strong>
@@ -1309,6 +1312,7 @@ try {
     ["#composer-model-menu .text-tertiary", "#composer-model-menu"],
     ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
+    ["#empty-list > div", "#empty-list"],
     ["#rail-popup strong", "#rail-popup"], ["#rail-popup p", "#rail-popup"],
     ["#rail-popup a", "#rail-popup"], ["#rail-popup td", "#rail-popup"],
     ["#project-name input", "#project-name"], ["#project-name input", "#project-name", "::placeholder"],
@@ -1588,6 +1592,7 @@ try {
     const [hoverRatio] = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks.slice(0, 1))}, 255)`);
     assert.ok(hoverRatio >= 4.5, `Quiz submit hover contrast: ${hoverRatio}`);
     await command("CSS.forcePseudoState", { nodeId: quizButton, forcedPseudoClasses: [] });
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#empty-list > div")).opacity'), "1");
     const nativeRatios = await evaluate(`(${contrastOf})(${JSON.stringify(nativeControlChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(nativeRatios.every((ratio) => ratio >= 4.5), `${palette} native control contrast: ${nativeRatios}`);
     const featureRatios = await evaluate(`(${contrastOf})(${JSON.stringify(featureChecks)}, ${palette === "light" ? 0 : 255})`);

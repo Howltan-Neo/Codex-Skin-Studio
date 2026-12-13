@@ -2429,6 +2429,13 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   background-color: rgb(from var(--ds-wallpaper-popup) r g b / 1) !important;
 }
 
+/* Empty project and chat lists dim an already translucent description twice. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-sidebar-nav-list] .text-codex-description.opacity-50 {
+  color: var(--ds-auto-muted, var(--ds-wallpaper-ink));
+  opacity: 1;
+}
+
 /* The message rail portals its Markdown preview into a separate dialog. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] {
   & [data-slot="popover-content"]:has(> [data-thread-user-message-navigation-tooltip-preview]) {
