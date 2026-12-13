@@ -27,9 +27,19 @@ internal static partial class StudioCurrentThread
       Check(Method<PropertyConditionEx>(uia, 24)(uia, 30102, "current=page", 2, out active));
       Check(Method<PropertyCondition>(uia, 23)(uia, 30003, 50026, out groups));
       Check(Method<AndCondition>(uia, 25)(uia, active, groups, out combined));
-      Check(Method<FindAll>(root, 6)(root, 4, combined, out matches));
-      Check(Method<Count>(matches, 3)(matches, out int count));
-      if (count != 1) return null;
+      // Chromium can publish its accessibility tree just after the first
+      // query. Retry only an empty result, never an ambiguous selection.
+      for (var attempt = 0; ; attempt++)
+      {
+        Check(Method<FindAll>(root, 6)(root, 4, combined, out matches));
+        Check(Method<Count>(matches, 3)(matches, out int count));
+        if (count == 1) break;
+        if (count != 0 || attempt >= 4) return null;
+        Marshal.Release(matches);
+        matches = 0;
+        Thread.Sleep(140);
+        if (CodexClientViewport.SingleWindow() != target) return null;
+      }
       Check(Method<ElementAt>(matches, 4)(matches, 0, out row));
       var property = Method<ReadValue>(row, 10);
       Check(property(row, 30102, out var aria));

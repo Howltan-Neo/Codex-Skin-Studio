@@ -1,0 +1,127 @@
+# Codex Skin Studio 2.0.2 · Screenshot gallery
+
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
+
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.0.2 release notes](../releases/v2.0.2-en.md).
+
+[In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
+
+<a id="windows"></a>
+
+## See a wallpaper in Codex
+
+Click a screenshot to see it at full size. With the sidebar collapsed, note the position of the moon and the composer. Compare the [light window](codex-framed.png) and the [bundled theme](codex-preset.png).
+
+[![The moon sits above the title and grass shows through a dark teal composer](codex-moon.png)](codex-moon.png)
+
+<a id="library"></a>
+
+## Preview one wallpaper while another plays
+
+The first tile has a selection outline. Its preview appears on the right. The black-and-white video in row four has the active badge and keeps playing until you double-click a different item or choose Apply. Hearts mark favorites.
+
+[![Twenty wallpapers in the light Studio interface, with a preview of the sunset on the right and the current video at lower left](studio-light.png)](studio-light.png)
+
+| Dark grid · Compare images | List · Read longer names |
+| :---: | :---: |
+| [![Dark Studio gallery with a moonlit scene, color swatches and playback controls](studio-dark.png)](studio-dark.png) | [![Rows show names, types and sources beside a preview of Mount Fuji](list.png)](list.png) |
+
+Press Ctrl + F to search, or use Ctrl + scroll to resize cards. **WE 壁纸** lists downloaded Wallpaper Engine projects. **本地壁纸** holds the images and videos you added.
+
+<a id="frame"></a>
+
+## Keep the river and the sunset in view
+
+**1. Press F11 for the whole scene.** Look for the clock on the left and the cottage on the right. Press F11 again or click the same corner to return.
+
+[![Full landscape in the large preview with the shrink button in the upper right](full-preview.png)](full-preview.png)
+
+**2. Open 画面 → 放大取景 (Image → Frame).** At 119% zoom the river approaches the left grid line. The white rectangle in the small navigator outlines the crop. Drag either the main preview or the rectangle to pan.
+
+**3. Press Ctrl + Enter to apply.** The right image shows the same zoom and window proportions in Codex.
+
+| Studio · 119% zoom | Codex · Result |
+| :---: | :---: |
+| [![Grid lines and a navigator showing the crop on the original landscape](framing-sunset.png)](framing-sunset.png) | [![The clock sits outside the crop while the river curves alongside the composer](codex-framed.png)](codex-framed.png) |
+
+Choose Fit and reset zoom to keep all four edges visible. Choose Fill to cover the window. Hold Compare for the original, double-click to reset, or press Esc to cancel. Studio keeps unapplied framing drafts as you browse.
+
+[![Moonlight at 132% zoom with the rule-of-thirds grid and the original image in the navigator](framing.png)](framing.png)
+
+<a id="order"></a>
+
+## Make Next follow your sort
+
+Open the playlist editor below the library. Numbers show the order in which you picked the tiles. The moon is 1 and Mount Fuji is 2. Save and choose Original order to keep them in that sequence. To put recent additions first for a while, change the sort.
+
+[![Six numbered selections in the dark playlist editor with the moon first and Mount Fuji second](playlist.png)](playlist.png)
+
+| Sort menu · Six options | Favorites · Press F to toggle |
+| :---: | :---: |
+| <a href="sort-menu.png"><img src="sort-menu.png" alt="Date added in either direction, name in either direction, type and original order" width="201"></a> | [![Heart badges on saved tiles and a preview of the moon and flowers](favorites.png)](favorites.png) |
+
+In sequential mode, Next and timed rotation follow the active collection’s sort, skipping unavailable files. The library and Favorites each remember their own preference. Custom playlists share a third preference. Search and filters affect the visible results only. Choose Original order to recover the saved sequence.
+
+<a id="workspace"></a>
+
+## Browse, save and rotate wallpapers inside Codex
+
+Click the picture button in the conversation toolbar. Use cards to compare images, the list for longer titles, or the stack for a denser view. Switch to Favorites and enable rotation there to cycle through saved items.
+
+| Cards · Newest first | List · Longer names |
+| :---: | :---: |
+| [![Nine landscapes ordered by date added in the light workspace](codex-library.png)](codex-library.png) | [![Dark list with one title, thumbnail and favorite control per row](codex-list.png)](codex-list.png) |
+
+| Stack · Compact view | Favorites · Original order |
+| :---: | :---: |
+| [![Overlapping tiles in two columns with a sort selector below](codex-stack.png)](codex-stack.png) | [![Six saved landscapes and a switch for favorites rotation](codex-favorites.png)](codex-favorites.png) |
+
+<a id="regions"></a>
+
+## Keep replies readable and the scenery visible
+
+In Appearance, select assistant replies in the diagram. The example uses 9 px blur, 15% highlights and 28% transparency. Select the composer to give it 17 px, 42% and 36% instead. The same controls stay in place as you change regions.
+
+| Light · Assistant replies | Dark · Composer |
+| :---: | :---: |
+| [![Assistant replies selected in the diagram with individual blur, highlight and transparency settings](codex-replies.png)](codex-replies.png) | [![The composer selected with its own glass switch enabled](codex-glass.png)](codex-glass.png) |
+
+The menu bar, sidebar, conversation title bar and your own messages also have individual switches. Use the arrow next to a value to reset it. Reset the region to follow the defaults again. The Windows manager has the same controls.
+
+[![Studio’s dark Appearance panel with the composer selected, a switch and three sliders](appearance.png)](appearance.png)
+
+<a id="appearance"></a>
+
+## Reach common controls from the menu bar
+
+| Appearance · Shortcuts | Personalization · Quick adjustments |
+| :---: | :---: |
+| [![Appearance menu over a mountain scene with Pause, Next and Focus mode](codex-menu-live.png)](codex-menu-live.png) | [![Wallpaper fit, zoom and glass defaults next to Mount Fuji](codex-quick.png)](codex-quick.png) |
+
+| Appearance menu | Personalization |
+| :---: | :---: |
+| <a href="codex-menu.png"><img src="codex-menu.png" alt="Links to personalization, wallpaper workspace, Studio and restoring the official appearance" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="Wallpaper visibility, zoom, panel opacity, color scheme and glass defaults" width="384"></a> |
+
+<a href="codex-workspace.png"><img src="codex-workspace.png" alt="Playback pane with playlists, rotation, frame rate, filters and framing" width="478"></a>
+
+In Playback, adjust brightness, zoom and position. Reset a single value with its arrow or reset a whole group from its heading. To reduce distractions, pause the wallpaper or switch on Focus mode.
+
+<a id="restart"></a>
+
+## Try the included theme without Wallpaper Engine
+
+| DreamSkin themes · Preview | Apply theme · In Codex |
+| :---: | :---: |
+| [![Gothic Void Crusade selected from saved themes in Studio](themes.png)](themes.png) | [![A new Codex chat with the bundled theme and gold architecture on the right](codex-preset.png)](codex-preset.png) |
+
+Open **DreamSkin主题** (Themes), choose **Gothic Void Crusade** and click **应用主题** (Apply theme). You can also add local pictures and videos with **添加壁纸** (Add wallpaper).
+
+If a regular Codex window is open, save drafts and let tasks finish before choosing Restart and apply. Leave the return option on and the link blank. Studio tries to reopen the selected local conversation. If the match is ambiguous, open it from history. Returning to a conversation does not resubmit messages or restart tasks.
+
+<a href="restart.png"><img src="restart.png" alt="Restart confirmation with the return switch on and an empty optional conversation link" width="530"></a>
+
+---
+
+**About these screenshots** · The Windows manager is running 2.0.2 with a separate 20-item collection. Full-window screenshots use a real blank Codex chat and stills from local scenes. Workspace and menu close-ups use the same release’s components with sample data in an isolated Chromium window at 2× density. The restart prompt was captured during the live acceptance test. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
+
+[Download 2.0.2](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)

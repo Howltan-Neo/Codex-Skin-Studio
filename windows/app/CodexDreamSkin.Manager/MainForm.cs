@@ -392,6 +392,9 @@ internal sealed partial class MainForm : Form
       Padding = new Padding(14, 0, 12, 0),
       BackColor = Canvas,
     };
+    // An implicit row keeps its scaled preferred height and can extend below
+    // the caption. Match the fixed space and type metrics of the usage meter.
+    status.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
     status.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 17));
     status.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     _statusDot.SizeChanged += (_, _) =>
@@ -414,7 +417,7 @@ internal sealed partial class MainForm : Form
     _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
     _statusLabel.Margin = new Padding(0);
     _statusLabel.Text = "正在读取状态";
-    _statusLabel.Font = StudioTypography.For(9f, FontStyle.Regular);
+    _statusLabel.Font = _usage.Font;
     _statusLabel.AutoEllipsis = true;
     _statusLabel.AccessibleName = "Codex 和动态壁纸运行状态";
     status.Controls.Add(_statusLabel, 1, 0);

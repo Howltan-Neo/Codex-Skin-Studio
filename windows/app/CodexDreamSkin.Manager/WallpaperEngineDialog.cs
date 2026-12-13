@@ -91,9 +91,10 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly StudioMenu _sortMenu = new();
   private readonly ActionButton _sortButton = new(ActionGlyph.Sort) { AccessibleName = "排序壁纸" };
   private IReadOnlyList<WallpaperEngineGalleryItem>? _sortingSource;
-  private GallerySort _sortingMode, _playlistSort = GallerySort.Original, _favoritesSort = GallerySort.Original;
-  private bool InPlaylist => _editingId is null && (_favoritesOnly || _rotation.SelectedPlaylist is not null);
-  private GallerySort ViewSort => !InPlaylist ? _rotation.GallerySort : _favoritesOnly ? _favoritesSort : _playlistSort;
+  private GallerySort _sortingMode;
+  private GalleryScope ViewScope => _editingId is not null ? GalleryScope.Library :
+    _favoritesOnly ? GalleryScope.Favorites : _rotation.SelectedPlaylist is null ? GalleryScope.Library : GalleryScope.Playlist;
+  private GallerySort ViewSort => _rotation.SortFor(ViewScope);
   private CancellationTokenSource? _sortCancellation;
   private string? _rating;
   private readonly Label _status = new();
@@ -151,6 +152,7 @@ internal sealed class WallpaperEngineDialog : Form
     _rotation.StatusChanged += ShowRotationStatus;
     _rotation.WallpaperChanged += FollowWallpaper;
     _rotation.ListsChanged += OnListsChanged;
+    _rotation.SortChanged += OnSortChanged;
     _rotation.InventoryChanged += OnInventoryChanged;
     _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     Text = "Wallpaper Engine 壁纸库";
@@ -330,10 +332,7 @@ internal sealed class WallpaperEngineDialog : Form
       {
         try
         {
-          if (!InPlaylist) _rotation.SetGallerySort(mode);
-          else if (_favoritesOnly) _favoritesSort = mode;
-          else _playlistSort = mode;
-          RenderItems(reset: true);
+          _rotation.SetGallerySort(ViewScope, mode);
         }
         catch (Exception error) { _status.Text = error.Message; }
       };
@@ -759,6 +758,11 @@ internal sealed class WallpaperEngineDialog : Form
     InventoryLoaded?.Invoke();
   }
 
+  private void OnSortChanged(GalleryScope scope)
+  {
+    if (!_disposed && scope == ViewScope) RenderItems(reset: true);
+  }
+
   private void OnListsChanged()
   {
     FillPlaylists();
@@ -987,7 +991,7 @@ internal sealed class WallpaperEngineDialog : Form
           !item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
       rows.Add(item);
     }
-    // Sequential playback uses playlist order, not catalog order.
+    // Original restores the saved membership order without rewriting the list.
     if (order is not null && mode == GallerySort.Original) rows.Sort((left, right) => order[left.Id].CompareTo(order[right.Id]));
     _resultCount.Text = $"{rows.Count} 张";
     _hints.SetToolTip(_resultCount, $"{rows.Count(x => x.CanApply)} 张可应用");
@@ -1207,6 +1211,7 @@ internal sealed class WallpaperEngineDialog : Form
       _rotation.StatusChanged -= ShowRotationStatus;
       _rotation.WallpaperChanged -= FollowWallpaper;
       _rotation.ListsChanged -= OnListsChanged;
+      _rotation.SortChanged -= OnSortChanged;
       _rotation.InventoryChanged -= OnInventoryChanged;
       _wallpaperMenu.Dispose(); _galleryMenu.Dispose(); _sortMenu.Dispose(); _playlistMenu.Dispose(); _hints.Dispose(); _lifetime.Dispose();
     }

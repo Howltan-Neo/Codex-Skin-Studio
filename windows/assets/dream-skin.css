@@ -1562,6 +1562,12 @@ html[data-dream-skin="active"][data-dream-ui="full"] [data-local-conversation-fi
   pointer-events: none;
 }
 
+/* The live scene needs the same filter boundary before its first settings
+   update and after a preview ends. Static art and videos keep their own path. */
+#codex-skin-studio-scene {
+  filter: var(--ds-scene-filter, blur(0px));
+}
+
 html[data-dream-skin="active"]:has(#codex-dream-skin-media) body {
   background-image: none !important;
   background-color: transparent !important;
@@ -2544,9 +2550,28 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
     [data-codex-approval-surface]:not([data-codex-approval-surface] *),
     [data-codex-composer-request-navigation],
+    [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full,
     [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area])
   )) {
   background-color: transparent !important;
+}
+
+/* The running-turn badge sits above the editor, outside its glass. Keep
+   a stable local surface under the counter when the wallpaper moves.
+   Do not add a second live backdrop or interrupt the native activity glyph. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full {
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / .94) !important;
+  color: var(--ds-wallpaper-ink) !important;
+  border-color: var(--ds-wallpaper-separator) !important;
+  box-shadow: inset 0 1px 0 var(--ds-glass-highlight, transparent), 0 2px 6px rgb(0 0 0 / .09) !important;
+  backdrop-filter: none !important;
+  isolation: isolate;
+  font-variant-numeric: tabular-nums;
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full > .tabular-nums {
+  color: color-mix(in srgb, var(--ds-wallpaper-ink) 84%, var(--ds-wallpaper-paper)) !important;
 }
 
 /* Keep the user turn distinguishable. Clearing every surface erased the only

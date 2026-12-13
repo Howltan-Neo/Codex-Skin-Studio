@@ -79,7 +79,7 @@ const runProcess = promisify(execFile);
 export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
-  "select", "auto", "save", "import", "delete", "favorite", "favorite-auto",
+  "select", "sort", "auto", "save", "import", "delete", "favorite", "favorite-auto",
   "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {
@@ -770,7 +770,7 @@ async function validateGeneratedPoster(file, stateRoot) {
 }
 
 // Evaluated once after a user-authorized restart, in the authenticated app
-// window only. Match a unique local sidebar row without returning its title,
+// window only. Match a unique local thread without returning its title,
 // path or identifier. Never submit a draft, run a prompt or retry a turn.
 export async function restoreStudioSelection(proof) {
   if (typeof proof !== "string" || !/^[A-F0-9]{96}$/.test(proof) || document.hidden ||
@@ -794,29 +794,50 @@ export async function restoreStudioSelection(proof) {
       return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
         .map(value => value.toString(16).padStart(2, "0")).join("").toUpperCase();
     };
+    const identity = row => row.getAttribute("data-app-action-sidebar-thread-id");
+    // Codex can show a thread in both the project list and recent threads.
+    // Distinct IDs with the same title must never be resolved by list order.
+    const findSelection = async () => {
+      const rows = [...document.querySelectorAll(selector)];
+      if (rows.length > 256) return false;
+      const ids = rows.map(identity);
+      const hashes = await Promise.all(rows.map(digest));
+      const matches = rows.filter((_, index) => hashes[index] === expected);
+      if (!matches.length) return null;
+      if (rows.some((row, i) => identity(row) !== ids[i])) return false;
+      const id = identity(matches[0]);
+      if (matches.some(row => identity(row) !== id)) return false;
+      const selected = matches.filter(row => row.getAttribute("aria-current") === "page");
+      if (selected.length > 1) return false;
+      if (selected.length || matches.length === 1) return { id, row: selected[0] ?? matches[0] };
+      const visible = matches.filter(row => {
+        const rect = row.getBoundingClientRect?.();
+        return rect && rect.bottom > 0 && rect.top < window.innerHeight &&
+          rect.right > 0 && rect.left < window.innerWidth &&
+          !row.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]');
+      });
+      return visible.length === 1 ? { id, row: visible[0] } : false;
+    };
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const deadline = performance.now() + 3000;
     while (!interrupted && !userBusy() && performance.now() < deadline) {
-      const rows = [...document.querySelectorAll(selector)];
-      if (rows.length > 256) return false;
-      const hashes = await Promise.all(rows.map(digest));
-      const matches = rows.filter((_, index) => hashes[index] === expected);
-      if (matches.length > 1) return false;
-      const row = matches[0];
-      if (!row) { await wait(180); continue; }
-      if (row.getAttribute("aria-current") === "page") return true;
+      const found = await findSelection();
+      if (found === false || interrupted || userBusy()) return false;
+      if (!found) { await wait(180); continue; }
+      const { row, id } = found;
+      if (row.isConnected && row.getAttribute("aria-current") === "page") return true;
       // Give native session restoration priority. Recheck after hydration,
       // including virtualization, duplicate titles, and intervening input.
       await wait(200);
-      const settled = [...document.querySelectorAll(selector)];
-      if (settled.length > 256 || !settled.includes(row)) return false;
-      const checked = await Promise.all(settled.map(digest));
-      if (checked.filter(hash => hash === expected).length !== 1 ||
-          checked[settled.indexOf(row)] !== expected || !row.isConnected || !row.getClientRects().length ||
-          row.closest('[inert],[aria-disabled="true"]') || interrupted || userBusy()) return false;
+      const settled = await findSelection();
+      if (!settled || settled.id !== id || settled.row !== row || identity(row) !== id ||
+          !row.isConnected || !row.getClientRects().length ||
+          row.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]') || interrupted || userBusy()) return false;
       if (row.getAttribute("aria-current") !== "page") row.click();
       for (let n = 0; n < 12 && !interrupted; n++) {
-        if (row.isConnected && row.getAttribute("aria-current") === "page" && await digest(row) === expected) return true;
+        if (userBusy()) return false;
+        if (row.isConnected && row.getAttribute("aria-current") === "page" && identity(row) === id &&
+            await digest(row) === expected && identity(row) === id && !interrupted && !userBusy()) return true;
         await wait(85);
       }
       return false;

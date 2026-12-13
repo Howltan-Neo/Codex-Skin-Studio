@@ -938,7 +938,7 @@
     let coverTail = Promise.resolve();
     let deferredError = "";
     const persistentActions = new Set(["favorite","auto","favorite-auto","playlist-playback","favorite-playback",
-      "save","import","select"]);
+      "save","import","select","sort"]);
     function reportDeferredError(error) {
       deferredError = error?.message || "部分修改未保存，请刷新工作区重试。";
       if (!menu.hidden) {
@@ -1342,7 +1342,7 @@
     let dockMode = false;
     let dockControls = null;
     let dockWorkspace = null;
-    let galleryOrder = "newest";
+    const fallbackOrders = { library: "newest", playlist: "source", favorites: "source" };
     // DOM rectangles are measured after Codex's CSS zoom. Inline lengths are not.
     const localPixels = (element, length) => `${length / (element.currentCSSZoom || 1)}px`;
     const sizeToolbarButton = () => {
@@ -1595,7 +1595,8 @@
         () => run(state.paused ? "resume" : "pause"), state.paused ? "play" : "pause", true);
       pause.disabled = busy || !state.availableActions?.includes(state.paused ? "resume" : "pause");
       pause.setAttribute("data-playback", "");
-      const skip = button(banner, "下一张", () => void operation("next-active"), "next", true);
+      const skip = button(banner, "下一张", () => void operation(activeTab === "favorites" ? "favorite-next"
+        : activeTab === "library" && snapshot.favoriteRotating ? "next" : "next-active"), "next", true);
       skip.setAttribute("aria-label", "下一张壁纸");
       const clear = button(headingActions, "清除壁纸", () => void operation("clear"), "clear");
       clear.disabled = true;
@@ -1658,12 +1659,27 @@
       const sort = choose(tools, "壁纸排序", [["newest", "最新入库"], ["oldest", "最早入库"],
         ["az", "名称正序"], ["za", "名称倒序"], ["kind", "壁纸类型"], ["source", "原始顺序"]]);
       tools.prepend(sort);
-      sort.value = galleryOrder;
+      const sortIntents = new Map();
+      const scopeForView = () => favoritesOnly ? "favorites" : !editing && snapshot.selected ? "playlist" : "library";
+      function currentOrder() {
+        const scope = scopeForView();
+        return sortIntents.get(scope)?.sort ?? snapshot.orders?.[scope] ?? fallbackOrders[scope];
+      }
+      sort.title = "顺序播放按当前排序切换，搜索和筛选只影响显示";
+      sort.disabled = true;
       sort.addEventListener("change", () => {
-        galleryOrder = sort.value;
+        const scope = scopeForView();
+        const intent = { scope, sort: sort.value };
+        if (snapshot.orders) sortIntents.set(scope, intent);
+        else fallbackOrders[scope] = intent.sort;
         grid.scrollTop = 0;
         hintWallpaper(null);
         renderLibrary();
+        if (snapshot.orders) void operation("sort", intent).then(() => {
+          if (closed || sortIntents.get(scope) !== intent) return;
+          sortIntents.delete(scope);
+          if (scopeForView() === scope && currentOrder() !== intent.sort) renderLibrary();
+        });
       });
       const rating = choose(filters, "内容分级", [["", "全部分级"], ["everyone", "全年龄"],
         ["pg13", "PG-13"], ["mature", "成人级"], ["", "未标注"]]);
@@ -2400,6 +2416,12 @@
       function libraryRows() {
         const rows = snapshot.items;
         if (!rows) return [];
+        const galleryOrder = currentOrder();
+        if (galleryOrder === "source" && scopeForView() !== "library") {
+          const ids = favoritesOnly ? favoriteIds() : selectedMembers() ?? [];
+          const index = new Map(rows.map(item => [item.id, item]));
+          return [...new Set(ids)].map(id => index.get(id)).filter(Boolean);
+        }
         if (sortedInventory === rows && sortedBy === galleryOrder) return ordered;
         sortedInventory = rows;
         sortedBy = galleryOrder;
@@ -2407,6 +2429,12 @@
         // timestamps. Search edits and status updates never sort a second time.
         if (sortedBy === "source" || (["newest", "oldest"].includes(sortedBy) && !rows.some(x => x.addedAt > 0)))
           return ordered = rows;
+        const ranks = sortedBy === "kind" ? snapshot.typeRanks :
+          sortedBy === "az" || sortedBy === "za" ? snapshot.nameRanks : null;
+        if (Array.isArray(ranks) && ranks.length === rows.length) {
+          const direction = sortedBy === "za" ? -1 : 1;
+          return ordered = rows.map((_, i) => i).sort((a, b) => direction * (ranks[a] - ranks[b])).map(i => rows[i]);
+        }
         ordered = rows.slice();
         ordered.sort((a, b) => {
           if (sortedBy === "az") return names.compare(a.title, b.title);
@@ -2419,6 +2447,9 @@
       }
       function renderLibrary() {
         properties.setAttribute("aria-pressed", String(showingProperties));
+        properties.hidden = favoritesOnly;
+        sort.disabled = !snapshot.items;
+        if (sort.value !== currentOrder()) sort.value = currentOrder();
         sort.hidden = showingProperties;
         compactTools.toggleAttribute("data-filtered", Boolean(type.value || rating.value || (!favoritesOnly && snapshot.selected)));
         collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
@@ -2564,7 +2595,7 @@
         });
         controls.hidden = showGallery;
         if (showGallery) {
-          tools.hidden = favoritesOnly;
+          tools.hidden = false;
           favoriteControls.hidden = !favoritesOnly;
           draft.hidden = !editing || favoritesOnly;
           renderLibrary();
@@ -2597,7 +2628,8 @@
       }
       function operation(kind, fields = {}) {
         if (closed) return Promise.resolve(false);
-        const key = ["favorite", "playlist-playback", "save"].includes(kind) ? kind + ":" + fields.id : kind;
+        const key = kind === "sort" ? "sort:" + fields.scope :
+          ["favorite", "playlist-playback", "save"].includes(kind) ? kind + ":" + fields.id : kind;
         if (!pending) return execute(kind, fields);
         if (kind === "status" || ["next", "next-active", "favorite-next", "refresh"].includes(kind)) {
           return Promise.resolve(false);
@@ -2623,12 +2655,14 @@
       function updateSnapshot(kind, result) {
         const previousId = snapshot.current?.id;
         const previousMembers = selectedMembers();
+        const previousFavorites = favoriteIds();
+        const previousOrder = currentOrder();
         const oldSelection = snapshot.selected;
         const updates = Object.fromEntries(Object.entries(result).filter(([, value]) => value !== null));
         if (Object.hasOwn(result, "selected")) updates.selected = result.selected;
         snapshot = { ...snapshot, ...updates };
         const favorites = favoriteIds();
-        const favoritesChanged = favorites.length !== marked.size || favorites.some(id => !marked.has(id));
+        const favoritesChanged = favorites.length !== marked.size || favorites.some((id, i) => id !== previousFavorites[i]);
         if (favoritesChanged) marked = new Set(favorites);
         const members = selectedMembers();
         const listChanged = snapshot.selected !== oldSelection || members?.length !== previousMembers?.length ||
@@ -2642,9 +2676,10 @@
           currentPoster = null;
           for (const tile of tiles.values()) tile.studioLoaded = false;
         } else if (currentChanged || !snapshot.current?.cover) currentPoster = null;
-        if (Array.isArray(result.items) || listChanged || (showingProperties && currentChanged) ||
+        const orderChanged = previousOrder !== currentOrder();
+        if (Array.isArray(result.items) || listChanged || orderChanged || (showingProperties && currentChanged) ||
             (favoritesOnly && favoritesChanged)) {
-          if (listChanged) grid.scrollTop = 0;
+          if (listChanged || orderChanged) grid.scrollTop = 0;
           renderLibrary();
         } else if (favoritesChanged) {
           for (const id of tiles.keys()) paintFavorite(id);

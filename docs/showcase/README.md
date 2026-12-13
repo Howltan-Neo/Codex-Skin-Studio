@@ -1,59 +1,127 @@
-# Codex Skin Studio 2.0 · 高清图册
+# Codex Skin Studio 2.0.2 · 高清图册
 
-[返回项目首页](../../README.md) · [English](../../README.en.md) · [Windows 安装指南](../install-windows.md) · [2.0 新功能](../releases/v2.0.0.md) · [2.0.1 补丁](../releases/v2.0.1.md)
+[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
 
-Windows 管理器截图来自运行中的 2.0.0，使用单独的测试配置和 20 张本地素材。点图可查看原尺寸。示例壁纸版权归各自作者所有，下载 Studio 不会附带这套图库。
+以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.2 更新日志](../releases/v2.0.2.md)
 
-## 从一张图开始
+[窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
 
-蓝框标出正在预览的日落山谷。第四行带有「使用中」的黑白视频是已应用的壁纸，红心是收藏。单击换预览，双击才切换。按 F11 查看大图，再按一次或点原位置的缩小键返回。
+<a id="windows"></a>
 
-[![浅色壁纸库，网格中区分已应用、选中和收藏](studio-light.png)](studio-light.png)
+## 先看看壁纸放进 Codex 的样子
 
-## 在长列表里找一片夜空
+点击截图可查看原尺寸。下图是收起侧栏的新聊天窗口。看看月亮和输入框各自的位置，再对照[浅色窗口](codex-framed.png)与[内置主题](codex-preset.png)。
 
-点图库上方的视图按钮切换为列表。按 Ctrl + F 输入名字，在类型菜单里选场景或视频。右上角的排序按钮可以把最新入库的壁纸排在最前面，底部播单的顺序保持不变。
+[![月亮在新聊天标题右上方，深青色输入区透出绿色草地](codex-moon.png)](codex-moon.png)
 
-[![列表模式选中紫色富士山，右侧画面页显示完整预览和取景入口](list.png)](list.png)
+<a id="library"></a>
 
-## 让月亮留在对话旁边
+## 选中一张，继续播放另一张
 
-从「画面 → 放大取景」进入。左边按 Codex 窗口的比例显示，右侧白框告诉你画面取自哪里。图中放大到 132%，月亮靠近右上方的三分线。想看整幅原画，可以切到「完整显示」并复位缩放。
+左上角的日落山谷有蓝色选框，右侧显示它的预览。第四排的黑白视频带有「使用中」标记，直到你双击另一张或点「应用到 Codex」才切换。红心只表示收藏。
 
-[![月色场景与三分构图线，右侧显示完整原图上的取景范围](framing.png)](framing.png)
+[![浅色 Studio 中心网格展示 20 张壁纸，右侧选中日落山谷，左下角显示当前黑白视频](studio-light.png)](studio-light.png)
 
-按住对比查看原始效果，Ctrl + Enter 应用，Esc 取消。回到图库，可以直接在深色模式下继续浏览。
+| 深色网格 · 看构图 | 列表 · 找长名称 |
+| :---: | :---: |
+| [![深色 Studio 网格选中月色，右侧显示色板和播放控制](studio-dark.png)](studio-dark.png) | [![列表显示素材名称、类型与来源，右侧预览紫色富士山](list.png)](list.png) |
 
-[![深色壁纸库与右侧预览](studio-dark.png)](studio-dark.png)
+按 Ctrl + F 搜索，Ctrl + 滚轮改变卡片大小。在「WE 壁纸」看本机已有的 Wallpaper Engine 素材，在「本地壁纸」管理自己添加的图片和视频。
 
-## 只改输入框的玻璃
+<a id="frame"></a>
 
-在 Studio 的「外观」里，先点示意图上的输入框，再调开关、雾化、高光和透明度。示例采用 17 px 雾化、42% 高光和 36% 透明度。换到侧栏后，滑块的位置保持不变。点击数值旁的箭头单独还原，或点「复位本区」。
+## 从全景到窗口，保留河流和落日
 
-[![深色管理器外观页，区域示意图高亮输入框](appearance.png)](appearance.png)
+**1. 按 F11 看完整画面。** 左侧有时钟，右下方有小屋。再按一次 F11，或点原来的放大键返回。
+
+[![完整山谷场景，右上角的缩小按钮可返回图库](full-preview.png)](full-preview.png)
+
+**2. 在「画面 → 放大取景」调整。** 下图把同一张壁纸放大到 119%，让河流靠近左侧三分线。右下角的白框显示实际取景范围。拖动大图或白框都能平移。
+
+**3. 按 Ctrl + Enter 应用。** 右图是相同窗口比例和缩放下的实际效果。
+
+| Studio · 119% 缩放 | Codex · 应用后的范围 |
+| :---: | :---: |
+| [![缩放为 119%，取景器显示三分线与全图导航](framing-sunset.png)](framing-sunset.png) | [![应用后时钟留在画面之外，河流仍从输入框旁经过](codex-framed.png)](codex-framed.png) |
+
+想保留原图四边，选「完整显示」并复位缩放。希望画面铺到窗口边缘，选「填满窗口」。按住「对比」看原图，双击画面复位，按 Esc 取消。换一张图时可以先保留未应用的取景草稿。
+
+[![月色放大到 132%，三分线穿过月亮，右下白框标出在原画中的位置](framing.png)](framing.png)
+
+<a id="order"></a>
+
+## 让下一张按你看到的顺序播放
+
+在图库底部打开播单编辑。点卡片加入，角标显示选择次序。图里的月色标为 1，富士山标为 2。保存后选「原始顺序」就会先后播这两张。想临时把新壁纸放在前面，直接改排序。
+
+[![深色播单编辑器，第一排月色角标为 1，紫色富士山为 2，共选中六张](playlist.png)](playlist.png)
+
+| 排序菜单 · 六种顺序 | 我的收藏 · 按 F 管理 |
+| :---: | :---: |
+| <a href="sort-menu.png"><img src="sort-menu.png" alt="入库时间从新到旧或从旧到新、名称正序或倒序、类型、原始顺序" width="201"></a> | [![收藏壁纸以心形标出，右侧预览月与花](favorites.png)](favorites.png) |
+
+顺序播放时，手动切换和定时轮播都跟随当前播放列表的排序，无法播放的素材会被跳过。全部壁纸、我的收藏、自定义播单分别记住排序，其中所有自定义播单共用一项排序偏好。搜索和类型筛选只影响显示。切回「原始顺序」能找回编排好的顺序。
 
 <a id="workspace"></a>
 
-## 回到 Codex 调整播放和阅读
+## 在 Codex 里浏览、收藏和轮播
 
-下面四张图使用 2.0 的实际工作区与菜单代码，在独立 Chromium 窗口中以两倍像素密度截取。演示内容使用示例数据，未包含个人对话。
+从会话标题栏的图片按钮打开「壁纸工作区」。图库有三种排法。卡片适合看画面，列表适合读名字，叠放时可以同时比较更多图。要只播收藏，打开「我的收藏」里的轮播开关。
 
-| 播放、轮播与滤镜 | 外观与分区玻璃 |
+| 卡片 · 最新入库 | 列表 · 查看长名称 |
 | :---: | :---: |
-| [![播放页显示播单、间隔、实时渲染帧率和滤镜复位](codex-workspace.png)](codex-workspace.png) | [![外观页显示输入框玻璃、配色和全局默认值](codex-glass.png)](codex-glass.png) |
+| [![浅色壁纸工作区按最新入库显示 9 张壁纸](codex-library.png)](codex-library.png) | [![深色列表逐行显示标题、缩略图和收藏状态](codex-list.png)](codex-list.png) |
 
-想暂停壁纸、进入专注模式或恢复官方外观，打开顶部「外观」菜单即可。选择「个性化设置」可以快速调整壁纸透出程度、界面配色和弹窗缩放。
+| 叠放 · 紧凑浏览 | 我的收藏 · 原始顺序 |
+| :---: | :---: |
+| [![两列叠放的图库，底部有排序选择](codex-stack.png)](codex-stack.png) | [![收藏页的六张风景和切换到收藏轮播开关](codex-favorites.png)](codex-favorites.png) |
+
+<a id="regions"></a>
+
+## 让回复文字更清楚，保留输入框后面的风景
+
+在「外观」示意图上先选「助手回复」。下图用 9 px 雾化、15% 高光和 28% 透明度。再选「输入框」，换成 17 px、42% 和 36%。两张图的控件位置相同，可以直接比较对应的参数。
+
+| 浅色 · 助手回复 | 深色 · 输入框 |
+| :---: | :---: |
+| [![示意图选中助手回复，显示独立的雾化、高光和透明度](codex-replies.png)](codex-replies.png) | [![相同位置选中输入框，区域玻璃开关开启](codex-glass.png)](codex-glass.png) |
+
+顶部菜单、侧栏、会话标题栏和我的消息也有独立开关。改错一项，点对应的复位箭头。要让这一整块重新跟随默认值，选「复位本区」。在 Windows 管理器里也能选区调节。
+
+[![深色 Studio 右栏打开外观，区域示意图选中输入框，下面依次是开关与三个滑块](appearance.png)](appearance.png)
+
+<a id="appearance"></a>
+
+## 换图、暂停和恢复外观的快捷入口
+
+| 外观菜单 · 选择操作 | 个性化设置 · 快速调整 |
+| :---: | :---: |
+| [![山景背景上的 Codex 外观菜单，列出暂停、下一张和专注模式](codex-menu-live.png)](codex-menu-live.png) | [![紫色富士山左侧打开个性化设置，显示适配、缩放和玻璃默认值](codex-quick.png)](codex-quick.png) |
 
 | 外观菜单 | 个性化设置 |
 | :---: | :---: |
-| <a href="codex-menu.png"><img src="codex-menu.png" alt="外观菜单列出播放、专注、恢复官方外观等操作" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="个性化设置的常用参数和可展开的分区玻璃" width="384"></a> |
+| <a href="codex-menu.png"><img src="codex-menu.png" alt="顶部外观菜单里的个性化设置、壁纸工作区、Studio 和恢复官方外观" width="247"></a> | <a href="codex-personal.png"><img src="codex-personal.png" alt="壁纸透出程度、缩放、面板透明度、配色和全局玻璃设置" width="384"></a> |
 
-需要查看旧版阅读效果，可对照 1.9.5 存档的[浅色窗口](https://github.com/Howltan-Neo/Codex-Skin-Studio/blob/v1.9.5/docs/showcase/codex-light.png)和[深色窗口](https://github.com/Howltan-Neo/Codex-Skin-Studio/blob/v1.9.5/docs/showcase/codex-dark.png)。
+<a href="codex-workspace.png"><img src="codex-workspace.png" alt="播放页分组显示播单和自动轮播、场景帧率、画面滤镜、构图与适配" width="478"></a>
 
-## 没有 Wallpaper Engine 也能试
+在「播放」里调画面亮度、缩放和坐标。每项旁的箭头只还原该值，分组右上角的复位按钮会还原同组设置。想暂时减少干扰，可以暂停壁纸或开启专注模式。
 
-进入「DreamSkin主题」，点内置的 Gothic Void Crusade 预览，再点「应用主题」。也可以从左侧「添加壁纸」选择自己的图片或视频。
+<a id="restart"></a>
 
-[![已保存主题页展示内置主题和默认无壁纸选项](themes.png)](themes.png)
+## 没装 Wallpaper Engine 也能试
 
-[下载安装包](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.1) · [了解兼容性和使用限制](../install-windows.md)
+| DreamSkin主题 · 预览 | 应用主题 · 回到 Codex |
+| :---: | :---: |
+| [![Studio 的已保存主题页选中 Gothic Void Crusade](themes.png)](themes.png) | [![内置哥特主题应用到 Codex 新聊天窗口，金色建筑位于右侧](codex-preset.png)](codex-preset.png) |
+
+打开「DreamSkin主题」，选择内置的 **Gothic Void Crusade**，点「应用主题」。也可用「添加壁纸」选择自己的图片、视频。
+
+如果普通 Codex 已打开，先结束任务并保存草稿，再选「重启并应用」。保持「尝试回到当前会话」开启，链接可以留空。Studio 会尝试回到选中的本地会话。遇到重名且无法确认时，可以从历史记录进入。恢复会话不会重发消息或续跑任务。
+
+<a href="restart.png"><img src="restart.png" alt="重启并应用皮肤确认窗口，尝试回到当前会话已开启，可选会话链接留空" width="530"></a>
+
+---
+
+**截图说明**　Windows 管理器使用 2.0.2 和独立的 20 张素材库。Codex 全窗图来自真实的空白新聊天窗口，风景图使用本地场景的完整静帧。工作区和菜单特写来自同版组件在独立 Chromium 中的两倍像素截图，使用示例数据。重启提示取自本次修复的实机验收。示例壁纸版权归各自作者，安装包仅附带内置主题。
+
+[下载 2.0.2](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)

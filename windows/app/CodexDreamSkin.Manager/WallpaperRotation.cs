@@ -29,6 +29,7 @@ internal sealed class WallpaperRotation : IDisposable
   private readonly SemaphoreSlim _localScan = new(1, 1);
   internal sealed record LocalRow(WallpaperItem File, WallpaperEngineGalleryItem Entry);
   internal event Action? InventoryChanged;
+  internal event Action<GalleryScope>? SortChanged;
   internal WallpaperEngineLibrary? RecentLibrary =>
     _workshop is not null && DateTime.UtcNow - _loadedAt < TimeSpan.FromMinutes(3)
       ? _workshop with { Items = _items } : null;
@@ -74,14 +75,31 @@ internal sealed class WallpaperRotation : IDisposable
   internal GallerySort GallerySort => Enum.IsDefined(typeof(GallerySort), _settings.GallerySort)
     ? (GallerySort)_settings.GallerySort : GallerySort.AddedNewest;
   internal long TryGetAddedAt(string id) => _addedAt.TryGetValue(id, out var value) ? value : 0;
-  internal void SetGallerySort(GallerySort value)
+  internal GallerySort SortFor(GalleryScope scope) => scope switch
+  {
+    GalleryScope.Library => GallerySort,
+    GalleryScope.Favorites => (GallerySort)_settings.FavoritesSort,
+    GalleryScope.Playlist => (GallerySort)_settings.PlaylistSort,
+    _ => throw new ArgumentOutOfRangeException(nameof(scope)),
+  };
+  internal void SetGallerySort(GalleryScope scope, GallerySort value)
   {
     if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
-    if (GallerySort == value) return;
-    int previous = _settings.GallerySort;
-    _settings.GallerySort = (int)value;
+    var previous = SortFor(scope);
+    if (previous == value) return;
+    void Assign(GallerySort sort)
+    {
+      if (scope == GalleryScope.Library) _settings.GallerySort = (int)sort;
+      else if (scope == GalleryScope.Favorites) _settings.FavoritesSort = (int)sort;
+      else _settings.PlaylistSort = (int)sort;
+    }
+    Assign(value);
     try { _store.Save(_settings); }
-    catch { _settings.GallerySort = previous; throw; }
+    catch { Assign(previous); throw; }
+    // Retarget speculative loads without resetting the timer, advancing the
+    // live wallpaper or starting a new shuffle bag.
+    PrepareCandidate();
+    SortChanged?.Invoke(scope);
   }
   internal IReadOnlyList<WallpaperEngineGalleryItem>? SortedInventory(GallerySort sort) =>
     sort == GallerySort.Original ? _items : _sorted.GetValueOrDefault(sort);
@@ -562,6 +580,21 @@ internal sealed class WallpaperRotation : IDisposable
     WallpaperChanged?.Invoke(wallpaper);
   }
 
+  private async Task<string[]> CandidateIdsAsync(WallpaperPlaylist? selected,
+    IReadOnlyDictionary<string, WallpaperEngineGalleryItem> available, CancellationToken token)
+  {
+    var scope = selected is null ? GalleryScope.Library :
+      selected.Id == WallpaperPlaylist.FavoritesId ? GalleryScope.Favorites : GalleryScope.Playlist;
+    while (true)
+    {
+      token.ThrowIfCancellationRequested();
+      var mode = SortFor(scope);
+      var ordered = await GetSortedInventoryAsync(mode, token);
+      if (mode != SortFor(scope) || !ReferenceEquals(ordered, SortedInventory(mode))) continue;
+      return GallerySorting.PlayableIds(ordered, selected?.WallpaperIds, mode, available);
+    }
+  }
+
   public async Task<WallpaperEngineGalleryItem?> NextAsync(bool automatic = false, bool favorites = false,
     bool active = false, CancellationToken cancellationToken = default)
   {
@@ -605,15 +638,18 @@ internal sealed class WallpaperRotation : IDisposable
       }
       if (automatic && (!Enabled || playback != _playbackRevision)) return null;
       playback = _playbackRevision;
-      if (_current is null || !available.TryGetValue(_current, out var playing) || playing.Title != status.ActiveTheme)
+      // Equal display names can belong to different projects. Resolve the
+      // live framing identity before advancing, just as the gallery does.
+      var activeId = ResolveActive(status, available.Values)?.Id;
+      if (_current != activeId)
       {
-        _current = ResolveActive(status, available.Values)?.Id;
+        _current = activeId;
         _currentMode = null;
       }
-      var ids = selected?.WallpaperIds ?? available.Keys.ToArray();
-      var candidates = ids.Where(available.ContainsKey).Distinct().ToArray();
+      var candidates = await CandidateIdsAsync(selected, available, token);
+      if (playback != _playbackRevision) return null;
       var shuffle = selected?.Id == WallpaperPlaylist.FavoritesId ? _favoriteShuffle : _shuffle;
-      var order = OrderedCandidates(candidates, _current, (selected?.Shuffle ?? _settings.AllRotationShuffle), shuffle);
+      var order = GallerySorting.OrderedCandidates(candidates, _current, selected?.Shuffle ?? _settings.AllRotationShuffle, shuffle);
       foreach (var id in order)
       {
         token.ThrowIfCancellationRequested();
@@ -720,41 +756,13 @@ internal sealed class WallpaperRotation : IDisposable
     }
     var available = _items.Where(item => item.CanApply).DistinctBy(item => item.Id).ToDictionary(item => item.Id);
     var selected = _nextHint is bool favorites ? favorites ? Favorites : SelectedPlaylist : Current;
-    var ids = selected?.WallpaperIds ?? available.Keys.ToArray();
-    var candidates = ids.Where(available.ContainsKey).Distinct().ToArray();
+    string[] candidates;
+    try { candidates = await CandidateIdsAsync(selected, available, _lifetime.Token); }
+    catch (OperationCanceledException) when (_disposed) { return; }
+    if (_disposed || _busy || revision != _candidateRevision) return;
     var shuffle = selected?.Id == WallpaperPlaylist.FavoritesId ? _favoriteShuffle : _shuffle;
-    var next = OrderedCandidates(candidates, _current, (selected?.Shuffle ?? _settings.AllRotationShuffle), shuffle).FirstOrDefault();
+    var next = GallerySorting.OrderedCandidates(candidates, _current, selected?.Shuffle ?? _settings.AllRotationShuffle, shuffle).FirstOrDefault();
     _service.PreloadGalleryWallpaper(next is not null ? available[next] : null);
-  }
-
-  internal static IEnumerable<string> OrderedCandidates(string[] candidates, string? currentId, bool random, Queue<string> shuffle)
-  {
-    if (random)
-    {
-      var remaining = candidates.Where(id => id != currentId).ToHashSet();
-      if (!shuffle.Any(remaining.Contains))
-      {
-        shuffle.Clear();
-        var randomized = candidates.ToArray();
-        Random.Shared.Shuffle(randomized);
-        foreach (var id in randomized)
-          if (remaining.Contains(id)) shuffle.Enqueue(id);
-      }
-      while (shuffle.Count > 0 && !remaining.Contains(shuffle.Peek())) shuffle.Dequeue();
-      foreach (var id in shuffle.ToArray())
-        if (remaining.Remove(id)) yield return id;
-      // Exhausting the old bag with failed assets should still try newly
-      // available or previously played members, once each in this attempt.
-      foreach (var id in candidates)
-        if (remaining.Remove(id)) yield return id;
-      yield break;
-    }
-    var current = Array.IndexOf(candidates, currentId);
-    for (var offset = 1; offset <= candidates.Length; offset++)
-    {
-      var id = candidates[(current + offset) % candidates.Length];
-      if (id != currentId) yield return id;
-    }
   }
 
   public void Dispose()

@@ -1,6 +1,8 @@
 namespace CodexDreamSkin.Manager;
 
-// Browsing order only. Playlist membership and rotation order are independent.
+// Each library view owns a sort. The stored membership order stays intact.
+internal enum GalleryScope { Library, Playlist, Favorites }
+
 internal enum GallerySort
 {
   AddedNewest = 0,
@@ -13,6 +15,76 @@ internal enum GallerySort
 
 internal static class GallerySorting
 {
+  internal static string Key(GallerySort sort) => sort switch
+  {
+    GallerySort.AddedNewest => "newest",
+    GallerySort.AddedOldest => "oldest",
+    GallerySort.NameAscending => "az",
+    GallerySort.NameDescending => "za",
+    GallerySort.Type => "kind",
+    GallerySort.Original => "source",
+    _ => throw new ArgumentOutOfRangeException(nameof(sort)),
+  };
+
+  // Compact keys let Chromium match Windows collation even on machines
+  // whose locale differs from the workspace language. Equal keys stay stable
+  // in both directions. Only full inventory snapshots need these arrays.
+  internal static int[] Ranks(IReadOnlyList<WallpaperEngineGalleryItem> rows,
+    Func<WallpaperEngineGalleryItem, string> key, CancellationToken token)
+  {
+    var comparer = StringComparer.CurrentCultureIgnoreCase;
+    var rank = new Dictionary<string, int>(comparer);
+    foreach (var text in rows.Select(key).Distinct(comparer).Order(comparer))
+    {
+      token.ThrowIfCancellationRequested();
+      rank.Add(text, rank.Count);
+    }
+    return rows.Select(row => rank[key(row)]).ToArray();
+  }
+
+  internal static string[] PlayableIds(IReadOnlyList<WallpaperEngineGalleryItem> ordered,
+    string[]? members, GallerySort sort, IReadOnlyDictionary<string, WallpaperEngineGalleryItem> available)
+  {
+    // Explicit list order is authoritative in Original mode, including when
+    // the physical catalog was refreshed in a different order.
+    if (members is not null && sort == GallerySort.Original)
+      return members.Where(available.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    var allowed = members?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return ordered.Where(item => item.CanApply && available.ContainsKey(item.Id) &&
+        (allowed is null || allowed.Contains(item.Id)))
+      .Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+  }
+
+  internal static IEnumerable<string> OrderedCandidates(string[] candidates, string? currentId, bool random, Queue<string> shuffle)
+  {
+    if (random)
+    {
+      var remaining = candidates.Where(id => id != currentId).ToHashSet();
+      if (!shuffle.Any(remaining.Contains))
+      {
+        shuffle.Clear();
+        var randomized = candidates.ToArray();
+        Random.Shared.Shuffle(randomized);
+        foreach (var id in randomized)
+          if (remaining.Contains(id)) shuffle.Enqueue(id);
+      }
+      while (shuffle.Count > 0 && !remaining.Contains(shuffle.Peek())) shuffle.Dequeue();
+      foreach (var id in shuffle.ToArray())
+        if (remaining.Remove(id)) yield return id;
+      // Exhausting the old bag with failed assets should still try newly
+      // available or previously played members, once each in this attempt.
+      foreach (var id in candidates)
+        if (remaining.Remove(id)) yield return id;
+      yield break;
+    }
+    var current = Array.IndexOf(candidates, currentId);
+    for (var offset = 1; offset <= candidates.Length; offset++)
+    {
+      var id = candidates[(current + offset) % candidates.Length];
+      if (id != currentId) yield return id;
+    }
+  }
+
   internal static Dictionary<string, long> ReadAddedTimes(
     IReadOnlyList<WallpaperEngineGalleryItem> items, CancellationToken token)
   {

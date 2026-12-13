@@ -138,6 +138,7 @@ internal sealed class WallpaperWorkspace : IDisposable
           "未能确认壁纸已切换。请检查文件仍在原处，或换一张壁纸重试。",
         "clear" => "未能确认壁纸已清除。请查看当前壁纸和轮播状态，再重试。",
         "list" or "refresh" => DreamSkinService.GalleryUnavailable,
+        "sort" => "排序未能保存，请刷新后重试。",
         "auto" or "favorite-auto" or "favorite-playback" =>
           "未能确认轮播设置已保存。请刷新后查看当前设置，再重试。",
         _ => "壁纸工作区暂时不可用。请刷新重试，或打开 Studio 管理器查看状态。",
@@ -213,6 +214,18 @@ internal sealed class WallpaperWorkspace : IDisposable
     {
       switch (operation)
       {
+        case "sort":
+          var scope = ReadString(request, "scope", 12) switch
+          {
+            "library" => GalleryScope.Library,
+            "playlist" => GalleryScope.Playlist,
+            "favorites" => GalleryScope.Favorites,
+            _ => throw new WorkspaceError("未知的壁纸列表。"),
+          };
+          var sortKey = ReadString(request, "sort", 8);
+          var mode = Enum.GetValues<GallerySort>().Single(value => GallerySorting.Key(value) == sortKey);
+          _rotation.SetGallerySort(scope, mode);
+          break;
         case "apply":
           var id = ReadString(request, "id", 64);
           var item = _rotation.Inventory.FirstOrDefault(entry => entry.Id == id && entry.CanApply)
@@ -307,7 +320,11 @@ internal sealed class WallpaperWorkspace : IDisposable
 
   private async Task<object> SnapshotAsync(CancellationToken token, bool includeLibrary = false)
   {
-    var status = await Task.Run(_service.GetStatus, token);
+    var rows = includeLibrary ? _rotation.Inventory.Take(5000).ToArray() : null;
+    var (status, nameRanks, typeRanks) = await Task.Run(() => (
+      _service.GetStatus(),
+      rows is null ? null : GallerySorting.Ranks(rows, item => item.Title, token),
+      rows is null ? null : GallerySorting.Ranks(rows, item => item.TypeLabel, token)), token);
     token.ThrowIfCancellationRequested();
     var active = _rotation.ResolveCurrent(status);
     _rotation.RecoverSceneIfNeeded(status, active);
@@ -336,8 +353,16 @@ internal sealed class WallpaperWorkspace : IDisposable
       rotating = _rotation.StandardEnabled,
       standardMinutes = _rotation.StandardMinutes,
       standardShuffle = _rotation.StandardShuffle,
+      orders = new
+      {
+        library = GallerySorting.Key(_rotation.GallerySort),
+        playlist = GallerySorting.Key(_rotation.SortFor(GalleryScope.Playlist)),
+        favorites = GallerySorting.Key(_rotation.SortFor(GalleryScope.Favorites)),
+      },
+      nameRanks,
+      typeRanks,
       canRotateStandard = _rotation.CanRotateStandard,
-      items = includeLibrary ? _rotation.Inventory.Take(5000).Select(item => new
+      items = rows?.Select(item => new
       {
         item.Id,
         item.Title,
@@ -349,7 +374,7 @@ internal sealed class WallpaperWorkspace : IDisposable
         cover = item.PreviewPath is not null || item.ScenePath is not null || item.PosterPath is not null,
         live = item.ScenePath is not null,
         item.ApplyMode
-      }) : null,
+      }),
     };
   }
 
