@@ -1,6 +1,8 @@
 # Codex Skin Studio 2.0.2 · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [Installation](../../README.en.md#install) · [Release notes](../releases/v2.0.2-en.md)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
+
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.0.2 release notes](../releases/v2.0.2-en.md).
 
 [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 

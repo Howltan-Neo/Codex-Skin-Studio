@@ -1,5 +1,7 @@
 # Windows 安装与使用
 
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.0.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) · [Mac 下载与安装](../macos/README.md)
+
 ## 下载、安装、双击图标
 
 1. **准备官方客户端。** 在 Windows 10 或 11 的 x64 电脑上，从 Microsoft Store 安装官方 Codex 桌面客户端（包名 `OpenAI.Codex`）。先正常打开一次，确认可以登录。只用本地图片和自带主题时，无需 Steam。

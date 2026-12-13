@@ -1,6 +1,8 @@
 # Codex Skin Studio 2.0.2 · 高清图册
 
-[项目首页](../../README.md) · [English](README.en.md) · [安装指南](../install-windows.md) · [2.0.2 更新日志](../releases/v2.0.2.md)
+[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
+
+以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.2 更新日志](../releases/v2.0.2.md)
 
 [窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
 
