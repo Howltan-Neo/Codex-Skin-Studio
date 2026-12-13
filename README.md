@@ -1,5 +1,5 @@
 <h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
-<p align="center"><strong>把壁纸带进 Codex。Windows 在图库里选图、取景、轮播，Mac 从菜单栏切换背景和主题。</strong></p>
+<p align="center"><strong>把 Wallpaper Engine（壁纸引擎）里的动态壁纸带进 Codex。</strong></p>
 <p align="center">
   <a href="docs/install-windows.md"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></a>
   <a href="macos/README.md"><img alt="macOS 13+ · Apple Silicon and Intel" src="https://img.shields.io/badge/macOS_13%2B-Apple_Silicon_%2F_Intel-495768?style=flat-square"></a>
@@ -17,43 +17,61 @@
 
 [2.0.2 正式发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [两个安装包的 SHA-256 校验值](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) · [English](README.en.md)
 
-**Codex Skin Studio 2.0.2** 持续维护中，采用 [MIT 许可](LICENSE)。Windows 版为中文界面，需要 Microsoft Store 版 Codex。Mac 版应用名为 **Codex Dynamic Skin**，需要兼容的官方客户端。下方图库、取景和分区玻璃展示的是 Windows 版。
+**Windows 版主打 Wallpaper Engine 壁纸的迁移与适配。** Studio 直接读取本机已下载的项目，无需逐张导出。你可以导入原有播单，在 Codex 里播放兼容的视频和实时场景，再按对话窗口重新取景，让画面主体避开侧栏和输入框。
 
-[快速上手](#install)　·　[2.0.2 更新日志](docs/releases/v2.0.2.md)　·　[26 张高清截图](docs/showcase/README.md)　·　[播单排序](#playback)　·　[分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
+Windows 版为中文界面，需要 Microsoft Store 版 Codex。**Mac 版**通过 **Codex Dynamic Skin** 菜单栏切换背景和主题，需使用兼容的官方客户端。下文的 Wallpaper Engine 图库、取景和分区玻璃属于 Windows 版。
+
+[壁纸迁移与适配](#wallpaper-engine)　·　[快速上手](#install)　·　[2.0.2 更新日志](docs/releases/v2.0.2.md)　·　[26 张高清截图](docs/showcase/README.md)　·　[播单排序](#playback)　·　[分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
 
 [![Codex 新聊天页，月亮在标题右上方，深青色玻璃输入框透出前景的草地](docs/showcase/codex-moon.png)](docs/showcase/codex-moon.png)
 
-第一次使用，打开 **DreamSkin主题**，选 **Gothic Void Crusade**，点 **应用主题**。还可以看看[浅色山谷](docs/showcase/codex-framed.png)、[内置主题](docs/showcase/codex-preset.png)和[打开外观菜单后的样子](docs/showcase/codex-menu-live.png)。
+月亮留在标题右上方，草地从输入框下透出来。还可以看看[浅色山谷](docs/showcase/codex-framed.png)、[内置主题](docs/showcase/codex-preset.png)和[外观菜单](docs/showcase/codex-menu-live.png)。
 
+<a id="wallpaper-engine"></a>
 <a id="studio-gallery"></a>
 
-## 🖼️ 在 Studio 里挑图
+## 🖼️ 从 Wallpaper Engine 迁移壁纸和播单
+
+打开 Studio 左栏的 **WE 壁纸**，就能浏览从本机 Steam 库和 Wallpaper Engine 项目目录找到的壁纸。刚下载好一张，按 **F5** 重新扫描。请保留原项目文件，部分视频和实时场景仍会从原位置读取。[查看迁移步骤](docs/install-windows.md#wallpaper-engine)
+
+### 先试播，再决定用哪一张
 
 **单击预览，双击应用。** 图里的蓝框停在左上角的日落山谷，第四排的黑白视频仍标着「使用中」。点「试播场景」先看动效，当前壁纸不会跟着切换。
 
 [![浅色 Studio 壁纸库，选中山谷预览，卡片的心形和使用中标记分别指示收藏和当前壁纸](docs/showcase/studio-light.png)](docs/showcase/studio-light.png)
 
-在 **WE 壁纸** 浏览本机已下载的 Wallpaper Engine 素材，或用 **添加壁纸** 导入图片、视频。使用本地素材无需 Steam。按 Ctrl + F 搜索，用 Ctrl + 滚轮调整卡片大小。想看长文件名，可以切到[列表视图](docs/showcase/list.png)。
+按 **Ctrl + F** 搜索，**Ctrl + 滚轮** 调整卡片大小，也可以切到[列表视图](docs/showcase/list.png)查看完整名称。兼容的视频可以直接播放，支持的场景能在本机实时渲染，无需预先录屏。部分项目只能使用内置视频或预览图。[查看兼容范围](#media-support)
 
-### 同一张壁纸，先看全景再取景
+### 让「日落山谷4K」适配对话窗口
 
-| F11 大图预览 · 完整山谷 | 画面 → 放大取景 · 119% |
+按 **F11** 看完整场景，再点原位的缩小键回到图库。打开 **画面 → 放大取景**，按 Codex 窗口的比例调整。下面的例子把河流移到左侧三分线附近，让它从输入框旁经过。
+
+| Studio · 原场景全景 | Codex · 119% 取景效果 |
 | :---: | :---: |
-| [![山谷场景的完整画面，左侧时间和右边的小屋都在画面内](docs/showcase/full-preview.png)](docs/showcase/full-preview.png) | [![放大到 119% 后河流靠近左侧三分线，右侧小图标出取景范围](docs/showcase/framing-sunset.png)](docs/showcase/framing-sunset.png) |
+| [![山谷场景的完整画面，左侧时间和右边的小屋都在画面内](docs/showcase/full-preview.png)](docs/showcase/full-preview.png) | [![应用同一张山谷壁纸的 Codex 窗口，落日保留在上方，河流从输入框旁经过](docs/showcase/codex-framed.png)](docs/showcase/codex-framed.png) |
 
-拖动画面或右侧白框，用滚轮缩放。按住「对比」看原图，双击复位，Ctrl + Enter 应用，Esc 取消。要保留整幅图，选 **完整显示** 并复位缩放。希望铺满背景就选 **填满窗口**。按 F11 放大，点同一位置缩小。浏览其他壁纸时，Studio 会暂存尚未应用的取景。
+拖动画面或右侧白框平移，滚轮缩放，按住「对比」看原图。双击复位，Ctrl + Enter 应用，Esc 取消。想保留四边就选 **完整显示** 并复位缩放，想铺满背景就选 **填满窗口**。切去浏览其他壁纸时，Studio 会暂存尚未应用的取景。
 
-[看这次取景在 Codex 里的效果](docs/showcase/codex-framed.png) · [用三分构图线给月亮留位置](docs/showcase/framing.png)
+<details>
+<summary>查看 Studio 里 119% 缩放和取景框的位置</summary>
+
+[![放大到 119% 后河流靠近左侧三分线，右侧小图标出取景范围](docs/showcase/framing-sunset.png)](docs/showcase/framing-sunset.png)
+
+</details>
+
+[全景、取景与应用效果对照](docs/showcase/README.md#frame) · [用三分构图线给月亮留位置](docs/showcase/framing.png)
 
 <a id="playback"></a>
 
-### 让「下一张」跟着你排的顺序走
+### 沿用 Wallpaper Engine 播单，让「下一张」跟着排序走
+
+从图库底部选择 **管理列表 → 导入 Wallpaper Engine 列表**。Studio 会匹配本机能找到的条目。核对成员和顺序，点 **保存列表**，就可以在 Studio 里单独编排和设置间隔，原播单保持不变。你也可以新建列表，或直接轮播「我的收藏」。
 
 | 播单编辑 · 数字是加入顺序 | 我的收藏 · 按 F 加入或移出 |
 | :---: | :---: |
 | [![深色 Studio 播单编辑器，卡片角标从 1 排到 6，底部提供保存与取消](docs/showcase/playlist.png)](docs/showcase/playlist.png) | [![浅色收藏页，月与花出现在右侧预览，底部可以独立设置收藏轮播](docs/showcase/favorites.png)](docs/showcase/favorites.png) |
 
-在图库底部新建或编辑播单，也可以导入本机已有的 Wallpaper Engine 播单。**2.0.2** 起，在顺序播放模式下，点「下一张」和等待轮播都会按当前播放列表的排序切换。按入库时间从新到旧排，最新加入的壁纸就排在前面。切回「原始顺序」即可恢复手动编排。搜索和筛选只影响显示。
+**2.0.2** 起，在顺序播放模式下，点「下一张」和等待轮播都会按当前播放列表的排序切换。按入库时间从新到旧排，最新加入的壁纸就排在前面。切回「原始顺序」即可恢复手动编排。搜索和筛选只影响显示。
 
 <a id="adjust-glass"></a>
 
@@ -89,13 +107,13 @@
 
 **Mac**　打开 [DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg)，把 **Codex Dynamic Skin.app** 拖入「应用程序」，再从菜单栏选择「应用皮肤」。[查看 Mac 环境要求和首次运行说明](macos/README.md)
 
-**Windows**　1.9.5、2.0.0 和 2.0.1 安装版 可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
+**Windows**　1.9.5、2.0.0 和 2.0.1 安装版可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
 
 <a id="三步换一张壁纸"></a>
 
 1. 下载 [CodexSkinStudio-Setup-v2.0.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) 核对文件。
 2. 双击桌面 **Codex Skin Studio**，点 **启动 Codex**。若已打开普通 Codex，请先完成任务并保存草稿，再选 **重启并应用**。让[「尝试回到当前会话」](docs/showcase/restart.png)保持开启，链接留空，Studio 会尝试打开原来的本地会话。正在执行的任务不会自动续跑。
-3. 打开 **DreamSkin主题** 试用内置主题，或选一张自己的壁纸。单击看预览，双击或点 **应用到 Codex** 后切换。要恢复官方外观，用左下角 **更多设置** 或系统托盘。
+3. 打开 **WE 壁纸**，选中已下载的壁纸，点 **应用到 Codex**。没有 Wallpaper Engine 也能用。点 **添加壁纸** 导入本地图片、视频，或在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。要恢复官方外观，用左下角 **更多设置** 或系统托盘。
 
 <a id="让-agent-帮你安装"></a>
 
@@ -118,9 +136,12 @@ https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 
 [2.0 新功能](docs/releases/v2.0.0.md) · [2.0.1 玻璃调节修复](docs/releases/v2.0.1.md) · [2.0.2 轮播、重启与闪烁修复](docs/releases/v2.0.2.md)
 
+<a id="media-support"></a>
+
 ### 使用范围
 
-- 本地支持 PNG、JPEG、WebP、GIF 和兼容的 MP4、WebM。播放实时场景需要 Chrome 或 Edge。部分脚本、音频和特殊着色器无法在 Studio 里重现，可能只显示静态预览。原始 Wallpaper Engine 素材由各自作者提供，安装包不含截图中的壁纸库。
+- **Wallpaper Engine**　实时渲染支持部分场景项目，需要 Chrome 或 Edge 和 Wallpaper Engine 安装目录里的资源。通用 SceneScript 和场景音频当前关闭，部分特效可能与桌面不同。网页和幻灯片项目使用可用的预览或静态画面。示例壁纸版权归各自作者，安装包不含截图中的个人壁纸库。[媒体规格和场景兼容性](docs/skin-studio/windows-preview.md)
+- **本地壁纸**　无需 Steam，支持 PNG、JPEG、WebP、GIF 和兼容的 MP4、WebM。
 - 管理器隐藏时会释放预览。运行中的场景和轮播按你的设置继续。顶栏内存是 Studio、已连接的壁纸服务和渲染进程的工作集之和，共享内存可能重复计算。它不包含 Codex 的客户端进程。
 - Studio 与官方 Codex 分开安装、分别更新。两端安装包尚未经过正式发行签名，下载后请按同版校验清单核对文件。
 
@@ -158,7 +179,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 
 ## 📜 许可与致谢
 
-项目采用 [MIT 许可证](LICENSE)。共享渲染器来自 [Codex Dynamic Skin](https://github.com/CCDawn/Codex-Dynamic-Skin)，目录发现部分源自 [DSH Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine)。Studio 使用原生控件，组件组合参考 [21st.dev Base UI](https://dev.21st.dev/%40mui/library/base-ui)。[场景运行时许可](windows/studio-scene/licenses) · [目录组件许可](windows/studio-catalog/vendor/LICENSE)
+Codex Skin Studio 持续维护中，采用 [MIT 许可证](LICENSE)。共享渲染器来自 [Codex Dynamic Skin](https://github.com/CCDawn/Codex-Dynamic-Skin)，目录发现部分源自 [DSH Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine)。Studio 使用原生控件，组件组合参考 [21st.dev Base UI](https://dev.21st.dev/%40mui/library/base-ui)。[场景运行时许可](windows/studio-scene/licenses) · [目录组件许可](windows/studio-catalog/vendor/LICENSE)
 
 ## 📊 项目统计
 

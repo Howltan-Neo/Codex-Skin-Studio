@@ -2,6 +2,8 @@
 
 [项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt)
 
+跟着「日落山谷4K」看一张 Wallpaper Engine 壁纸如何适配 Codex 窗口。[在本机图库选中它](#library) → [查看完整场景、重新取景并对照实机效果](#frame) → [用已有播单轮播](#order)。
+
 以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.2 更新日志](../releases/v2.0.2.md)
 
 [窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
@@ -16,7 +18,7 @@
 
 <a id="library"></a>
 
-## 选中一张，继续播放另一张
+## 在 WE 壁纸里选中「日落山谷4K」
 
 左上角的日落山谷有蓝色选框，右侧显示它的预览。第四排的黑白视频带有「使用中」标记，直到你双击另一张或点「应用到 Codex」才切换。红心只表示收藏。
 
@@ -52,7 +54,7 @@
 
 ## 让下一张按你看到的顺序播放
 
-在图库底部打开播单编辑。点卡片加入，角标显示选择次序。图里的月色标为 1，富士山标为 2。保存后选「原始顺序」就会先后播这两张。想临时把新壁纸放在前面，直接改排序。
+在图库底部选「管理列表 → 导入 Wallpaper Engine 列表」，将能匹配到本机素材的条目另存为 Studio 播单。也可以从这里新建或编辑列表。点卡片加入，角标显示选择次序。图里的月色标为 1，富士山标为 2。保存后选「原始顺序」就会先后播这两张。想临时把新壁纸放在前面，直接改排序。
 
 [![深色播单编辑器，第一排月色角标为 1，紫色富士山为 2，共选中六张](playlist.png)](playlist.png)
 
