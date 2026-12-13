@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3
+
+[中文](../docs/releases/v2.0.3.md) · [English](../docs/releases/v2.0.3-en.md)
+
+- 同步共享渲染器的回复表格修复，去掉多余底色，横向滚动时保留圆角、末列与复制操作。
+- 兼容的客户端会在检测到视频自带的稳定、近似对称的左右黑边后调整取景。按壁纸保存配色、构图和分区玻璃的管理界面属于 Windows 版。
+
 ## 2.0.2
 
 [中文](../docs/releases/v2.0.2.md) · [English](../docs/releases/v2.0.2-en.md)

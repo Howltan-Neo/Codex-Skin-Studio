@@ -1,6 +1,6 @@
 # Windows 安装与使用
 
-[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.0.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) · [Mac 下载与安装](../macos/README.md)
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.0.3.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt) · [Mac 下载与安装](../macos/README.md)
 
 ## 下载、安装、双击图标
 
@@ -30,11 +30,12 @@
 | 添加自己的图片或视频 | 管理器 → **添加壁纸**。选择 PNG、JPEG、WebP、GIF 或兼容的 MP4、WebM。选中卡片看右侧预览，再点 **应用到 Codex**。要直接读取整个文件夹，进 **本地壁纸 → 选择壁纸文件夹 → 选择本地来源**。 |
 | 浏览 Wallpaper Engine 素材 | 在 Wallpaper Engine 里先下载到本机。打开 **WE 壁纸**，按名称搜索、类型筛选或切换网格和列表。单击预览，双击应用。[右上角排序](showcase/sort-menu.png)可选入库时间、名称、类型和原始顺序。入库时间按本机目录或文件的创建时间计算，搬迁图库会影响顺序。 |
 | 调整取景和滤镜 | 选中可取景素材，点 **画面 → 放大取景**。选「完整显示」查看全图，选「填满窗口」让画面铺满目标窗口。滚轮缩放、拖动平移、双击复位。按住对比查看原图。Ctrl + Enter 应用，Esc 取消。Codex 工作区的 **播放** 页还可以调水平翻转、亮度、对比度、饱和度、模糊和暗化。 |
+| 给每张壁纸单独配色 | 在 Studio 里选壁纸，点击预览下方的色块。再次点击同一色块可恢复自动配色。主题色、滤镜、取景和玻璃随壁纸保存，切换或轮播回来时恢复。预览另一张壁纸时，调整它的配色不会改变正在使用的壁纸。[查看两张壁纸的参数](showcase/README.md#looks) |
 | 只改变一块玻璃 | 在管理器或 Codex 工作区选 **外观**，开启液态玻璃。点示意图中的顶部菜单、侧栏、会话标题栏、输入框、我的消息或助手回复，然后调开关、雾化、高光、透明度。用对应的复位按钮恢复单项，或选 **复位本区** 让该区域跟随默认设置。 |
 | 收藏和轮播 | 在卡片或预览点心形。到 **我的收藏** 设置间隔和顺序并开启轮播。要单独编排，使用 **WE 壁纸** 底部的列表菜单新建、编辑或导入本机已有的 Wallpaper Engine 播单。可把管理器收进托盘继续轮播。 |
 | 让下一张跟随排序 | 在 Studio 或工作区选择要播放的图库或播单，设置[排序](showcase/README.md#order)，再选「顺序播放」。手动下一张和定时轮播按同一顺序跳过不可用素材。自定义播单共用一个排序偏好，选「原始顺序」可恢复各自的编排。搜索和筛选只改变显示，随机播放不受影响。 |
 | 暂停、专注、切下一张 | 在 **播放** 面板暂停或恢复动态壁纸，打开专注模式，或点下一张。右击系统托盘的 Studio 图标也能暂停、恢复和切换专注。 |
-| 保存一套外观 | **DreamSkin主题** 页输入名称，点 **保存当前主题**。下次选择对应主题再点 **应用主题**。 |
+| 保存一套外观 | **DreamSkin主题** 页输入名称，点 **保存当前主题**。下次选择对应主题再点 **应用主题**。单张壁纸的外观记录保存在本机，不包含在主题 ZIP 中。 |
 | 改图库、开机启动 | 管理器左下角 **更多设置** 可更换壁纸库、打开图库文件夹或设置登录 Windows 时启动管理器。安装位置与图库位置分别管理。 |
 | 恢复默认、卸载 | 只想恢复界面，在 **更多设置** 或托盘点 **恢复官方外观**。要回到普通启动方式，保存草稿后在托盘点 **退出受管环境（重启受管 Codex）**。卸载入口在 Windows **设置 → 应用 → 已安装的应用 → Codex Skin Studio**。 |
 | 查看资源占用 | 在窗口较宽时看顶栏 CPU 和内存。这里合计 Studio 管理器、已连接的壁纸服务和场景进程，内存按各进程工作集相加，可能重复计算共享页。官方 Codex 客户端不计入。 |
@@ -44,10 +45,10 @@
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **从旧版升级到 2.0.2** 时，1.9.5、2.0.0 和 2.0.1 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
+- **从旧版升级到 2.0.3** 时，1.9.5 至 2.0.2 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
 - **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消；安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **更新官方 Codex** 仍从 Codex 自身入口进行。两个产品的版本互相独立。
 - **顶栏没有「外观」**时，先确认通过管理器的 **启动 Codex** 或 **重新应用** 或开始菜单 **Codex - 带壁纸启动** 进入，然后等工作界面加载。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览**时，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者**时，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.0.2.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.0.3.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

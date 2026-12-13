@@ -11,21 +11,33 @@
 
 | Windows 10 / 11 · x64 | macOS 13+ · Apple Silicon / Intel |
 | :---: | :---: |
-| [**⬇ 下载 Windows 安装包 · EXE**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe) | [**⬇ 下载 Mac 应用 · DMG**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg) |
-| <sub>CodexSkinStudio-Setup-v2.0.2.exe</sub> | <sub>CodexDreamSkin-v2.0.2.dmg</sub> |
+| [**⬇ 下载 Windows 安装包 · EXE**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe) | [**⬇ 下载 Mac 应用 · DMG**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg) |
+| <sub>CodexSkinStudio-Setup-v2.0.3.exe</sub> | <sub>CodexDreamSkin-v2.0.3.dmg</sub> |
 | [Windows 安装指南](docs/install-windows.md) · [交给 Agent 安装](#让-agent-帮你安装) | [Mac 安装与菜单栏使用](macos/README.md) |
 
-[2.0.2 正式发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.2) · [两个安装包的 SHA-256 校验值](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) · [English](README.en.md)
+[2.0.3 正式发布页](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.3) · [两个安装包的 SHA-256 校验值](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt) · [English](README.en.md)
 
-**Windows 版主打 Wallpaper Engine 壁纸的迁移与适配。** Studio 直接读取本机已下载的项目，无需逐张导出。你可以导入原有播单，在 Codex 里播放兼容的视频和实时场景，再按对话窗口重新取景，让画面主体避开侧栏和输入框。
+**Windows 版主打 Wallpaper Engine 壁纸的迁移与适配。** Studio 直接读取本机已下载的项目，无需逐张导出。你可以导入原有播单，在 Codex 里播放兼容的视频和实时场景，再按对话窗口重新取景，让画面主体避开侧栏和输入框。2.0.3 版还会记住每张壁纸的配色、取景和玻璃设置。
 
 Windows 版为中文界面，需要 Microsoft Store 版 Codex。**Mac 版**通过 **Codex Dynamic Skin** 菜单栏切换背景和主题，需使用兼容的官方客户端。下文的 Wallpaper Engine 图库、取景和分区玻璃属于 Windows 版。
 
-[壁纸迁移与适配](#wallpaper-engine)　·　[快速上手](#install)　·　[2.0.2 更新日志](docs/releases/v2.0.2.md)　·　[26 张高清截图](docs/showcase/README.md)　·　[播单排序](#playback)　·　[分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
+[单张壁纸设置](#looks)　·　[壁纸迁移与适配](#wallpaper-engine)　·　[快速上手](#install)　·　[2.0.3 更新日志](docs/releases/v2.0.3.md)　·　[29 张高清截图](docs/showcase/README.md)　·　[播单排序](#playback)　·　[分区玻璃](#adjust-glass)　·　[从源码构建](#从源码构建)　·　[赞赏支持](#赞赏支持)
 
 [![Codex 新聊天页，月亮在标题右上方，深青色玻璃输入框透出前景的草地](docs/showcase/codex-moon.png)](docs/showcase/codex-moon.png)
 
 月亮留在标题右上方，草地从输入框下透出来。还可以看看[浅色山谷](docs/showcase/codex-framed.png)、[内置主题](docs/showcase/codex-preset.png)和[外观菜单](docs/showcase/codex-menu-live.png)。
+
+<a id="looks"></a>
+
+## 每张壁纸都有自己的配色、取景和玻璃
+
+在 Studio 里点预览下方的色块，给这张壁纸选一个主题色。打开 **画面** 调整取景并应用，再到 **外观** 里选中输入框，调节雾化、高光和透明度。如果选中的是预览图，新配色会在应用这张壁纸时生效，当前聊天保持原样。
+
+| 日落山谷 · 127% 取景 | 富士山 · 112% 取景 |
+| :---: | :---: |
+| <a href="docs/showcase/look-sunset.png"><img width="292" src="docs/showcase/look-sunset.png" alt="日落山谷选中蓝色色块，输入框雾化 19 px、高光 36%、透明度 28%"></a> | <a href="docs/showcase/look-fuji.png"><img width="292" src="docs/showcase/look-fuji.png" alt="富士山选中紫色色块，输入框雾化 6 px、高光 18%、透明度 46%"></a> |
+
+手动切换或等播单轮播回来，Studio 会恢复各自的设置。想让颜色重新跟随壁纸，再点一次打勾的色块，或在 Codex 壁纸工作区的 **外观** 页找到「此壁纸主题色」，点「恢复自动」。
 
 <a id="wallpaper-engine"></a>
 <a id="studio-gallery"></a>
@@ -85,6 +97,8 @@ Windows 版为中文界面，需要 Microsoft Store 版 Codex。**Mac 版**通�
 
 **顶部菜单、侧栏、会话标题栏、输入框、我的消息和助手回复** 都可单独设置开关、雾化、高光和透明度。切换区域时滑块留在原位。只改错了一个数值，就点它旁边的复位按钮。也可以让这一区域重新跟随默认设置。
 
+[查看回复表格的玻璃效果](docs/showcase/README.md#tables)
+
 ### 在当前对话里找壁纸
 
 | 壁纸库 · 最新入库 | 我的收藏 · 原始顺序 |
@@ -105,13 +119,13 @@ Windows 版为中文界面，需要 Microsoft Store 版 Codex。**Mac 版**通�
 
 ## ⚡ 安装与更新
 
-**Mac**　打开 [DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg)，把 **Codex Dynamic Skin.app** 拖入「应用程序」，再从菜单栏选择「应用皮肤」。[查看 Mac 环境要求和首次运行说明](macos/README.md)
+**Mac**　打开 [DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg)，把 **Codex Dynamic Skin.app** 拖入「应用程序」，再从菜单栏选择「应用皮肤」。[查看 Mac 环境要求和首次运行说明](macos/README.md)
 
-**Windows**　1.9.5、2.0.0 和 2.0.1 安装版可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
+**Windows**　1.9.5 至 2.0.2 安装版可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
 
 <a id="三步换一张壁纸"></a>
 
-1. 下载 [CodexSkinStudio-Setup-v2.0.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/SHA256SUMS.txt) 核对文件。
+1. 下载 [CodexSkinStudio-Setup-v2.0.3.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt) 核对文件。
 2. 双击桌面 **Codex Skin Studio**，点 **启动 Codex**。若已打开普通 Codex，请先完成任务并保存草稿，再选 **重启并应用**。让[「尝试回到当前会话」](docs/showcase/restart.png)保持开启，链接留空，Studio 会尝试打开原来的本地会话。正在执行的任务不会自动续跑。
 3. 打开 **WE 壁纸**，选中已下载的壁纸，点 **应用到 Codex**。没有 Wallpaper Engine 也能用。点 **添加壁纸** 导入本地图片、视频，或在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。要恢复官方外观，用左下角 **更多设置** 或系统托盘。
 
@@ -134,7 +148,7 @@ https://github.com/Howltan-Neo/Codex-Skin-Studio 。
 
 </details>
 
-[2.0 新功能](docs/releases/v2.0.0.md) · [2.0.1 玻璃调节修复](docs/releases/v2.0.1.md) · [2.0.2 轮播、重启与闪烁修复](docs/releases/v2.0.2.md)
+[2.0 新功能](docs/releases/v2.0.0.md) · [2.0.1 玻璃调节修复](docs/releases/v2.0.1.md) · [2.0.2 轮播、重启与闪烁修复](docs/releases/v2.0.2.md) · [2.0.3 壁纸记忆与回复表格](docs/releases/v2.0.3.md)
 
 <a id="media-support"></a>
 
@@ -184,11 +198,11 @@ Codex Skin Studio 持续维护中，采用 [MIT 许可证](LICENSE)。共享渲�
 ## 📊 项目统计
 
 <p>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe"><img alt="v2.0.2 Windows EXE downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.2/CodexSkinStudio-Setup-v2.0.2.exe?displayAssetName=false&amp;style=flat-square&amp;label=Windows%20EXE&amp;color=21675C"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.2/CodexDreamSkin-v2.0.2.dmg"><img alt="v2.0.2 macOS DMG downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.2/CodexDreamSkin-v2.0.2.dmg?displayAssetName=false&amp;style=flat-square&amp;label=macOS%20DMG&amp;color=7153A3"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe"><img alt="v2.0.3 Windows EXE downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe?displayAssetName=false&amp;style=flat-square&amp;label=Windows%20EXE&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg"><img alt="v2.0.3 macOS DMG downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.3/CodexDreamSkin-v2.0.3.dmg?displayAssetName=false&amp;style=flat-square&amp;label=macOS%20DMG&amp;color=7153A3"></a>
 </p>
 
-**Stars** 是给仓库点星的人数。两项下载数分别统计 v2.0.2 的 Windows EXE 和 macOS DMG，同一人可以下载多次。
+**Stars** 是给仓库点星的人数。两项下载数分别统计 v2.0.3 的 Windows EXE 和 macOS DMG，同一人可以下载多次。
 
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
