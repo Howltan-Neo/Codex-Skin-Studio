@@ -2745,12 +2745,46 @@ try {
   assert.equal(await refreshWallpaperLook(session, { ...swatch, reveal: 62 }, currentRevision), true);
   assert.equal(await evaluate(reveal + ".value"), "62", "A mixed change must also refresh other fields");
   assert.equal(await refreshWallpaperLook(session, lookA, currentRevision), true);
-  await evaluate(colorRow + ".querySelector('button').click()");
+  await evaluate(colorRow + ".querySelector('[aria-label=恢复这张壁纸的自动配色]').click()");
   assert.deepEqual(await readControlAction(session, 600),
     { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
   assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot acknowledge a pending reset");
   await updateControls(session, { ...lookA, accentColor: null }, true, null, 600);
-  assert.equal(await evaluate(colorRow + ".hidden"), true);
+  assert.equal(await evaluate(colorRow + ".hidden"), false, "Automatic colors keep the picker accessible");
+  assert.equal(await evaluate(colorRow + ".querySelector('[aria-label=恢复这张壁纸的自动配色]').getAttribute('aria-disabled')"), "true");
+  const firstChip = colorRow + ".querySelector('.look-swatch:not([hidden])')";
+  assert.equal(await evaluate(firstChip + ".value"), "#C46A2A", "Sample the original art, not the interface tint");
+  const tint = "document.documentElement.style.getPropertyValue('--ds-wallpaper-tint')";
+  const beforePick = await evaluate(tint);
+  const beforeAnalysis = await evaluate(active + ".metrics.analysisRuns");
+  await evaluate(firstChip + ".click()");
+  assert.deepEqual(await readControlAction(session, 610),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: 0xc46a2a } });
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => resolve(true)))");
+  assert.notEqual(await evaluate(tint), beforePick, "A pick previews before the setting is acknowledged");
+  assert.equal(await evaluate(firstChip + ".getAttribute('aria-pressed')"), "true");
+  await updateControls(session, { ...lookA, accentColor: "#C46A2A" }, true, null, 610);
+  await evaluate(firstChip + ".click()");
+  assert.deepEqual(await readControlAction(session, 611),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
+  await updateControls(session, { ...lookA, accentColor: null, paletteMode: 1 }, true, null, 611);
+  const customInput = colorRow + ".querySelector('.hex-edit input')";
+  const sendHex = value => evaluate(customInput + ".value=" + JSON.stringify(value) + ";" +
+    customInput + ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter', bubbles:true}))");
+  await evaluate(colorRow + ".querySelector('.sample').click()");
+  await sendHex("#xyz");
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await sendHex("01a0b9");
+  assert.deepEqual(await readControlAction(session, 612),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: 0x01a0b9 } });
+  await updateControls(session, { ...lookA, accentColor: "#01A0B9", paletteMode: 0 }, true, null, 612);
+  assert.equal(await evaluate(colorRow + ".querySelector('.sample').textContent"), "#01A0B9");
+  assert.equal(await evaluate(active + ".metrics.analysisRuns"), beforeAnalysis, "Color edits reuse the original artwork readback");
+  await evaluate(colorRow + ".querySelector('.sample').click()");
+  await updateControls(session, lookB);
+  await sendHex("FF0011");
+  assert.deepEqual(await readControlAction(session), { action: null }, "A stale draft cannot color the next wallpaper");
+  await updateControls(session, { ...lookA, accentColor: null });
   await evaluate(reveal + ".value='24';" + reveal + ".dispatchEvent(new Event('input'))");
   assert.equal(await refreshWallpaperLook(session, swatch, currentRevision), false, "A file event cannot interrupt dragging");
   await updateControls(session, lookB);

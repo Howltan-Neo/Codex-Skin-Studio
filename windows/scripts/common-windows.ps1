@@ -1053,6 +1053,106 @@ function Get-DreamSkinCodexInstall {
   return $installs[0]
 }
 
+function Get-DreamSkinNotificationShortcutPath {
+  # Never change the host Start menu from a staged or isolated installation.
+  if ($env:LOCALAPPDATA -ine [Environment]::GetFolderPath('LocalApplicationData') -or
+      $env:APPDATA -ine [Environment]::GetFolderPath('ApplicationData')) { return }
+  $programs = [Environment]::GetFolderPath('Programs')
+  if ($programs -and $programs -match '^[A-Za-z]:\\') {
+    return [IO.Path]::Combine($programs, 'ChatGPT.lnk')
+  }
+}
+
+function Get-DreamSkinNotificationShortcutInfo {
+  param([string]$Path, [string]$StoreId)
+  $shell = $apps = $app = $folder = $item = $wsh = $link = $null
+  try {
+    $shell = New-Object -ComObject Shell.Application
+    $apps = $shell.NameSpace('shell:AppsFolder')
+    $app = $apps.ParseName($StoreId)
+    if (!$app -or $app.Path -cne $StoreId -or $app.Name -cne 'ChatGPT' -or
+        $app.ExtendedProperty('System.AppUserModel.ID') -cne $StoreId) { return }
+    $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
+    $item = $folder.ParseName([IO.Path]::GetFileName($Path))
+    if (!$item -or $item.Path -ine $Path) { return }
+    $wsh = New-Object -ComObject WScript.Shell
+    $link = $wsh.CreateShortcut($Path)
+    return @{
+      Id = $item.ExtendedProperty('System.AppUserModel.ID')
+      Target = $link.TargetPath
+      Directory = $link.WorkingDirectory
+      Arguments = $link.Arguments
+      Description = $link.Description
+      Icon = $link.IconLocation
+      Hotkey = $link.Hotkey
+      Style = $link.WindowStyle
+    }
+  } finally {
+    foreach ($obj in @($link, $wsh, $item, $folder, $app, $apps, $shell)) {
+      if ($null -ne $obj) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($obj) }
+    }
+  }
+}
+
+function Send-DreamSkinShortcutChange {
+  param([string]$Path)
+  if (!('CodexDreamSkin.StartMenu' -as [type])) {
+    Initialize-DreamSkinProcessTemp
+    Add-Type -Namespace CodexDreamSkin -Name StartMenu -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern void SHChangeNotify(int eventId, uint flags, string path, System.IntPtr extra);
+"@
+  }
+  [CodexDreamSkin.StartMenu]::SHChangeNotify(0x2000, 0x2005, $Path, [IntPtr]::Zero)
+  [CodexDreamSkin.StartMenu]::SHChangeNotify(0x1000, 0x2005, [IO.Path]::GetDirectoryName($Path), [IntPtr]::Zero)
+}
+
+function Sync-DreamSkinNotificationShortcut {
+  param([hashtable]$Cache = @{})
+  # Desktop notifications can recreate a Win32 link alongside the registered
+  # Store entry. Preserve the link (including its notification identity) intact.
+  try {
+    $path = Get-DreamSkinNotificationShortcutPath
+    if (!$path) { return }
+    $file = [IO.FileInfo]::new($path)
+    $skip = [IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::ReadOnly
+    if (!$file.Exists -or ($file.Attributes -band $skip) -or $file.Length -lt 76 -or $file.Length -gt 65536) {
+      $Cache.Clear()
+      return
+    }
+    $stamp = "$($file.LastWriteTimeUtc.Ticks)/$($file.Length)"
+    if ($Cache.ContainsKey('Stamp') -and $Cache.Stamp -eq $stamp -and $Cache.Retry -gt [datetime]::UtcNow) { return }
+    $Cache.Stamp = $stamp
+    $Cache.Retry = [datetime]::UtcNow.AddMinutes(1)
+    Assert-DreamSkinNoReparseComponents -Path $path
+    $registered = @(Get-DreamSkinRegisteredCodexInstalls)
+    if ($registered.Count -ne 1 -or $registered[0].AppUserModelId -cne 'OpenAI.Codex_2p2nqsd0c76g0!App') { return }
+    $codex = $registered[0]
+    Assert-DreamSkinCodexDirectLaunchTarget -Codex $codex
+    $stream = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+    try {
+      $file.Refresh()
+      if (($file.Attributes -band $skip) -or $stamp -ne "$($file.LastWriteTimeUtc.Ticks)/$($stream.Length)" -or
+          (Get-Item -LiteralPath $path -Force).LinkType) { return }
+      $info = Get-DreamSkinNotificationShortcutInfo -Path $path -StoreId $codex.AppUserModelId
+      if (!$info -or !$info.Id) { return }
+      if ($info.Id -cne 'com.openai.codex' -or $info.Target -ine $codex.Executable -or
+          $info.Directory -ine [IO.Path]::GetDirectoryName($codex.Executable) -or
+          $info.Arguments -cne '' -or $info.Hotkey -cne '' -or $info.Description -cne 'ChatGPT' -or
+          $info.Icon -cne ',0' -or $info.Style -ne 1) {
+        $Cache.Retry = [datetime]::MaxValue
+        return
+      }
+      [IO.File]::SetAttributes($path, ($file.Attributes -bor [IO.FileAttributes]::Hidden))
+      $Cache.Clear()
+    } finally { $stream.Dispose() }
+    Send-DreamSkinShortcutChange -Path $path
+  } catch {
+    # A busy shell, unavailable AppX provider or in-progress update is nonfatal.
+    Write-Verbose 'Start menu shortcut reconciliation deferred.'
+  }
+}
+
 function Get-DreamSkinInstalledCodexUpdate {
   param([AllowNull()][object]$State, [AllowEmptyCollection()][object[]]$Installs)
   $running = $null

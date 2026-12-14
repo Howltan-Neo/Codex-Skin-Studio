@@ -284,12 +284,43 @@
       .setting:focus-within { background: var(--field); }
       .setting-caption { display: inline-flex; gap: .3em; min-width: 0; align-items: center; }
       .setting-caption label { min-width: 0; overflow-wrap: anywhere; }
-      .look-color { display: flex; align-items: center; gap: .55em; flex-wrap: wrap; }
-      .look-color .sample { display: inline-flex; align-items: center; gap: .45em;
+      .setting.look-color { display: flex; align-items: center; gap: .45em .7em; flex-wrap: wrap; }
+      .look-color > span:first-child { margin-inline-end: auto; }
+      .look-color [aria-disabled=true] { opacity: .5; cursor: default; }
+      .look-color .hex-edit .item { margin: 0; min-height: 0; }
+      .look-color .hex-edit .item:last-child { width: 1.9em; padding: .2em; }
+      .surface:not([data-studio-docked]) .look-swatches {
+        order: 1; flex-basis: 100%; justify-content: space-evenly;
+      }
+      @container workspace (max-width: 34em) {
+        .look-color:has(.hex-edit:not([hidden])) .look-swatches { order: 1; flex-basis: 100%; justify-content: space-evenly; }
+      }
+      @container workspace (max-width: 31em) {
+        .look-swatches { order: 1; flex-basis: 100%; justify-content: space-evenly; }
+      }
+      .look-swatches { display: flex; gap: .14em; flex-wrap: wrap; }
+      .look-swatch { position: relative; width: 2em; height: 2.2em; border-radius: .5em; }
+      .look-swatch::before { content: ""; position: absolute; inset: .34em .24em; border-radius: 50%;
+        background: var(--chip); box-shadow: inset 0 0 0 1px #80808038;
+        transition: transform .12s var(--curve); }
+      .look-swatch:hover::before { transform: scale(1.11); }
+      .look-swatch:active::before { transform: scale(.93); }
+      .look-swatch[aria-pressed=true]::before { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+      .look-swatch[aria-pressed=true]::after { content: ""; position: absolute;
+        left: 41%; top: 30%; width: .29em; height: .58em; transform: rotate(45deg);
+        border: solid var(--tick); border-width: 0 2px 2px 0; }
+      .look-color .hex-edit { display: flex; gap: .25em; align-items: center; }
+      .look-color .hex-edit input { width: 7.4em; text-align: center; font-size: .93em; }
+      .look-color .hex-edit input[aria-invalid=true] { border-color: var(--error, #d44); }
+      .look-color .hex-edit button { color: var(--accent); padding: .4em; border-radius: .45em; }
+      .look-color .hex-edit button:hover { background: var(--wash); }
+      .look-color .sample { display: inline-flex; align-items: center; gap: .45em; border-radius: .5em;
+        padding: .5em .55em; background: var(--field); min-width: 7.3em; justify-content: center;
         font-size: .92em; color: var(--muted); font-variant-numeric: tabular-nums; }
       .look-color .sample::before { content: ""; width: 1em; height: 1em; border-radius: 50%;
         background: var(--sample); box-shadow: inset 0 0 0 1px var(--line); }
-      .surface .look-color .item { padding: .35em .55em; margin-inline-start: auto;
+      .look-color .sample:hover { background: var(--wash); color: var(--accent); }
+      .surface .look-color .item { padding: .35em .55em;
         background: var(--field); color: var(--accent); font-size: .9em; white-space: nowrap; }
       .look-color[hidden] { display: none; }
       .surface .setting .item[data-reset] {
@@ -1196,11 +1227,80 @@
     colorRow.hidden = true;
     const colorCaption = document.createElement("span");
     colorCaption.textContent = "此壁纸主题色";
-    const colorChip = document.createElement("span");
-    colorChip.className = "sample";
     colorRow.appendChild(colorCaption);
-    colorRow.appendChild(colorChip);
-    const resetAccent = button(colorRow, "恢复自动", () => void run({ kind: "accent-color", value: -1 }), "reset");
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "look-swatches";
+    swatchRow.setAttribute("role", "group");
+    swatchRow.setAttribute("aria-label", "壁纸色板");
+    colorRow.appendChild(swatchRow);
+    const hexPattern = /^#[0-9A-F]{6}$/i;
+    let editingColor = null;
+    function chooseAccent(hex) {
+      if (hex !== null && !hexPattern.test(hex)) return;
+      closeHex();
+      void run({ kind: "accent-color", value: hex === null ? -1 : parseInt(hex.slice(1), 16) });
+    }
+    const swatchButtons = Array.from({ length: 5 }, () => {
+      const chip = button(swatchRow, "", () => {
+        if (!chip.hidden) chooseAccent(chip.getAttribute("aria-pressed") === "true" ? null : chip.value);
+      });
+      chip.className = "look-swatch";
+      chip.hidden = true;
+      return chip;
+    });
+    const colorChip = button(colorRow, "自定义", () => {
+      editingColor = state.wallpaperIdentity;
+      colorChip.hidden = true;
+      hexEdit.hidden = false;
+      hexInput.value = hexPattern.test(colorChip.textContent) ? colorChip.textContent : "";
+      hexInput.setAttribute("aria-invalid", "false");
+      hexInput.focus();
+      hexInput.select();
+    });
+    colorChip.className = "sample";
+    colorChip.title = "自定义主题色 · 输入六位十六进制色值";
+    const hexEdit = document.createElement("div");
+    hexEdit.className = "hex-edit";
+    hexEdit.hidden = true;
+    colorRow.appendChild(hexEdit);
+    const hexInput = document.createElement("input");
+    hexInput.type = "text";
+    hexInput.autocomplete = "off";
+    hexInput.spellcheck = false;
+    hexInput.placeholder = "#RRGGBB";
+    hexInput.setAttribute("aria-label", "自定义主题色，输入六位十六进制色值");
+    hexEdit.appendChild(hexInput);
+    function closeHex() {
+      editingColor = null;
+      hexEdit.hidden = true;
+      colorChip.hidden = false;
+    }
+    function commitHex() {
+      if (!editingColor || editingColor !== state.wallpaperIdentity) return closeHex();
+      const hex = "#" + hexInput.value.trim().replace(/^#/, "").toUpperCase();
+      if (!hexPattern.test(hex)) {
+        hexInput.setAttribute("aria-invalid", "true");
+        hexInput.focus();
+        hexInput.select();
+        return;
+      }
+      chooseAccent(hex);
+      colorChip.focus({ preventScroll: true });
+    }
+    hexInput.addEventListener("input", () => hexInput.setAttribute("aria-invalid", "false"));
+    hexInput.addEventListener("keydown", event => {
+      if (event.isComposing || !["Escape", "Enter"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Enter") commitHex();
+      else { closeHex(); colorChip.focus({ preventScroll: true }); }
+    });
+    button(hexEdit, "应用", commitHex);
+    button(hexEdit, "取消", closeHex, "close", true);
+    const resetAccent = button(colorRow, "恢复自动", () => {
+      if (resetAccent.getAttribute("aria-disabled") !== "true") chooseAccent(null);
+    }, "reset", true);
+    resetAccent.title = "恢复这张壁纸的自动配色";
     resetAccent.setAttribute("aria-label", "恢复这张壁纸的自动配色");
     panel.appendChild(colorRow);
     const scaling = setting("外观弹窗缩放", "set-panel-scale", {
@@ -1896,8 +1996,8 @@
       const groupResets = [];
       const quickGlass = [glass, blur, gloss, glassSidebar, glassTitlebar];
       editor.className = "studio-controls-group glass-editor";
-      look.appendChild(editor);
       group(look, "主题与界面", [palette, { control: colorChip }, transparency, scaling], "palette").setAttribute("data-wide", "");
+      look.appendChild(editor);
       const material = group(look, "此壁纸的默认玻璃", quickGlass, "stack");
       material.setAttribute("data-wide", "");
       addReset(material, "此壁纸的默认玻璃", quickGlass, "reset-glass");
@@ -2922,6 +3022,8 @@
 
     let floatingWorkspace = false;
     function setView(view) {
+      if (view === "closed") closeHex();
+      else refreshColor();
       if (livePreviews.size) {
         for (const control of panel.querySelectorAll?.('input[type="range"]') ?? []) control.editing = false;
         livePreviews.clear();
@@ -2967,13 +3069,37 @@
     }
 
     function paintAccent(actions) {
-      const custom = actions.includes("accent-color") && /^#[0-9a-f]{6}$/i.test(state.accentColor) &&
-        !pendingSettings.has("accent-color") && (pendingSettings.get("palette-mode")?.value ?? state.paletteMode) !== 1;
-      colorRow.hidden = !custom;
-      if (custom && colorChip.textContent !== state.accentColor) {
-        colorChip.textContent = state.accentColor;
-        colorChip.style.setProperty("--sample", state.accentColor);
-      }
+      colorRow.hidden = !actions.includes("accent-color") || !state.wallpaperIdentity;
+      if (editingColor && (colorRow.hidden || state.wallpaperIdentity !== editingColor)) closeHex();
+      if (colorRow.hidden) return;
+      const pending = pendingSettings.get("accent-color")?.value;
+      const mode = pendingSettings.get("palette-mode")?.value ?? state.paletteMode;
+      const selected = pending >= 0 ? "#" + pending.toString(16).toUpperCase().padStart(6, "0") :
+        pending == null && mode !== 1 && hexPattern.test(state.accentColor) ? state.accentColor.toUpperCase() : null;
+      const colors = Array.isArray(state.swatches) ? state.swatches.slice(0, 5).filter(c => hexPattern.test(c)) : [];
+      swatchRow.hidden = colors.length === 0;
+      swatchButtons.forEach((chip, i) => {
+        const hex = colors[i];
+        chip.hidden = !hex;
+        if (!hex) return;
+        const picked = selected === hex;
+        if (chip.value === hex && chip.getAttribute("aria-pressed") === String(picked)) return;
+        if (chip.value !== hex) {
+          chip.value = hex;
+          chip.style.setProperty("--chip", hex);
+          const n = parseInt(hex.slice(1), 16);
+          chip.style.setProperty("--tick", (n >> 16) * 3 + ((n >> 8) & 255) * 6 + (n & 255) > 1480 ? "#111" : "#fff");
+        }
+        chip.setAttribute("aria-pressed", String(picked));
+        chip.title = hex + (picked ? " · 再次点击恢复自动配色" : " · 设为此壁纸的主题色");
+        chip.setAttribute("aria-label", chip.title);
+      });
+      const label = selected ?? "自定义";
+      if (colorChip.textContent !== label) colorChip.textContent = label;
+      colorChip.style.setProperty("--sample", selected ?? "conic-gradient(#fa8b88,#efce67,#67bf99,#7496f0,#bd83d9,#fa8b88)");
+      colorChip.setAttribute("aria-label", selected ? "编辑主题色 " + selected : "自定义主题色");
+      resetAccent.setAttribute("aria-disabled", String(!selected));
+      resetAccent.tabIndex = selected ? 0 : -1;
     }
 
     // A native swatch does not move the titlebar or change the control set.
@@ -3116,6 +3242,10 @@
         positionSurface();
       }
     }) : null;
+    const artObserver = document.defaultView?.MutationObserver ? new document.defaultView.MutationObserver(() => {
+      if (!panel.hidden) refreshColor();
+    }) : null;
+    artObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-dream-art-ready"] });
     for (const element of [host, menu, panel]) observer?.observe(element);
     if (before) anchor.insertBefore(host, before);
     else anchor.appendChild(host);
@@ -3138,6 +3268,7 @@
         if (positionFrame !== null) ownerWindow?.cancelAnimationFrame(positionFrame);
         observer?.disconnect();
         zoomObserver?.disconnect();
+        artObserver?.disconnect();
         updateNotice.destroy();
         root.removeEventListener("keydown", onKeyDown);
         dismissToolbarHint?.();

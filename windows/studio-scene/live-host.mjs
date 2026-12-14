@@ -133,11 +133,12 @@ async function publish(request, response, isPoster) {
       const packet = JSON.parse(body.toString("utf8"));
       if (first || !validPacket(packet)) { response.writeHead(400).end(); return; }
       const next = sequence + 1;
-      if (packet.frames.some(([key]) => key === 1)) keyPacket = next;
+      const reference = packet.frames.some(([key]) => key === 1) ? next : keyPacket;
       await replace("packet-incoming.json", `packet-${next % 32}.json`, JSON.stringify({
         n: next, config: packet.config, frames: packet.frames,
       }));
-      await replace("packet-index-incoming.json", "packet-index.json", JSON.stringify({ n: next, keyPacket }));
+      await replace("packet-index-incoming.json", "packet-index.json", JSON.stringify({ n: next, keyPacket: reference }));
+      keyPacket = reference;
       sequence = next;
       lastTimestamp = packet.frames.at(-1)[1];
     }
@@ -149,7 +150,17 @@ async function publish(request, response, isPoster) {
 async function replace(tempName, name, contents) {
   const temporary = path.join(output, tempName);
   await writeFile(temporary, contents);
-  await rename(temporary, path.join(output, name));
+  const destination = path.join(output, name);
+  // A Windows reader can briefly prevent replacing the packet or its index.
+  // Keep the old file readable and retry only the atomic rename, within one
+  // packet interval. A lost delta would otherwise force a new keyframe.
+  for (let wait = 1; ; wait *= 2) {
+    try { await rename(temporary, destination); return; }
+    catch (error) {
+      if (wait > 16 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
 }
 
 function isBase64(value, limit) {
@@ -200,9 +211,14 @@ const server = createServer(async (request, response) => {
       lastContact = Date.now();
       const status = await lstat(activity).catch(() => null);
       const age = Date.now() - (status?.mtimeMs ?? 0);
-      if (status?.isFile() && status.size <= 2 && age >= -1000 && age < 2800) {
-        const fps = await readFile(activity, "utf8").catch(() => "");
-        response.writeHead(204, { "X-Studio-Fps": ["15", "30", "60"].includes(fps) ? fps : "60" }).end();
+      if (status?.isFile() && status.size <= 19 && age >= -1000 && age < 2800) {
+        const heartbeat = await readFile(activity, "utf8").catch(() => "");
+        const fields = /^(15|30|60)(?::([1-9]\d{0,15}))?$/.exec(heartbeat);
+        const after = Number(fields?.[2]);
+        // A heartbeat can be observed more than once. Ignore the request
+        // once the requested random access point is in the ring.
+        const refresh = Number.isSafeInteger(after) && after >= keyPacket && after <= sequence;
+        response.writeHead(204, { "X-Studio-Fps": fields?.[1] ?? "60", "X-Studio-Key": refresh ? "1" : "0" }).end();
       } else response.writeHead(202).end();
       return;
     }

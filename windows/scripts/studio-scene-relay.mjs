@@ -25,6 +25,9 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
   const retryAfter = new WeakMap();
   const encoded = new WeakMap();
   const sending = new WeakSet();
+  const observed = new WeakMap();
+  let refreshAfter = 0;
+  let lastRefresh = -Infinity;
   let activeSessions = [];
   let activeTicket;
   let observedRevision;
@@ -59,28 +62,56 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
           activityCheck = 0;
           checkingActivity = null;
           activeSessions = [];
+          refreshAfter = 0;
+          lastRefresh = -Infinity;
           activeTicket = ticket.id;
         }
         const { id: ticketId, directory } = ticket;
         const revision = JSON.stringify(payload.revision);
+        const heartbeat = () => {
+          const rate = [15, 30, 60].includes(sceneFps) ? sceneFps : 60;
+          return fs.writeFile(path.join(directory, "playing"), refreshAfter ? rate + ":" + refreshAfter : String(rate)).catch(() => {});
+        };
         if (now >= activityCheck && !checkingActivity) {
           activityCheck = now + (switching && !activeSessions.length ? 70 : 550);
           const check = Promise.all(sessions.map(session => session.evaluate(
             `window.__CODEX_DREAM_SKIN_STATE__?.revision === ${revision} &&
-              typeof VideoDecoder === "function" && window.__CODEX_DREAM_SKIN_STATE__.isStudioSceneActive?.()`
+              typeof VideoDecoder === "function" && window.__CODEX_DREAM_SKIN_STATE__.isStudioSceneActive?.() &&
+              (window.__CODEX_DREAM_SKIN_STATE__.getStudioSceneStats?.()?.batch ?? 0)`
           ).catch(() => false))).then(async (visible) => {
             if (isStopping() || activeTicket !== ticketId) return;
-            activeSessions = sessions.filter((_, idx) => visible[idx]);
-            if (activeSessions.length) await fs.writeFile(path.join(directory, "playing"),
-              [15, 30, 60].includes(sceneFps) ? String(sceneFps) : "60").catch(() => {});
+            activeSessions = sessions.filter((session, idx) => {
+              const batch = visible[idx];
+              if (batch !== true && !(Number.isSafeInteger(batch) && batch >= 0)) {
+                encoded.delete(session);
+                observed.delete(session);
+                return false;
+              }
+              // A worker can reset after accepting a packet, or a window
+              // can hide and resume between two visibility checks. A stalled
+              // decoder then needs a new reference, not more delta frames.
+              const sent = encoded.get(session);
+              if (Number.isSafeInteger(batch) && sent?.id === ticketId && sent.n > batch && observed.get(session) === batch) {
+                encoded.delete(session);
+              }
+              observed.set(session, batch);
+              return true;
+            });
+            if (activeSessions.length) await heartbeat();
           }).finally(() => { if (checkingActivity === check) checkingActivity = null; });
           checkingActivity = check;
+        }
+        // Hidden windows need visibility checks, not file reads at playback rate.
+        if (!activeSessions.length && !switching && !checkingActivity) {
+          await delay(Math.min(120, Math.max(22, activityCheck - now)));
+          continue;
         }
         const index = await readPacketFile(directory, "packet-index.json", 128);
         if (Number.isSafeInteger(index?.n) && index.n > 0) {
           const targets = activeSessions.filter((session) => sessions.includes(session));
           const keyPacket = Number.isSafeInteger(index.keyPacket) && index.keyPacket > 0 &&
             index.keyPacket <= index.n ? index.keyPacket : index.n - 2;
+          if (keyPacket > refreshAfter) refreshAfter = 0;
           const packets = new Map();
           const readPacket = (n) => {
             if (!packets.has(n)) packets.set(n, readPacketFile(directory, `packet-${n % 32}.json`, 2_500_100));
@@ -90,6 +121,17 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
             if (sending.has(session)) continue;
             const previous = encoded.get(session);
             const next = previous?.id === ticketId && previous.revision === revision ? previous.n + 1 : keyPacket;
+            // Joining mid-stream or falling beyond our short catch-up window:
+            // ask for one fresh reference on the existing activity channel.
+            // Coalesce requests across windows and bound retries on failure.
+            if (index.n - Math.max(next, keyPacket) > 5) {
+              if (!refreshAfter && now - lastRefresh >= 900) {
+                refreshAfter = index.n;
+                lastRefresh = now;
+                await heartbeat();
+              }
+              continue;
+            }
             // Catch up from a newer keyframe after a blocked renderer, but
             // retain the intervening packets during normal, short delays.
             const start = Math.max(1, index.n - 5, index.n - next >= 3 ? Math.max(next, keyPacket) : next);
@@ -99,7 +141,7 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
               for (let n = start; n <= index.n && !isStopping() && activeTicket === ticketId; n++) {
                 const packet = await readPacket(n);
                 if (isStopping() || activeTicket !== ticketId) break;
-                if (packet?.n !== n || !packet.config || !Array.isArray(packet.frames)) continue;
+                if (packet?.n !== n || !packet.config || !Array.isArray(packet.frames)) break;
                 const input = JSON.stringify([ticketId, n, packet.config, packet.frames]);
                 const expression = `window.__CODEX_DREAM_SKIN_STATE__?.revision === ${revision} &&
                   window.__CODEX_DREAM_SKIN_STATE__.setStudioScenePacket?.(...${input})`;

@@ -18,7 +18,7 @@ jobs:
       - run: ./windows/tests/installer-static.tests.ps1
       - run: node windows/tests/studio-appearance.browser.test.mjs
 
-      - run: node --test windows/tests/studio-installed-update.test.mjs windows/tests/studio-regions.test.mjs windows/tests/studio-first-frame.test.mjs windows/tests/payload-template-integrity.test.mjs macos/tests/release-workflow.test.mjs
+      - run: node --test windows/tests/studio-installed-update.test.mjs windows/tests/studio-regions.test.mjs windows/tests/studio-first-frame.test.mjs windows/tests/payload-template-integrity.test.mjs windows/tests/windows-release-workflow.test.mjs
       - name: Check Windows host identity and update handoff
         shell: powershell
         run: |

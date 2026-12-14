@@ -1,5 +1,13 @@
 # Windows Changelog
 
+## 2.1.0
+
+[中文](../docs/releases/v2.1.0.md) · [English](../docs/releases/v2.1.0-en.md)
+
+- Codex 壁纸工作区支持直接选择壁纸色板、自定义六位色值和恢复自动配色，并按壁纸保存。
+- 调整实时场景的帧节奏，在播放需要恢复时请求关键帧；发布帧遇到短暂文件占用时重试。
+- 安装后及受管会话中，隐藏身份核验通过的重复 ChatGPT 通知快捷方式，保留快捷方式和通知身份。
+
 ## 2.0.4
 
 [中文](../docs/releases/v2.0.4.md) · [English](../docs/releases/v2.0.4-en.md)

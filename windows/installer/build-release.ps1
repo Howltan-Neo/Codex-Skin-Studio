@@ -20,8 +20,6 @@ $manifestPath = Join-Path $installerRoot 'node-runtime.json'
 $definitionPath = Join-Path $installerRoot 'codex-dream-skin.iss'
 $bootstrapPath = Join-Path $installerRoot 'setup-bootstrap.ps1'
 $versionPath = Join-Path $windowsRoot 'VERSION'
-$macosVersionPath = Join-Path (Join-Path $repositoryRoot 'macos') 'VERSION'
-$macosPackagePath = Join-Path (Join-Path $repositoryRoot 'macos') 'package.json'
 $licensePath = Join-Path (Join-Path $repositoryRoot 'macos') 'LICENSE'
 $noticePath = Join-Path (Join-Path $repositoryRoot 'macos') 'NOTICE.md'
 $sceneNoticePath = Join-Path $windowsRoot 'studio-scene\licenses\SCENE-SOURCE-NOTICE.txt'
@@ -144,10 +142,16 @@ $version = (Read-ReleaseTextFile -Path $versionPath).Trim()
 if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
   throw "windows/VERSION must contain a three-part semantic version: $version"
 }
-$macosVersion = (Read-ReleaseTextFile -Path $macosVersionPath).Trim()
-$macosPackage = (Read-ReleaseTextFile -Path $macosPackagePath) | ConvertFrom-Json
-if ($macosVersion -cne $version -or "$($macosPackage.version)" -cne $version) {
-  throw "Release versions differ: windows=$version macOS=$macosVersion package=$($macosPackage.version)"
+$injector = Read-ReleaseTextFile -Path (Join-Path $windowsRoot 'scripts\injector.mjs')
+$managerRoot = Join-Path $windowsRoot 'app\CodexDreamSkin.Manager'
+$project = [xml](Read-ReleaseTextFile -Path (Join-Path $managerRoot 'CodexDreamSkin.Manager.csproj'))
+$appManifest = [xml](Read-ReleaseTextFile -Path (Join-Path $managerRoot 'app.manifest'))
+$versions = [regex]::Matches($injector, '(?m)^const SKIN_VERSION = "([^"]+)";\r?$')
+$managerVersions = @($project.SelectNodes('/Project/PropertyGroup/Version'))
+if ($versions.Count -ne 1 -or $versions[0].Groups[1].Value -cne $version -or
+    $managerVersions.Count -ne 1 -or $managerVersions[0].InnerText -cne $version -or
+    $appManifest.assembly.assemblyIdentity.version -cne "$version.0") {
+  throw "Release versions differ: check Windows VERSION, injector, manager project and application manifest."
 }
 
 $manifest = (Read-ReleaseTextFile -Path $manifestPath) | ConvertFrom-Json

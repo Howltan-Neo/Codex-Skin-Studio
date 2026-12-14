@@ -2,9 +2,9 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [macos/VERSION, windows/VERSION]
+    paths: [windows/VERSION]
   pull_request:
-    paths: [macos/VERSION, windows/VERSION]
+    paths: [windows/VERSION]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,22 +46,17 @@ jobs:
         run: |
           set -euo pipefail
           event_sha="$(git rev-parse HEAD)"
-          version="$(tr -d '[:space:]' < macos/VERSION)"
-          windows_version="$(tr -d '[:space:]' < windows/VERSION)"
-          package_version="$(node -p "JSON.parse(require('fs').readFileSync('macos/package.json', 'utf8')).version")"
-          common_version="$(sed -n 's/^SKIN_VERSION=\"\([^\"]*\)\"$/\1/p' macos/scripts/common-macos.sh)"
-          macos_injector_version="$(sed -n 's/^const SKIN_VERSION = \"\([^\"]*\)\";$/\1/p' macos/scripts/injector.mjs)"
-          windows_injector_version="$(sed -n 's/^const SKIN_VERSION = \"\([^\"]*\)\";$/\1/p' windows/scripts/injector.mjs)"
-          for value in "$version" "$windows_version" "$package_version" "$common_version" "$macos_injector_version" "$windows_injector_version"; do
-            [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-              echo "A platform version is not semantic: $value" >&2
-              exit 1
-            }
-          done
-          if [[ "$windows_version" != "$version" || "$package_version" != "$version" ||
-                "$common_version" != "$version" || "$macos_injector_version" != "$version" ||
-                "$windows_injector_version" != "$version" ]]; then
-            echo "The six release version sources do not match." >&2
+          version="$(tr -d '[:space:]' < windows/VERSION)"
+          injector_version="$(sed -n 's/^const SKIN_VERSION = "\([^"]*\)";$/\1/p' windows/scripts/injector.mjs)"
+          project_version="$(sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' windows/app/CodexDreamSkin.Manager/CodexDreamSkin.Manager.csproj)"
+          manifest_version="$(sed -n 's/.*assemblyIdentity version="\([^"]*\)".*/\1/p' windows/app/CodexDreamSkin.Manager/app.manifest)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Windows version is not semantic: $version" >&2
+            exit 1
+          }
+          if [[ "$injector_version" != "$version" || "$project_version" != "$version" ||
+                "$manifest_version" != "$version.0" ]]; then
+            echo "The four Windows release version sources do not match." >&2
             exit 1
           fi
 
@@ -74,7 +69,7 @@ jobs:
               echo "A main push without a predecessor cannot publish." >&2
               exit 1
             }
-            previous_version="$(git show "$BEFORE_SHA:macos/VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
+            previous_version="$(git show "$BEFORE_SHA:windows/VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
             if [[ "$previous_version" == "$version" ]]; then
               version_unchanged="true"
             else
@@ -106,7 +101,6 @@ jobs:
             if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
               test "$GITHUB_REF" = refs/heads/main
               git diff --name-only HEAD^ HEAD | grep -Fx 'windows/VERSION'
-              git diff --name-only HEAD^ HEAD | grep -Fx 'macos/VERSION'
             fi
             if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
               test "$(git rev-parse "refs/tags/$tag")" = "$event_sha"
@@ -133,52 +127,6 @@ jobs:
     if: needs.guard.outputs.should_release == 'true'
     uses: ./.github/workflows/ci.yml
 
-  build-macos:
-    name: Build macOS DMG
-    needs: guard
-    if: needs.guard.outputs.should_release == 'true'
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - name: Check out source
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          ref: ${{ needs.guard.outputs.release_sha }}
-          persist-credentials: false
-
-      - name: Set up Node.js for macOS regressions
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-
-      - name: Build unsigned DMG
-        shell: bash
-        env:
-          VERSION: ${{ needs.guard.outputs.version }}
-        run: |
-          set -euo pipefail
-          NODE="$(command -v node)" \
-            CODEX_DREAM_SKIN_SKIP_SIGNED_RUNTIME_TESTS=1 \
-            CODEX_DREAM_SKIN_SKIP_DOCTOR=1 \
-            ./macos/tests/run-tests.sh
-          swift test --package-path macos/menubar-app
-          test -x macos/scripts/build-dmg.sh || chmod +x macos/scripts/build-dmg.sh
-          # The builder owns app assembly, engine staging, and ad-hoc signing.
-          # Release signing/notarization remains optional and is intentionally
-          # outside this unsigned public workflow.
-          ./macos/scripts/build-dmg.sh --skip-tests
-          artifact="macos/release/CodexDreamSkin-v${VERSION}.dmg"
-          test -s "$artifact"
-          hdiutil imageinfo "$artifact" >/dev/null
-
-      - name: Upload macOS artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-macos
-          if-no-files-found: error
-          path: macos/release/CodexDreamSkin-v${{ needs.guard.outputs.version }}.dmg
-          retention-days: 14
-
   package:
     needs: guard
     if: needs.guard.outputs.should_release == 'true'
@@ -199,7 +147,6 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: node windows/scripts/injector.mjs --check-payload
-      - run: node macos/scripts/injector.mjs --check-payload
       - run: dotnet run -c Release --project windows/theme-manager/Tests/DreamSkin.ThemeManager.Tests.csproj
       - run: dotnet run -c Release --project windows/theme-manager/NativeTests/DreamSkin.ThemeManager.NativeTests.csproj
       - name: Provision Microsoft media decoders on the disposable Windows Server runner
@@ -222,7 +169,7 @@ jobs:
               (Get-Content windows/VERSION -Raw).Trim() -cne $env:PRODUCT_VERSION) {
             throw 'The release checkout does not match the reviewed source.'
           }
-          node tools/sync-runtime-assets.mjs --check
+          node tools/sync-runtime-assets.mjs --check --windows-only
           if ($LASTEXITCODE) { throw 'Shared asset validation failed.' }
           node tools/build-theme-manager.mjs
           if ($LASTEXITCODE) { throw 'Theme manager build failed.' }
@@ -280,7 +227,7 @@ jobs:
 
   publish-release:
     name: Validate and publish GitHub Release
-    needs: [guard, regression, build-macos, install]
+    needs: [guard, regression, install]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.guard.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -306,12 +253,10 @@ jobs:
           RELEASE_SHA: ${{ needs.guard.outputs.release_sha }}
         run: |
           set -euo pipefail
-          test -s "dist/CodexDreamSkin-v${VERSION}.dmg"
           test -s "dist/CodexSkinStudio-Setup-v${VERSION}.exe"
           (
             cd dist
-            sha256sum "CodexDreamSkin-v${VERSION}.dmg" \
-              "CodexSkinStudio-Setup-v${VERSION}.exe" > SHA256SUMS.txt
+            sha256sum "CodexSkinStudio-Setup-v${VERSION}.exe" > SHA256SUMS.txt
           )
           test -s "docs/releases/v${VERSION}.md"
           test -s "docs/releases/v${VERSION}-en.md"
@@ -322,7 +267,6 @@ jobs:
 
           | 平台 / Platform | 安装包 / Package | 安装说明 / Guide |
           | --- | --- | --- |
-          | macOS · Apple Silicon / Intel | [CodexDreamSkin-v${VERSION}.dmg](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/CodexDreamSkin-v${VERSION}.dmg) | 将 App 拖到「应用程序」 / Drag the app to Applications |
           | Windows · x64 | [CodexSkinStudio-Setup-v${VERSION}.exe](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/CodexSkinStudio-Setup-v${VERSION}.exe) | [Windows](https://github.com/${GITHUB_REPOSITORY}/blob/v${VERSION}/docs/install-windows.md) |
 
           安装包目前未签名，首次打开请按对应平台的图形化安装说明操作。
@@ -356,7 +300,6 @@ jobs:
               exit 1
             }
             gh release upload "$TAG" --clobber \
-              dist/CodexDreamSkin-v${VERSION}.dmg \
               dist/CodexSkinStudio-Setup-v${VERSION}.exe \
               dist/SHA256SUMS.txt
             gh release edit "$TAG" --draft \
@@ -368,7 +311,6 @@ jobs:
               --draft \
               --title "Codex Skin Studio v${VERSION}" \
               --notes-file release-notes.md \
-              dist/CodexDreamSkin-v${VERSION}.dmg \
               dist/CodexSkinStudio-Setup-v${VERSION}.exe \
               dist/SHA256SUMS.txt
           fi
@@ -382,7 +324,6 @@ jobs:
             throw new Error("Draft release metadata is invalid before publication.");
           }
           const expected = [
-            "CodexDreamSkin-v" + process.env.VERSION + ".dmg",
             "CodexSkinStudio-Setup-v" + process.env.VERSION + ".exe",
             "SHA256SUMS.txt",
           ];
@@ -402,7 +343,6 @@ jobs:
           RELEASE_JSON="$final_json" VERSION="$VERSION" node <<'NODE'
           const release = JSON.parse(process.env.RELEASE_JSON);
           const expected = [
-            "CodexDreamSkin-v" + process.env.VERSION + ".dmg",
             "CodexSkinStudio-Setup-v" + process.env.VERSION + ".exe",
             "SHA256SUMS.txt",
           ];

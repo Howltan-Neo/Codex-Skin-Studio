@@ -155,6 +155,7 @@ try {
     Stop-InstalledStudioForMaintenance -AppDirectory $TargetDirectory
   }
   if ($PruneLegacyRuntime) {
+    Sync-DreamSkinNotificationShortcut
     Remove-StudioLegacyRuntimeCopies
     exit 0
   }
@@ -299,6 +300,7 @@ try {
     } else {
       Start-Process -FilePath $managerPath -ArgumentList '--minimized' | Out-Null
     }
+    Sync-DreamSkinNotificationShortcut
   }
 } catch {
   Show-DreamSkinBootstrapMessage -Message $_.Exception.Message -Kind Error
