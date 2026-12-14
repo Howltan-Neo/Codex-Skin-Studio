@@ -23,6 +23,8 @@
     <Compile Include="../CodexDreamSkin.Manager/GalleryLayout.cs" Link="GalleryLayout.cs" />
     <Compile Include="../CodexDreamSkin.Manager/InventoryLoadCoordinator.cs" Link="InventoryLoadCoordinator.cs" />
     <Compile Include="../CodexDreamSkin.Manager/ManagerLayout.cs" Link="ManagerLayout.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/StudioPreviewFeedback.cs" Link="StudioPreviewFeedback.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/CodexClientViewport.cs" Link="CodexClientViewport.cs" />
     <Compile Include="../CodexDreamSkin.Manager/MediaFoundationPreview.cs" Link="MediaFoundationPreview.cs" />
     <None Include="../../tests/fixtures/studio-color-bars.webm" Link="studio-color-bars.webm" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../CodexDreamSkin.Manager/Models.cs" Link="Models.cs" />

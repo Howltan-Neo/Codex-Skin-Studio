@@ -4,6 +4,31 @@ internal static class ManagerLayout
 {
   internal const int ExpandedRailWidth = 168;
 
+  internal readonly record struct PreviewRow(Rectangle Title, Rectangle Status, Rectangle Focus,
+    Rectangle Compare, Rectangle Motion, bool CompactCompare, bool CompactMotion);
+
+  internal static PreviewRow PreviewHeader(int width, int dpi, bool expanded,
+    bool focus, bool compare, bool motion)
+  {
+    int Px(int n) => Scale(n, dpi);
+    int h = Px(33), gap = Px(4), end = width;
+    int title = Px(expanded ? 91 : 50);
+    var zoom = focus ? new Rectangle(end -= h, 0, h, h) : Rectangle.Empty;
+    Rectangle Button(bool shown, bool icon)
+    {
+      if (!shown) return Rectangle.Empty;
+      int w = icon ? h : Px(90);
+      end -= w + gap * 2;
+      return new Rectangle(end + gap, gap / 2, w, h - gap);
+    }
+    bool smallCompare = end - title < Px(358);
+    var compareBox = Button(compare, smallCompare);
+    bool smallMotion = end - title < Px(196);
+    var motionBox = Button(motion, smallMotion);
+    return new(new Rectangle(0, 0, title, h), new Rectangle(title, 0, Math.Max(0, end - title), h),
+      zoom, compareBox, motionBox, smallCompare, smallMotion);
+  }
+
   internal static (Size Minimum, Size Initial) WindowSizes(Size workArea, int dpi) => (
     new Size(Math.Min(workArea.Width, Scale(500, dpi)), Math.Min(workArea.Height, Scale(420, dpi))),
     new Size(Math.Min(workArea.Width, Scale(1280, dpi)), Math.Min(workArea.Height, Scale(800, dpi))));

@@ -137,6 +137,7 @@ internal sealed class WallpaperRotation : IDisposable
   public bool Enabled => StandardEnabled || FavoriteEnabled;
   public string? CurrentWallpaperId => _current;
   public event Action<string>? StatusChanged;
+  internal event Action<SkinConnectionException>? ConnectionFailed;
   public event Action<WallpaperEngineGalleryItem>? WallpaperChanged;
   public event Action? ListsChanged;
 
@@ -568,6 +569,11 @@ internal sealed class WallpaperRotation : IDisposable
       SetCurrent(wallpaper);
       return wallpaper;
     }
+    catch (SkinConnectionException error)
+    {
+      if (!_disposed) ConnectionFailed?.Invoke(error);
+      throw;
+    }
     finally { EndSwitch(); }
   }
 
@@ -662,6 +668,14 @@ internal sealed class WallpaperRotation : IDisposable
           item = item with { ApplyMode = await _service.ApplyGalleryWallpaperAsync(item, token) };
           SetCurrent(item);
           return item;
+        }
+        // The client connection is common to every wallpaper. Trying all
+        // remaining items would enqueue the same failed launch repeatedly.
+        catch (SkinConnectionException error)
+        {
+          if (!_disposed && !automatic) ConnectionFailed?.Invoke(error);
+          if (!_disposed) StatusChanged?.Invoke("皮肤未连接");
+          return null;
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

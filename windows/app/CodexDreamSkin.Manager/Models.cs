@@ -147,6 +147,9 @@ internal sealed record DreamSkinStatus(
   string? ActiveThemeId = null)
 {
   internal CodexWindowIdentity? RestartTarget { get; init; }
+  internal CodexWindowIdentity? ReconnectTarget { get; init; }
+  internal string LaunchLabel => ReconnectTarget is not null ? "重新连接" :
+    RestartTarget is not null ? "重启并应用" : WatcherRunning ? "重新应用" : "启动 Codex";
   internal string? AppearanceIdentity => WallpaperAppearance.ValidIdentity(FramingIdentity)
     ? FramingIdentity : ActiveThemeId is { Length: > 0 and <= 80 } id ? WallpaperAppearance.ThemeIdentity(id) : null;
 

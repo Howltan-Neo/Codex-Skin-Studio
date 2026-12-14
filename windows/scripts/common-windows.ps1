@@ -218,6 +218,32 @@ function Test-DreamSkinPathEqual {
   }
 }
 
+function Initialize-DreamSkinProcessTemp {
+  # Explorer and packaged apps can pass the machine TEMP to a non-elevated
+  # PowerShell 5.1 child. CodeDom then creates a .cs file csc cannot reopen.
+  # Preserve working custom directories (including installer/test staging).
+  $machineTemp = Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp'
+  if (!(Test-DreamSkinPathEqual ([IO.Path]::GetTempPath()) $machineTemp)) { return }
+  $local = [Environment]::GetFolderPath('LocalApplicationData')
+  if (!$local) { throw 'Studio could not resolve the current user temporary directory.' }
+  $userTemp = Join-Path $local 'Temp'
+  if (!(Test-Path -LiteralPath $userTemp -PathType Container)) {
+    [void][IO.Directory]::CreateDirectory($userTemp)
+  }
+  $item = Get-Item -LiteralPath $userTemp -Force -ErrorAction Stop
+  if (!$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Studio requires a regular per-user temporary directory.'
+  }
+  $env:TMP = $userTemp
+  $env:TEMP = $userTemp
+}
+
+# Only the engine entry points opt in, never an interactive dot-source.
+if ($MyInvocation.ScriptName -and
+    (Test-DreamSkinPathEqual ([IO.Path]::GetDirectoryName($MyInvocation.ScriptName)) $PSScriptRoot)) {
+  Initialize-DreamSkinProcessTemp
+}
+
 function Resolve-DreamSkinConfigPaths {
   [CmdletBinding()]
   param(
@@ -2061,7 +2087,7 @@ function Get-DreamSkinVerifiedCdpIdentity {
   if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
   $browser = Get-DreamSkinCdpBrowserIdentity -Port $Port
   if ($null -eq $browser) { return $null }
-  $targets = Get-DreamSkinCdpTargets -Port $Port
+  $targets = @(Get-DreamSkinCdpTargets -Port $Port)
   if ($targets.Count -eq 0) { return $null }
   if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
   return [pscustomobject]@{
@@ -2408,6 +2434,71 @@ function Get-DreamSkinReplacementProcesses {
     }
   }
   return $matched
+}
+
+# A failed launch can leave an intact Studio window on screen before the
+# watcher and state.json have been committed. Never treat an arbitrary CDP
+# listener, a URL containing debug flags, or another profile as that window.
+function Test-DreamSkinReconnectCommand {
+  param([string]$Command, [string]$Executable, [int]$Port, [string]$Profile)
+  if (!$Command -or !$Executable -or !$Profile -or $Command.Length -gt 32768) { return $false }
+  $expected = ConvertTo-DreamSkinArgumentLine @(
+    $Executable, '--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$Port", "--user-data-dir=$Profile")
+  return $Command.TrimEnd() -imatch ('\A' + [regex]::Escape($expected) +
+    '(?: codex://threads/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?\z')
+}
+
+function Get-DreamSkinReconnectIdentity {
+  param([object]$Codex, [object]$PreviousState, [string]$StateRoot,
+        [int]$ProcessId, [long]$StartedTicks)
+  $profile = Join-Path $StateRoot 'cdp-profile'
+  if (!$PreviousState -or !$Codex -or !$Codex.RegisteredPackageVerified -or
+      !$PreviousState.managedCodexPid -or !$PreviousState.managedCodexStartedAt -or
+      !$PreviousState.browserId -or $PreviousState.codexPackageFullName -cne $Codex.PackageFullName -or
+      !(Test-DreamSkinPathEqual $profile $PreviousState.profilePath) -or
+      (Get-DreamSkinProcessStartedAt $PreviousState.managedCodexPid) -ceq $PreviousState.managedCodexStartedAt -or
+      ($PreviousState.injectorStartedAt -and
+        (Get-DreamSkinProcessStartedAt $PreviousState.injectorPid) -ceq $PreviousState.injectorStartedAt)) {
+    throw 'Studio reconnect requires an inactive recorded session and its registered package and profile.'
+  }
+  Assert-DreamSkinNoReparseComponents -Path $profile
+  Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
+  $port = [int]$PreviousState.port
+  Assert-DreamSkinPort -Port $port
+  $target = Get-Process -Id $ProcessId -ErrorAction Stop
+  try {
+    $null = $target.Handle
+    $created = $target.StartTime.ToUniversalTime()
+    $window = $target.MainWindowHandle
+    if ($target.HasExited -or $created.Ticks -ne $StartedTicks -or
+        $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+        !(Test-DreamSkinPathEqual $target.Path $Codex.Executable) -or
+        !(Test-DreamSkinOwnedMainWindow $ProcessId $window) -or (Test-DreamSkinExternalDebugger $target)) {
+      throw 'The requested Studio window could not be verified.'
+    }
+    $entry = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+    if (!$entry -or !$entry.CreationDate -or $entry.ProcessId -ne $ProcessId -or
+        $entry.SessionId -ne $target.SessionId -or
+        [Math]::Abs(($created - $entry.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1 -or
+        !(Test-DreamSkinPathEqual $entry.ExecutablePath $Codex.Executable) -or
+        !(Test-DreamSkinReconnectCommand $entry.CommandLine $Codex.Executable $port $profile)) {
+      throw 'The window was not started with the exact Studio profile and loopback arguments.'
+    }
+    for ($pass = 0; $pass -lt 2; $pass++) {
+      $listeners = @(Get-DreamSkinPortListeners -Port $port)
+      if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $ProcessId -or
+          $listeners[0].LocalAddress -cne '127.0.0.1' -or $target.HasExited) {
+        throw 'The Studio loopback listener changed.'
+      }
+      if (!$pass) { $identity = Get-DreamSkinVerifiedCdpIdentity -Port $port -Codex $Codex }
+    }
+    $target.Refresh()
+    if (!$identity -or !$identity.BrowserId -or $identity.TargetCount -lt 1 -or $target.HasExited -or
+        $target.MainWindowHandle -ne $window -or !(Test-DreamSkinOwnedMainWindow $ProcessId $window)) {
+      throw 'The Studio browser did not retain the verified window and page.'
+    }
+    return $identity
+  } finally { $target.Dispose() }
 }
 
 function Get-DreamSkinAuthorizedReplacement {

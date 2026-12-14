@@ -36,12 +36,13 @@ internal sealed partial class MainForm
   private void WireWorkbench()
   {
     _layoutSave.Tick += (_, _) => SaveLayout();
-    _messageExpiry.Tick += (_, _) => { _messageExpiry.Stop(); if (!_busy) _messageLabel.Visible = false; };
+    _messageExpiry.Tick += (_, _) => { _messageExpiry.Stop(); if (!_busy) DismissFeedback(); };
     _focusButton.Click += (_, _) => ToggleLargePreview();
     _toolTip.SetToolTip(_focusButton, "放大预览  F11");
     _rotation.ListsChanged += UpdateFavoriteAction;
     _rotation.ListsChanged += _libraryGrid.Invalidate;
     _rotation.WallpaperChanged += OnApplied;
+    _rotation.ConnectionFailed += OnGalleryConnectionFailed;
     _embeddedGallery!.InitializeView(_settings.GalleryDensity, _settings.ApplyOnClick, _settings.GalleryView);
     _embeddedGallery.CanFollow = () => (_wallpaperEngineButton.StudioSelected || _favoritesButton.StudioSelected) &&
       !_editingCrop && !_hasCropDraft && !_focusPreview;
