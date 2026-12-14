@@ -43,10 +43,10 @@ final class CoreTests: XCTestCase {
 
   func testSemanticVersionParsingAndComparison() throws {
     XCTAssertEqual(SemanticVersion("v1.3")?.description, "1.3.0")
-    XCTAssertEqual(SemanticVersion(" 2.0.3\n")?.description, "2.0.3")
+    XCTAssertEqual(SemanticVersion(" 2.0.4\n")?.description, "2.0.4")
     XCTAssertTrue(try XCTUnwrap(SemanticVersion("1.3.1")) > SemanticVersion("1.3.0")!)
     XCTAssertTrue(try XCTUnwrap(SemanticVersion("2.0.0")) > SemanticVersion("1.99.99")!)
-    XCTAssertTrue(try XCTUnwrap(SemanticVersion("2.0.3")) > SemanticVersion("2.0.2")!)
+    XCTAssertTrue(try XCTUnwrap(SemanticVersion("2.0.4")) > SemanticVersion("2.0.3")!)
     XCTAssertNil(SemanticVersion("1.3.0-beta"))
     XCTAssertNil(SemanticVersion("1..3"))
     XCTAssertNil(SemanticVersion("1.2.3.4"))

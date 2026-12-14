@@ -1,10 +1,10 @@
 # Codex Skin Studio 2.0.3 · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/SHA256SUMS.txt)
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.0.3 release notes](../releases/v2.0.3-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.0.4 release notes](../releases/v2.0.4-en.md).
 
 [Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 
@@ -146,4 +146,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. Unchanged views are from 2.0.2, including real blank Codex windows with stills from local scenes. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-[Download 2.0.3](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.3) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)
+[Download 2.0.4](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.4) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)

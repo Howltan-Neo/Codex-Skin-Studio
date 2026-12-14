@@ -1,5 +1,13 @@
 # Windows Changelog
 
+## 2.0.4
+
+[中文](../docs/releases/v2.0.4.md) · [English](../docs/releases/v2.0.4-en.md)
+
+- 修复 Windows 皮肤启动中断及 Studio 托盘重连后的实时场景恢复，保留暂停和焦点状态。
+- 通知点击返回已有皮肤窗口；改进预览反馈、断开连接时的轮播处理。
+- 改善项目创建控件、消息导航预览和空状态在壁纸配色下的可读性。
+
 ## 2.0.3
 
 [中文](../docs/releases/v2.0.3.md) · [English](../docs/releases/v2.0.3-en.md)

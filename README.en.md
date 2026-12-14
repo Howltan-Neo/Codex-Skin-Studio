@@ -11,17 +11,17 @@
 
 | Windows 10 / 11 · x64 | macOS 13+ · Apple Silicon / Intel |
 | :---: | :---: |
-| [**⬇ Download for Windows · EXE**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe) | [**⬇ Download for Mac · DMG**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg) |
-| <sub>CodexSkinStudio-Setup-v2.0.3.exe</sub> | <sub>CodexDreamSkin-v2.0.3.dmg</sub> |
+| [**⬇ Download for Windows · EXE**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe) | [**⬇ Download for Mac · DMG**](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) |
+| <sub>CodexSkinStudio-Setup-v2.0.4.exe</sub> | <sub>CodexDreamSkin-v2.0.4.dmg</sub> |
 | [Windows setup](#install) · [Install with an agent](#install-with-an-agent) | [Mac setup and menu bar](macos/README.md#english) |
 
-[2.0.3 release](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.3) · [SHA-256 for both downloads](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt) · [简体中文](README.md)
+[2.0.4 release](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.4) · [SHA-256 for both downloads](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/SHA256SUMS.txt) · [简体中文](README.md)
 
 **On Windows, Studio adapts your Wallpaper Engine projects to the Codex chat window.** It reads local downloads directly, so you can skip exporting each wallpaper. Import your playlists, play compatible videos, render supported scenes in real time and reframe each image to keep the subject clear of the sidebar and composer. Version 2.0.3 remembers colors, framing and glass settings for each wallpaper.
 
 The Windows app has Chinese controls and requires the Microsoft Store version of Codex. On Mac, **Codex Dynamic Skin** switches backgrounds and themes from the menu bar in a compatible official client. The Wallpaper Engine library, framing and glass controls shown below are Windows features.
 
-[Per-wallpaper settings](#looks) · [Wallpaper Engine in Codex](#wallpaper-engine) · [Quick start](#install) · [2.0.3 release notes](docs/releases/v2.0.3-en.md) · [29 full-size screenshots](docs/showcase/README.en.md) · [Playlists](#playback) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
+[Per-wallpaper settings](#looks) · [Wallpaper Engine in Codex](#wallpaper-engine) · [Quick start](#install) · [2.0.4 release notes](docs/releases/v2.0.4-en.md) · [29 full-size screenshots](docs/showcase/README.en.md) · [Playlists](#playback) · [Glass controls](#glass) · [Build](#build-from-source) · [Support](#support)
 
 [![Codex with a moonlit wallpaper, a dark teal toolbar and grass showing through the composer](docs/showcase/codex-moon.png)](docs/showcase/codex-moon.png)
 
@@ -117,11 +117,11 @@ Choose the **menu bar, sidebar, title bar, composer, your messages or assistant 
 
 ## ⚡ Install or update
 
-**Mac** · Open the [DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg), drag **Codex Dynamic Skin.app** to Applications, then open it and select **Apply skin** in the menu bar. [Mac prerequisites and instructions](macos/README.md#english)
+**Mac** · Open the [DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg), drag **Codex Dynamic Skin.app** to Applications, then open it and select **Apply skin** in the menu bar. [Mac prerequisites and instructions](macos/README.md#english)
 
-**Windows** · On installed versions 1.9.5 through 2.0.2, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
+**Windows** · On installed versions 1.9.5 through 2.0.3, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
 
-1. Download [CodexSkinStudio-Setup-v2.0.3.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/SHA256SUMS.txt) and choose the destination.
+1. Download [CodexSkinStudio-Setup-v2.0.4.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/SHA256SUMS.txt) and choose the destination.
 2. Open **Codex Skin Studio** from the desktop and start Codex. If ordinary Codex is running, finish active tasks and save drafts before choosing Restart and apply. Leave [return to the current conversation](docs/showcase/restart.png) on and the link field blank to reopen a matching local conversation. Running tasks must be restarted separately.
 3. In **WE 壁纸**, select a downloaded project and click **应用到 Codex** (Apply to Codex). If you don’t use Wallpaper Engine, choose **添加壁纸** (Add wallpaper) for local media, or open **DreamSkin主题** (Themes), select **Gothic Void Crusade** and click **应用主题** (Apply theme). Restore the official appearance from More settings or the tray.
 
@@ -142,7 +142,7 @@ Launch the desktop shortcut, then report the version, path and result. Keep my a
 
 </details>
 
-[What’s new in 2.0](docs/releases/v2.0.0-en.md) · [2.0.1 glass fix](docs/releases/v2.0.1-en.md) · [2.0.2 rotation, restart and flicker fixes](docs/releases/v2.0.2-en.md) · [2.0.3 wallpaper settings and tables](docs/releases/v2.0.3-en.md)
+[What’s new in 2.0](docs/releases/v2.0.0-en.md) · [2.0.1 glass fix](docs/releases/v2.0.1-en.md) · [2.0.2 rotation, restart and flicker fixes](docs/releases/v2.0.2-en.md) · [2.0.3 wallpaper settings and tables](docs/releases/v2.0.3-en.md) · [2.0.4 window recovery and readability](docs/releases/v2.0.4-en.md)
 
 <a id="media-support"></a>
 
@@ -182,11 +182,11 @@ Codex Skin Studio is actively maintained under the [MIT license](LICENSE). [Cred
 ## 📊 Project activity
 
 <p>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe"><img alt="v2.0.3 Windows EXE downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.3/CodexSkinStudio-Setup-v2.0.3.exe?displayAssetName=false&amp;style=flat-square&amp;label=Windows%20EXE&amp;color=21675C"></a>
-  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.3/CodexDreamSkin-v2.0.3.dmg"><img alt="v2.0.3 macOS DMG downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.3/CodexDreamSkin-v2.0.3.dmg?displayAssetName=false&amp;style=flat-square&amp;label=macOS%20DMG&amp;color=7153A3"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe"><img alt="v2.0.4 Windows EXE downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe?displayAssetName=false&amp;style=flat-square&amp;label=Windows%20EXE&amp;color=21675C"></a>
+  <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg"><img alt="v2.0.4 macOS DMG downloads" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.0.4/CodexDreamSkin-v2.0.4.dmg?displayAssetName=false&amp;style=flat-square&amp;label=macOS%20DMG&amp;color=7153A3"></a>
 </p>
 
-**Stars** count people who starred this repository. The two counters track v2.0.3 EXE and DMG downloads separately. One person can download either file more than once.
+**Stars** count people who starred this repository. The two counters track v2.0.4 EXE and DMG downloads separately. One person can download either file more than once.
 
 
 <a href="https://www.star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">
