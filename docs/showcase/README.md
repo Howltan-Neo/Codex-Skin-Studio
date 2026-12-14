@@ -1,10 +1,10 @@
-# Codex Skin Studio 2.0.3 · 高清图册
+# Codex Skin Studio · 高清图册
 
-[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexSkinStudio-Setup-v2.0.4.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/SHA256SUMS.txt)
+[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.1.0/CodexSkinStudio-Setup-v2.1.0.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.1.0/SHA256SUMS.txt)
 
 跟着「日落山谷4K」看一张 Wallpaper Engine 壁纸如何适配 Codex 窗口。[在本机图库选中它](#library) → [查看完整场景、重新取景并对照实机效果](#frame) → [用已有播单轮播](#order)。
 
-以下实拍展示 Windows 版。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.0.4 更新日志](../releases/v2.0.4.md)
+图册展示 Windows 版，组件示意图使用示例数据。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.1.0 更新日志](../releases/v2.1.0.md)
 
 [单张壁纸设置](#looks) · [回复表格](#tables) · [窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
 
@@ -27,6 +27,12 @@
 | <a href="look-sunset.png"><img width="292" src="look-sunset.png" alt="日落山谷选中蓝色色块，输入框雾化 19 px、高光 36%、透明度 28%"></a> | <a href="look-fuji.png"><img width="292" src="look-fuji.png" alt="富士山选中紫色色块，输入框雾化 6 px、高光 18%、透明度 46%"></a> |
 
 手动切换或等播单轮播回来，Studio 会恢复各自的设置。想让颜色重新跟随壁纸，再点一次打勾的色块，或在 Codex 壁纸工作区的 **外观** 页找到「此壁纸主题色」，点「恢复自动」。
+
+在 Codex 壁纸工作区的 **外观 → 此壁纸主题色** 可选择色板或输入六位十六进制色值。再次点击选中的色块或点「恢复自动」可回到自动配色。
+
+[![使用示例数据的工作区组件图，展示壁纸色板与自定义输入](codex-swatches.png)](codex-swatches.png)
+
+此图为使用示例数据的工作区组件图。
 
 <a id="library"></a>
 
@@ -146,4 +152,4 @@
 
 **截图说明**　两张壁纸的参数对照和 Studio 外观全窗图来自 Windows 2.0.3 管理器的独立演示播单。分区玻璃、个性化设置特写及示例表格由 2.0.3 组件在隔离的 Chromium 窗口中以两倍像素渲染，使用示例数据。其余未变界面沿用 2.0.2 的截图，其中 Codex 全窗图来自真实的空白新聊天窗口，风景图使用本地场景的完整静帧。壁纸版权归各自作者，安装包仅附带内置主题。
 
-[下载 2.0.4](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.0.4) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)
+[下载 Windows 2.1.0](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.1.0) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)

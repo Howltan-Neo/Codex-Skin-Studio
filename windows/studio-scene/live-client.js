@@ -158,7 +158,9 @@ async function run() {
   let rendererActive = false;
   let requestedFps = 60;
   let activeCheck = 0;
-  let keyAt = -Infinity;
+  // An intra frame can consume most of the encoder's budget for the next
+  // quarter second. Request one only on startup, resume or lost references.
+  let keyRequestedAt = -Infinity;
   let captureAt = 0;
   let needKey = true;
   let failure = false;
@@ -187,6 +189,7 @@ async function run() {
     captureAt = 0;
     needKey = true;
     failure = false;
+    keyRequestedAt = -Infinity;
     scene.setFps(Math.min(requestedFps, target.framerate));
     const currentEncoder = new VideoEncoder({
       error: () => { if (encoder === currentEncoder) failure = true; },
@@ -232,10 +235,11 @@ async function run() {
           captureAt = 0;
           scene.setFps(Math.min(requestedFps, target.framerate));
         }
-        activeCheck = now + (active ? 400 : 160);
+        if (active && activity.headers.get("X-Studio-Key") === "1") needKey = true;
+        activeCheck = now + (active ? 240 : 160);
         if (active !== rendererActive) {
           rendererActive = active;
-          if (active) { needKey = true; captureAt = 0; scene.resume(); }
+          if (active) { needKey = true; keyRequestedAt = -Infinity; captureAt = 0; scene.resume(); }
           else { scene.pause(); queue = []; }
         }
       }
@@ -244,12 +248,18 @@ async function run() {
         continue;
       }
       if (encoder.encodeQueueSize < 3 && now + 1 >= captureAt) {
-        const key = needKey || now - keyAt >= 300;
-        if (key) keyAt = now;
+        // A slow encoder may not have emitted the requested slice yet.
+        // Never queue a string of keyframes while waiting for its callback.
+        const key = needKey && now - keyRequestedAt >= 240;
+        if (key) keyRequestedAt = now;
         const period = 1000 / Math.min(requestedFps, target.framerate);
-        captureAt = Math.max(captureAt + period, now + 1);
+        // Use a media clock, not the exact wake-up time of the browser.
+        // Keep sub-refresh jitter off the decoder timeline, but never encode
+        // a burst of stale frames to catch up after a missed deadline.
+        const stamp = captureAt && now - captureAt < period ? captureAt : now;
+        captureAt = stamp + period;
         if (resizedContext) resizedContext.drawImage(source, 0, 0, resized.width, resized.height);
-        const frame = new VideoFrame(resizedContext ? resized : source, { timestamp: Math.round(now * 1000) });
+        const frame = new VideoFrame(resizedContext ? resized : source, { timestamp: Math.round(stamp * 1000) });
         try { encoder.encode(frame, { keyFrame: key }); }
         finally { frame.close(); }
       }

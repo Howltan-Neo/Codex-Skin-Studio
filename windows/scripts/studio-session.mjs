@@ -690,6 +690,13 @@ export async function mountControls(session, source, preferences) {
       for (const [kind, value] of preview) if (kind.startsWith('effect-')) effects[kind.slice(7)] = value;
       return effects;
     };
+    const syncPalette = renderer => {
+      const rgb = preview.get('accent-color');
+      const mode = preview.get('palette-mode') ?? selected.paletteMode ?? 0;
+      const color = rgb == null ? selected.accentColor ?? null :
+        rgb < 0 ? null : '#' + rgb.toString(16).padStart(6, '0').toUpperCase();
+      renderer?.setStudioPaletteMode?.(mode === 1 && rgb >= 0 ? 0 : mode, color);
+    };
     const syncGlass = () => {
       const glass = { ...defaults, ...selected.glass };
       for (const [kind, value] of preview) {
@@ -702,8 +709,7 @@ export async function mountControls(session, source, preferences) {
       }
       const renderer = window.${rendererKey};
       renderer?.setStudioGlass?.(glass);
-      renderer?.setStudioPaletteMode?.(preview.get('palette-mode') ?? selected.paletteMode ?? 0,
-        preview.get('accent-color') === -1 ? null : selected.accentColor ?? null);
+      syncPalette(renderer);
       renderer?.setStudioEffects?.(readEffects());
     };
     let presentedRenderer;
@@ -786,6 +792,7 @@ export async function mountControls(session, source, preferences) {
       ...placement,
       getState: () => ({
         ...selected,
+        swatches: window.${rendererKey}?.analysis?.swatches,
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
         availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',

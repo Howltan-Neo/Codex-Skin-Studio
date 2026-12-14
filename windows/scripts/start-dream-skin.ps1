@@ -68,6 +68,7 @@ if ($TaskbarWatcherFor) {
       if ($browser.StartTime.ToUniversalTime().ToString('o') -cne $state.managedCodexStartedAt -or
           !(Test-DreamSkinPathEqual -Left $browser.Path -Right $candidate.Executable)) { return }
       if ($codex) { Assert-DreamSkinCodexDirectLaunchTarget -Codex $codex }
+      $shortcutCache = @{}
       $nextUpdateCheck = [DateTime]::MinValue
       $updatePath = Join-Path $root 'studio-codex-update.json'
       $updateLogCursor = New-DreamSkinUpdaterLogCursor -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs') `
@@ -77,6 +78,7 @@ if ($TaskbarWatcherFor) {
       do {
         if ([DateTime]::UtcNow -ge $nextLogRead) {
           $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+          Sync-DreamSkinNotificationShortcut -Cache $shortcutCache
           $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
         }
         if ([DateTime]::UtcNow -ge $nextUpdateCheck) {

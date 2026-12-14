@@ -138,6 +138,8 @@
     typeof existingAnalysisCache.set === "function" ? existingAnalysisCache : new Map();
   window[ANALYSIS_CACHE_KEY] = analysisCache;
   let artAnalysis = typeof THEME.artKey === "string" ? analysisCache.get(THEME.artKey) ?? null : null;
+  // A live upgrade can inherit artwork analyzed before swatches were added.
+  if (artAnalysis && !Array.isArray(artAnalysis.swatches)) artAnalysis = null;
   let analysisTimer = null;
   let rootObserver = null;
   let partObserver = null;
@@ -1072,6 +1074,41 @@
     viewportSettle = setTimeout(finishViewportResize, viewportSettleMs);
   };
 
+  // Match StudioSwatches using the existing artwork readback. Never sample
+  // a playback loop or hold on to pixels after the analysis completes.
+  function artworkSwatches(data) {
+    const buckets = new Map();
+    const stride = 4 * Math.max(1, Math.ceil(data.length / (4 * 2704)));
+    for (let i = 0; i < data.length; i += stride) {
+      if (data[i + 3] < 128) continue;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      let bin = buckets.get(key);
+      if (!bin) buckets.set(key, bin = { r: 0, g: 0, b: 0, n: 0, distance: Infinity });
+      bin.r += r; bin.g += g; bin.b += b; bin.n++;
+    }
+    const choices = [];
+    for (const c of buckets.values()) {
+      c.r = Math.floor(c.r / c.n); c.g = Math.floor(c.g / c.n); c.b = Math.floor(c.b / c.n);
+    }
+    while (choices.length < 5) {
+      const last = choices.at(-1);
+      let best, score = -1;
+      for (const c of buckets.values()) {
+        if (last) c.distance = Math.min(c.distance,
+          2 * (c.r - last.r) ** 2 + 4 * (c.g - last.g) ** 2 + 3 * (c.b - last.b) ** 2);
+        if (c.distance < 2100) continue;
+        const rank = Math.sqrt(c.n) * (last ? c.distance : 1);
+        if (rank > score) { score = rank; best = c; }
+      }
+      if (!best) break;
+      choices.push(best);
+    }
+    const light = c => 3 * c.r + 6 * c.g + c.b;
+    return choices.sort((a, b) => light(a) - light(b)).map(c =>
+      "#" + ((c.r << 16) | (c.g << 8) | c.b).toString(16).padStart(6, "0").toUpperCase());
+  }
+
   const inspectArt = (source, naturalWidth, naturalHeight) => {
     const ratio = naturalWidth / naturalHeight;
     if (!Number.isFinite(ratio) || ratio <= 0) throw new Error("Invalid image dimensions");
@@ -1178,7 +1215,7 @@
     return {
       width: naturalWidth, height: naturalHeight, ratio, wide: ratio >= 1.75, aspect, brightness,
       shell: brightness >= 0.58 ? "light" : "dark", safeArea, focusX, focusY,
-      taskMode: ratio >= 2.25 ? "banner" : "ambient", accentRgb,
+      taskMode: ratio >= 2.25 ? "banner" : "ambient", accentRgb, swatches: artworkSwatches(data),
     };
   };
 

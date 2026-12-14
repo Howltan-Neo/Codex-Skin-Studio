@@ -60,3 +60,66 @@ test("a blocked scene window does not stall other windows and catches up at a ke
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("mid-stream joins and a stalled decoder share fresh references without replaying old deltas", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-scene-join-"));
+  const id = "c".repeat(32), sha256 = "d".repeat(64);
+  const dir = path.join(root, "scene-live", id);
+  const heartbeat = () => fs.readFile(path.join(dir, "playing"), "utf8").catch(() => "");
+  async function until(predicate) {
+    const deadline = Date.now() + 3500;
+    while (!await predicate()) {
+      assert.ok(Date.now() < deadline, "scene relay did not recover");
+      await delay(20);
+    }
+  }
+  async function publish(n, keyPacket) {
+    await fs.writeFile(path.join(dir, `packet-${n % 32}.json`), JSON.stringify({
+      n, config: {}, frames: [[Number(n === keyPacket), n, "AA=="]],
+    }));
+    await fs.writeFile(path.join(dir, "packet-index.json"), JSON.stringify({ n, keyPacket }));
+  }
+  function viewer() {
+    return {
+      seen: [], batch: 0, stalled: false,
+      async evaluate(expression) {
+        const delimiter = "setStudioScenePacket?.(...";
+        if (!expression.includes(delimiter)) return this.batch;
+        const [, n, , frames] = JSON.parse(expression.split(delimiter)[1].slice(0, -1));
+        this.seen.push(n);
+        if (frames[0][0]) this.stalled = false;
+        if (!this.stalled) this.batch = n;
+        return true;
+      },
+    };
+  }
+  const a = viewer(), b = viewer();
+  let stopping = false, relay;
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
+    await publish(100, 1);
+    relay = relayStudioScene(path.join(root, "pause"), () => ({
+      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30,
+    }), () => stopping);
+    await until(async () => await heartbeat() === "30:100");
+    assert.deepEqual([a.seen, b.seen], [[], []]);
+    await publish(101, 101);
+    await until(() => a.batch === 101 && b.batch === 101);
+    await until(async () => await heartbeat() === "30");
+    b.stalled = true;
+    for (let i = 102; i <= 108; i++) {
+      await publish(i, 101);
+      await until(() => a.batch === i && b.seen.includes(i));
+    }
+    await until(async () => await heartbeat() === "30:108");
+    await publish(109, 109);
+    await until(() => a.batch === 109 && b.batch === 109);
+    assert.deepEqual(a.seen, [101, 102, 103, 104, 105, 106, 107, 108, 109]);
+    assert.equal(b.seen[0], 101);
+  } finally {
+    stopping = true;
+    await relay;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

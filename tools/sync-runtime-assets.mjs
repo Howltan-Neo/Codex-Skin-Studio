@@ -10,8 +10,9 @@ import { adaptWindowsReducedMotionCss } from "./windows-motion-css.mjs";
 
 const toolsRoot = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(toolsRoot, "..");
+const windowsOnly = process.argv.slice(2).includes("--windows-only");
 const checkOnly = process.argv.slice(2).includes("--check");
-const unknown = process.argv.slice(2).filter((arg) => arg !== "--check");
+const unknown = process.argv.slice(2).filter((arg) => arg !== "--check" && arg !== "--windows-only" && arg !== "--print-shared-css");
 if (unknown.length) throw new Error(`Unknown argument: ${unknown[0]}`);
 
 const selectorSource = await fs.readFile(path.join(toolsRoot, "selectors.json"), "utf8");
@@ -231,9 +232,12 @@ const outputs = [
   },
 ];
 
+const printSharedCss = process.argv.slice(2).includes("--print-shared-css");
+if (printSharedCss) process.stdout.write(Buffer.from(expandedCss).toString("base64"));
 let mismatches = 0;
-for (const output of outputs) {
+for (const output of printSharedCss ? [] : outputs) {
   for (const relativePath of output.paths) {
+    if (windowsOnly && !relativePath.startsWith("windows/")) continue;
     const outputPath = path.join(projectRoot, relativePath);
     if (checkOnly) {
       const current = await fs.readFile(outputPath, "utf8").catch(() => null);

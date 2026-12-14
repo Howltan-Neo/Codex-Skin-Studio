@@ -8,6 +8,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Root 'scripts\localization-windows.ps1')
 & (Join-Path $PSScriptRoot 'theme-manager-maintenance.tests.ps1')
 & (Join-Path $PSScriptRoot 'codex-home.tests.ps1')
+& (Join-Path $PSScriptRoot 'notification-shortcut.tests.ps1')
 
 # A fresh listener snapshot is required on both sides of every session check.
 $loopbacks = @([Net.IPAddress]::Loopback)
@@ -1712,24 +1713,23 @@ try {
     $css.Contains('.dream-task') -or $css.Contains('codex-dream-skin-chrome')) {
     throw 'Canonical CSS still contains retired marker classes or fossil selectors.'
   }
-  $macCssPath = Join-Path (Split-Path -Parent $Root) 'macos\assets\dream-skin.css'
-  if (-not (Test-Path -LiteralPath $macCssPath)) {
-    throw 'macOS canonical CSS asset is missing.'
-  }
-  $macCss = Read-DreamSkinUtf8File -Path $macCssPath
+  $syncPath = Join-Path (Split-Path -Parent $Root) 'tools\sync-runtime-assets.mjs'
+  $sharedResult = Invoke-DreamSkinNative -FilePath (Get-DreamSkinNodeRuntime).Path -ArgumentList @($syncPath, '--print-shared-css')
+  if ($sharedResult.ExitCode -ne 0) { throw 'Shared CSS compilation failed.' }
+  $sharedCss = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($sharedResult.Output -join '')))
   $legacyHomeChain = '[role="main"]:has([data-testid="home-icon"]) > div:first-child'
   $windowsHomeGuard = ':not(:where([class~="group/home-composer-layout"]))'
   $windowsShellCss = Read-DreamSkinUtf8File -Path (Join-Path (Split-Path -Parent $Root) 'tools\windows-shell.css')
-  $expectedWindowsCss = $macCss.Replace($legacyHomeChain, $legacyHomeChain + $windowsHomeGuard) + $windowsShellCss
+  $expectedWindowsCss = $sharedCss.Replace($legacyHomeChain, $legacyHomeChain + $windowsHomeGuard) + $windowsShellCss
   $expectedWindowsCss = $expectedWindowsCss.Replace('transition-duration: .01ms !important;', 'transition: none !important;')
-  if (-not $macCss.Contains($legacyHomeChain) -or $css -cne $expectedWindowsCss) {
+  if (-not $sharedCss.Contains($legacyHomeChain) -or $css -cne $expectedWindowsCss) {
     throw 'Windows CSS must equal shared CSS plus the Home guard and explicit Windows shell adaptation.'
   }
-  $macSelectorsPath = Join-Path (Split-Path -Parent $Root) 'macos\assets\selectors.json'
-  if (-not (Test-Path -LiteralPath $macSelectorsPath) -or
-    (Get-FileHash -Algorithm SHA256 -LiteralPath $macSelectorsPath).Hash -cne
+  $sourceSelectorsPath = Join-Path (Split-Path -Parent $Root) 'tools\selectors.json'
+  if (-not (Test-Path -LiteralPath $sourceSelectorsPath) -or
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $sourceSelectorsPath).Hash -cne
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Root 'assets\selectors.json')).Hash) {
-    throw 'macOS and Windows selector contract assets are not byte-identical.'
+    throw 'Source and Windows selector contract assets are not byte-identical.'
   }
   $traySource = Read-DreamSkinUtf8File -Path (Join-Path $Root 'scripts\tray-dream-skin.ps1')
   foreach ($requiredTrayAction in @(
@@ -2013,7 +2013,7 @@ try {
   & (Join-Path $PSScriptRoot 'start-verified-skin-preserved.tests.ps1') -Root $Root
   $projectRoot = Split-Path -Parent $Root
   $syncToolPath = Join-Path $projectRoot 'tools\sync-runtime-assets.mjs'
-  $syncToolResult = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @($syncToolPath, '--check')
+  $syncToolResult = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @($syncToolPath, '--check', '--windows-only')
   if ($syncToolResult.ExitCode -ne 0) {
     # The tool names each stale file on stdout; without this the failure is
     # indistinguishable from the tool not running at all.
@@ -2128,7 +2128,7 @@ try {
     (Join-Path $Root 'scripts\injector.mjs'), '--check-payload', '--theme-dir', $oversizedTheme)
   if ($oversizedPayloadTest.ExitCode -eq 0) { throw 'Node injector accepted an image over the 10 MB limit.' }
   $safeCssTest = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
-    (Join-Path $projectRoot 'macos\tests\safe-css-validator.test.mjs'))
+    (Join-Path $projectRoot 'windows\tests\safe-css-validator.test.mjs'))
   if ($safeCssTest.ExitCode -ne 0) { throw 'Safe CSS validator regression test failed.' }
   $rendererTest = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
     (Join-Path $PSScriptRoot 'renderer-inject.test.mjs'))
