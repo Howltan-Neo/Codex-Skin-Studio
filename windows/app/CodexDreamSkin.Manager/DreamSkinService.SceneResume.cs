@@ -2,6 +2,24 @@ namespace CodexDreamSkin.Manager;
 
 internal sealed partial class DreamSkinService
 {
+  // A tray-only launch never opens the gallery. Use only the catalog's
+  // metadata, without decoding covers, scanning local folders or retaining
+  // a second inventory in the background.
+  internal async Task<WallpaperEngineGalleryItem?> FindTraySceneAsync(
+    DreamSkinStatus expected, CancellationToken token)
+  {
+    if (!expected.MayBeScenePoster || _disposed || token.IsCancellationRequested ||
+        !File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js")) ||
+        File.Exists(Path.Combine(_runtime.StateRoot, "studio-scene-active.json")) ||
+        GetPlaybackPreferences() != (false, false) || GetActivePreviewImage(expected) is null) return null;
+    var catalog = await ListWallpaperEngineGalleryAsync(token).ConfigureAwait(false);
+    token.ThrowIfCancellationRequested();
+    var item = expected.MatchPublishedScene(catalog.Items);
+    if (item is null) return null;
+    var current = GetStatus();
+    return current.MatchesScenePoster(item) && expected.HasSameWallpaper(current) ? item : null;
+  }
+
   // After a manager upgrade, the saved poster is still the watcher's media
   // revision, but the old frame producer has exited. Rejoin that exact poster
   // without reapplying a wallpaper or overwriting the user's current config.

@@ -40,6 +40,7 @@ internal sealed class WallpaperRotation : IDisposable
   private string? _current;
   private string? _currentMode;
   private string? _recoveryPoster;
+  private bool _traySceneChecked;
   private string? _hintId;
   private bool _busy;
   private bool _disposed;
@@ -346,6 +347,32 @@ internal sealed class WallpaperRotation : IDisposable
     if (matching.SingleOrDefault(item => item.Id == _current) is { } current)
       return current with { ApplyMode = _currentMode ?? current.ApplyMode };
     return matching.Length == 1 ? matching[0] : null;
+  }
+
+  internal void RecoverTrayScene(DreamSkinStatus status)
+  {
+    if (_disposed || _traySceneChecked || _busy || _currentMode is not null || !status.MayBeScenePoster) return;
+    _traySceneChecked = true;
+    _ = RestoreAsync(_lifetime.Token);
+
+    async Task RestoreAsync(CancellationToken token)
+    {
+      try
+      {
+        var active = _items.Length > 0 ? status.MatchPublishedScene(_items)
+          : await Task.Run(() => _service.FindTraySceneAsync(status, token), token);
+        if (_disposed || token.IsCancellationRequested || _busy || _currentMode is not null || active is null) return;
+        _current ??= active.Id;
+        RecoverSceneIfNeeded(status, active);
+      }
+      catch (Exception error) when (error is OperationCanceledException or InvalidOperationException or
+        IOException or UnauthorizedAccessException or System.Text.Json.JsonException or TimeoutException or
+        ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
+      {
+        // A missing library leaves the poster intact. Opening the gallery
+        // can still recover the scene through the normal inventory path.
+      }
+    }
   }
 
   internal void RecoverSceneIfNeeded(DreamSkinStatus status, WallpaperEngineGalleryItem? active)

@@ -2342,7 +2342,11 @@ internal sealed partial class MainForm : Form
         _lastStatus = status;
         _trayIcon.Text = $"{DisplayName} · {status.Summary}";
         _pauseRequested = status.Paused;
-        if (!Visible || WindowState == FormWindowState.Minimized) continue;
+        if (!Visible || WindowState == FormWindowState.Minimized)
+        {
+          _rotation.RecoverTrayScene(status);
+          continue;
+        }
         ApplyStatus(status, settings);
         if (settings is not null && identity == _previewIdentity && generation == _lookGeneration)
           _receiveStudioSettings?.Invoke(settings, true);
