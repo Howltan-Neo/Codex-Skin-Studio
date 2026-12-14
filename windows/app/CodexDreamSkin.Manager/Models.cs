@@ -147,17 +147,27 @@ internal sealed record DreamSkinStatus(
   string? ActiveThemeId = null)
 {
   internal CodexWindowIdentity? RestartTarget { get; init; }
+  internal CodexWindowIdentity? ReconnectTarget { get; init; }
+  internal string LaunchLabel => ReconnectTarget is not null ? "重新连接" :
+    RestartTarget is not null ? "重启并应用" : WatcherRunning ? "重新应用" : "启动 Codex";
   internal string? AppearanceIdentity => WallpaperAppearance.ValidIdentity(FramingIdentity)
     ? FramingIdentity : ActiveThemeId is { Length: > 0 and <= 80 } id ? WallpaperAppearance.ThemeIdentity(id) : null;
 
   // A live Studio scene is represented by its committed JPEG first frame.
   // Match only the validated scene source, never a same-named static cover.
-  internal bool MatchesScenePoster(WallpaperEngineGalleryItem? item) =>
+  internal bool MayBeScenePoster =>
     WatcherRunning && CodexRunning && !Paused && MediaKind == WallpaperKind.Image &&
     MediaPath is not null && Path.GetExtension(MediaPath).Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+    !string.IsNullOrEmpty(ActiveTheme) && FramingIdentity is { Length: 64 } key && key.All(Uri.IsHexDigit);
+
+  internal bool MatchesScenePoster(WallpaperEngineGalleryItem? item) =>
+    MayBeScenePoster &&
     item is { Type: "scene", ScenePath: { } scene } && Path.IsPathFullyQualified(scene) &&
     item.Title == ActiveTheme && FramingIdentity is { Length: 64 } identity &&
     identity.Equals(WallpaperEngineGalleryItem.MediaIdentity(scene), StringComparison.OrdinalIgnoreCase);
+
+  internal WallpaperEngineGalleryItem? MatchPublishedScene(IEnumerable<WallpaperEngineGalleryItem> items) =>
+    MayBeScenePoster ? items.FirstOrDefault(MatchesScenePoster) : null;
 
   // Compare the media, not the display name. A playlist may contain different
   // wallpapers with identical titles. Saved themes can share their source file.

@@ -25,6 +25,18 @@ var sameTitle = new WallpaperEngineGalleryItem("same", "Same title", "scene", "o
 var published = new DreamSkinStatus(true, true, false, sameTitle.Title, "art-new.jpg", WallpaperKind.Image,
   100, FramingIdentity: WallpaperEngineGalleryItem.MediaIdentity(sceneSource));
 Check(published.MatchesScenePoster(sameTitle), "A verified live scene can rejoin its own first frame.");
+Check(published.MayBeScenePoster &&
+      published.MatchPublishedScene([sameTitle with { ScenePath = Path.GetFullPath("other/scene.pkg") },
+        sameTitle with { Type = "picture" }, sameTitle]) == sameTitle &&
+      published.MatchPublishedScene([sameTitle with { Title = "different" }]) is null,
+  "Tray recovery selects the exact published source even with duplicate gallery titles.");
+Check(!(published with { MediaPath = "art.png" }).MayBeScenePoster &&
+      !(published with { CodexRunning = false }).MayBeScenePoster &&
+      !(published with { WatcherRunning = false }).MayBeScenePoster &&
+      !(published with { Paused = true }).MayBeScenePoster &&
+      !(published with { FramingIdentity = new string('x', 64) }).MayBeScenePoster &&
+      !(published with { FramingIdentity = null }).MayBeScenePoster,
+  "Unrelated media, invalid identity, paused or disconnected clients never require a tray lookup.");
 Check(!published.MatchesScenePoster(sameTitle with { ScenePath = Path.GetFullPath("duplicate/scene.pkg") }) &&
       !published.MatchesScenePoster(sameTitle with { ScenePath = null }) &&
       !published.MatchesScenePoster(sameTitle with { Type = "video" }) &&

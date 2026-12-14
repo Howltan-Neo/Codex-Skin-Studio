@@ -218,6 +218,32 @@ function Test-DreamSkinPathEqual {
   }
 }
 
+function Initialize-DreamSkinProcessTemp {
+  # Explorer and packaged apps can pass the machine TEMP to a non-elevated
+  # PowerShell 5.1 child. CodeDom then creates a .cs file csc cannot reopen.
+  # Preserve working custom directories (including installer/test staging).
+  $machineTemp = Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp'
+  if (!(Test-DreamSkinPathEqual ([IO.Path]::GetTempPath()) $machineTemp)) { return }
+  $local = [Environment]::GetFolderPath('LocalApplicationData')
+  if (!$local) { throw 'Studio could not resolve the current user temporary directory.' }
+  $userTemp = Join-Path $local 'Temp'
+  if (!(Test-Path -LiteralPath $userTemp -PathType Container)) {
+    [void][IO.Directory]::CreateDirectory($userTemp)
+  }
+  $item = Get-Item -LiteralPath $userTemp -Force -ErrorAction Stop
+  if (!$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Studio requires a regular per-user temporary directory.'
+  }
+  $env:TMP = $userTemp
+  $env:TEMP = $userTemp
+}
+
+# Only the engine entry points opt in, never an interactive dot-source.
+if ($MyInvocation.ScriptName -and
+    (Test-DreamSkinPathEqual ([IO.Path]::GetDirectoryName($MyInvocation.ScriptName)) $PSScriptRoot)) {
+  Initialize-DreamSkinProcessTemp
+}
+
 function Resolve-DreamSkinConfigPaths {
   [CmdletBinding()]
   param(
@@ -1049,7 +1075,8 @@ function New-DreamSkinUpdaterLogCursor {
   if ($ProcessId -le 0 -or $Family -cnotmatch '^OpenAI\.Codex_[A-Za-z0-9]{13}$' -or
       $Version -cnotmatch '^\d+(?:\.\d+){3}$') { throw 'Invalid updater log identity.' }
   $cursor = @{ Root = $LogRoot; Pid = $ProcessId; Family = $Family; Version = $Version
-    Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HasMore = $false }
+    Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HasMore = $false
+    ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null }
   Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
   return $cursor
 }
@@ -1094,6 +1121,17 @@ function Read-DreamSkinUpdaterLog {
         if ($entry.Pending.Length -gt 8192) { $entry.Pending = '' }
         for ($i = 0; $i -lt $lines.Count - 1; $i++) {
           $line = $lines[$i]
+          # Only the timestamp is needed. Do not persist notification or thread IDs.
+          if ($line.Length -le 8192 -and $line -cmatch '^([^ ]+) info \[desktop-notifications\] notification click open notificationId=[a-z-]+\[.+\]\r?$') {
+            $clicked = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($Matches[1], [ref]$clicked) -and
+                $clicked -gt $Cursor.Started -and $clicked -le $now.AddSeconds(1) -and
+                ($now - $clicked).TotalSeconds -le 12 -and $clicked -gt $Cursor.LastClick) {
+              $Cursor.ClickAt = $clicked
+              $Cursor.LastClick = $clicked
+            }
+            continue
+          }
           if ($line.Length -gt 8192 -or $line -cnotmatch '^([^ ]+) .*\[windows-updater\] Windows update attempt acceptedAtMs=(\d{1,16}) attemptId=([0-9a-f-]{36}) .*family=([^ ]+) from=([^ ]+) .*outcome=([^ ]+) .*trigger=user(?:\s|$)') { continue }
           $timestampText = $Matches[1]; $acceptedText = $Matches[2]; $id = $Matches[3]
           $family = $Matches[4]; $version = $Matches[5]; $outcome = $Matches[6]
@@ -1124,6 +1162,107 @@ function Read-DreamSkinUpdaterLog {
     }
   }
   return $Cursor.Attempt
+}
+
+# Windows can launch the Store executable with a bare notification argument
+# even though the running, isolated profile already handled that same click.
+# We never replay notification data or take ownership of a regular Codex.
+function Test-DreamSkinToastLaunch {
+  param([object]$Child, [object]$Parent, [string]$Executable, [int]$Session, [int]$ManagedPid)
+  if (!$Child -or !$Parent -or !$Executable -or !$Child.ProcessId -or !$Parent.ProcessId -or
+      $Child.ProcessId -eq $ManagedPid -or
+      $Child.SessionId -ne $Session -or $Parent.SessionId -ne $Session -or
+      $Child.ParentProcessId -ne $Parent.ProcessId -or !$Parent.CreationDate -or
+      !$Child.CreationDate -or $Parent.CreationDate -gt $Child.CreationDate -or
+      $Child.ExecutablePath -ine $Executable) { return $false }
+  $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
+  if ($Parent.ExecutablePath -ine $service -or
+      $Parent.CommandLine -notmatch ('\A"?' + [regex]::Escape($service) + '"? -k UnistackSvcGroup(?: -p)? -s WpnUserService(?:_[0-9a-f]+)?\z')) { return $false }
+  return $Child.CommandLine -cmatch ('\A"' + [regex]::Escape($Executable) + '" type=click&tag=[0-9]{1,20}\z')
+}
+
+function Test-DreamSkinToastPair {
+  param([hashtable]$Cursor, [DateTimeOffset]$Shown, [DateTimeOffset]$Created, [DateTimeOffset]$Now)
+  $click = $Cursor.ClickAt
+  if (!$click -or $click -le $Cursor.Started -or $Cursor.HasMore -or $Cursor.Attempt -or
+      $click -gt $Now -or $Shown -gt $Now -or $Created -gt $Shown -or
+      ($Now - $Shown).TotalSeconds -gt 3 -or ($Now - $click).TotalSeconds -gt 12 -or
+      ($click - $Shown).TotalSeconds -gt 1) { return $false }
+  # A cold launch may take several seconds to draw. A tray process coming
+  # back into view must coincide with a new click, not its original launch.
+  return [Math]::Abs(($Created - $click).TotalSeconds) -le 2 -or
+    (($click - $Created).TotalSeconds -gt 12 -and ($Shown - $click).TotalSeconds -le 2)
+}
+
+function Test-DreamSkinToastEndpoint {
+  param([object]$State, [object]$Browser, [object]$Codex)
+  # The watcher already holds this exact process. Verify both live listener
+  # snapshots against it, without rediscovering the same Store process via CIM.
+  if ($Browser.HasExited -or $Browser.Id -ne $State.managedCodexPid -or
+      $Browser.StartTime.ToUniversalTime().ToString('o') -cne $State.managedCodexStartedAt -or
+      $Browser.Path -ine $Codex.Executable -or !$State.browserId) { return $false }
+  for ($pass = 0; $pass -lt 2; $pass++) {
+    $listeners = Get-DreamSkinPortListeners -Port $State.port
+    if (!$listeners.Count -or $Browser.HasExited) { return $false }
+    foreach ($listener in $listeners) {
+      if ($listener.LocalAddress -notin @('127.0.0.1','::1') -or
+          $listener.OwningProcess -ne $Browser.Id) { return $false }
+    }
+    if ($pass -eq 0) {
+      $identity = Get-DreamSkinCdpBrowserIdentity -Port $State.port
+      if (!$identity -or $identity.BrowserId -cne $State.browserId -or
+          @(Get-DreamSkinCdpTargets -Port $State.port).Count -eq 0) { return $false }
+    }
+  }
+  return $true
+}
+
+function Resolve-DreamSkinToastWindow {
+  param([hashtable]$Cursor, [object]$Browser, [object]$Owner, [object]$State,
+        [string]$Root, [object]$Codex)
+  $shown = [CodexDreamSkin.TaskbarWindow]::NewToastCandidate
+  if ($shown) {
+    $Cursor.PendingWindow = @{ Id = $shown; At = [DateTimeOffset]::UtcNow }
+  }
+  $pending = $Cursor.PendingWindow
+  if (!$pending) { return }
+  $Cursor.PendingWindow = $null
+  if (([DateTimeOffset]::UtcNow - $pending.At).TotalSeconds -gt 3 -or
+      $Browser.HasExited -or $Owner.HasExited -or !$Codex) { return }
+  $other = Get-Process -Id $pending.Id -ErrorAction SilentlyContinue
+  if (!$other) { return }
+  try {
+    $null = $other.Handle
+    if ($other.SessionId -ne $Browser.SessionId -or $other.Id -eq $Browser.Id -or
+        $other.Path -ine $Codex.Executable -or !$other.MainWindowHandle.ToInt64()) { return }
+    $created = [DateTimeOffset]$other.StartTime
+    if (!$pending.Verified) {
+      $child = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $other.Id) -ErrorAction Stop
+      if (!$child -or !$child.ParentProcessId -or $other.HasExited) { return }
+      $parent = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $child.ParentProcessId) -ErrorAction Stop
+      if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id)) { return }
+      $pending.Verified = $created
+      $pending.Handle = $other.MainWindowHandle
+    }
+    if ($created -ne $pending.Verified -or $pending.Handle -ne $other.MainWindowHandle) { return }
+    # The caller has just read this same bounded cursor, including any updater
+    # transition. Allow a short delay for the click line to flush.
+    if (!(Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow))) {
+      $Cursor.PendingWindow = $pending
+      return
+    }
+    if (!(Test-DreamSkinUpdateSessionCurrent -Root $Root -Original $State) -or
+        $Browser.HasExited -or $Owner.HasExited -or $other.HasExited -or
+        $State.managedCodexPid -ne $Browser.Id -or $State.injectorPid -ne $Owner.Id) { return }
+    # Both long-lived handles were pinned and checked at watcher startup.
+    # Recheck the current endpoint before asking a second window to close.
+    if (!(Test-DreamSkinToastEndpoint $State $Browser $Codex) -or
+        $Browser.HasExited -or $Owner.HasExited -or $other.HasExited -or
+        !(Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow))) { return }
+    $Cursor.ClickAt = $null
+    [void][CodexDreamSkin.TaskbarWindow]::ReturnToOriginal(
+      [uint32]$Browser.Id, [uint32]$other.Id, $pending.Handle)
+  } finally { $other.Dispose() }
 }
 
 function Get-DreamSkinUpdateRestartProcess {
@@ -1417,11 +1556,76 @@ namespace CodexDreamSkin {
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
 
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    // Reuse the taskbar sweep. No idle CIM queries, second timer, or resident
+    // helper. A process with an already visible window is never a candidate.
+    private static HashSet<uint> previous;
+    private static HashSet<uint> current = new HashSet<uint>();
+    public static uint NewToastCandidate { get; private set; }
+    private static bool MainWindow(IntPtr window) {
+      if (!IsWindowVisible(window) || GetWindow(window, 4) != IntPtr.Zero ||
+          (GetWindowLong(window, -20) & 0x80) != 0) return false;
+      var name = new System.Text.StringBuilder(64);
+      return GetClassName(window, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1";
+    }
+
+    public static bool ReturnToOriginal(uint managed, uint duplicate, IntPtr candidate) {
+      if (managed == duplicate || candidate == IntPtr.Zero || !MainWindow(candidate)) return false;
+      IntPtr original = IntPtr.Zero;
+      int copies = 0;
+      if (!EnumWindows(delegate(IntPtr window, IntPtr ignored) {
+        uint pid;
+        if (GetWindowThreadProcessId(window, out pid) != 0 &&
+            (pid == managed || pid == duplicate) && MainWindow(window)) {
+          if (pid == duplicate) copies++;
+          else if (original == IntPtr.Zero) original = window;
+        }
+        return true;
+      }, IntPtr.Zero)) return false;
+      uint owner;
+      if (original == IntPtr.Zero || copies != 1 ||
+          GetWindowThreadProcessId(original, out owner) == 0 || owner != managed ||
+          GetWindowThreadProcessId(candidate, out owner) == 0 || owner != duplicate) return false;
+      // Leave focus alone if the user has already moved to another app.
+      bool focus = GetForegroundWindow() == candidate;
+      if (!PostMessage(candidate, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero)) return false;
+      if (focus) {
+        if (IsIconic(original)) ShowWindowAsync(original, 9 /* SW_RESTORE */);
+        SetForegroundWindow(original);
+      }
+      return true;
+    }
+
+
     public static bool UpdateWindows(uint process, string appId, string executable, bool restore) {
       bool updated = false;
-      EnumWindows(delegate(IntPtr window, IntPtr data) {
+      current.Clear();
+      NewToastCandidate = 0;
+      bool complete = EnumWindows(delegate(IntPtr window, IntPtr data) {
         uint owner;
-        if (GetWindowThreadProcessId(window, out owner) == 0 || owner != process) return true;
+        if (GetWindowThreadProcessId(window, out owner) == 0) return true;
+        if (owner != process) {
+          if (!restore && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero &&
+              (GetWindowLong(window, -20) & 0x80) == 0 && current.Add(owner) &&
+              previous != null && !previous.Contains(owner) && MainWindow(window)) {
+            try {
+              using (var other = System.Diagnostics.Process.GetProcessById((int)owner)) {
+                var module = other.MainModule;
+                if (module != null && String.Equals(module.FileName, executable, StringComparison.OrdinalIgnoreCase))
+                  NewToastCandidate = owner;
+              }
+            } catch (System.ComponentModel.Win32Exception) {} catch (InvalidOperationException) {}
+              catch (ArgumentException) {}
+          }
+          return true;
+        }
         int style = GetWindowLong(window, -20);
         if ((!restore && !IsWindowVisible(window)) || (style & 0x80) != 0 ||
             (GetWindow(window, 4) != IntPtr.Zero && (style & 0x40000) == 0)) return true;
@@ -1430,6 +1634,10 @@ namespace CodexDreamSkin {
         catch (COMException) {} catch (InvalidOperationException) {}
         return true;
       }, IntPtr.Zero);
+      var old = previous;
+      previous = complete && !restore ? current : null;
+      if (previous == null) NewToastCandidate = 0;
+      current = old ?? new HashSet<uint>();
       return updated;
     }
 
@@ -1879,7 +2087,7 @@ function Get-DreamSkinVerifiedCdpIdentity {
   if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
   $browser = Get-DreamSkinCdpBrowserIdentity -Port $Port
   if ($null -eq $browser) { return $null }
-  $targets = Get-DreamSkinCdpTargets -Port $Port
+  $targets = @(Get-DreamSkinCdpTargets -Port $Port)
   if ($targets.Count -eq 0) { return $null }
   if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
   return [pscustomobject]@{
@@ -2226,6 +2434,71 @@ function Get-DreamSkinReplacementProcesses {
     }
   }
   return $matched
+}
+
+# A failed launch can leave an intact Studio window on screen before the
+# watcher and state.json have been committed. Never treat an arbitrary CDP
+# listener, a URL containing debug flags, or another profile as that window.
+function Test-DreamSkinReconnectCommand {
+  param([string]$Command, [string]$Executable, [int]$Port, [string]$Profile)
+  if (!$Command -or !$Executable -or !$Profile -or $Command.Length -gt 32768) { return $false }
+  $expected = ConvertTo-DreamSkinArgumentLine @(
+    $Executable, '--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$Port", "--user-data-dir=$Profile")
+  return $Command.TrimEnd() -imatch ('\A' + [regex]::Escape($expected) +
+    '(?: codex://threads/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?\z')
+}
+
+function Get-DreamSkinReconnectIdentity {
+  param([object]$Codex, [object]$PreviousState, [string]$StateRoot,
+        [int]$ProcessId, [long]$StartedTicks)
+  $profile = Join-Path $StateRoot 'cdp-profile'
+  if (!$PreviousState -or !$Codex -or !$Codex.RegisteredPackageVerified -or
+      !$PreviousState.managedCodexPid -or !$PreviousState.managedCodexStartedAt -or
+      !$PreviousState.browserId -or $PreviousState.codexPackageFullName -cne $Codex.PackageFullName -or
+      !(Test-DreamSkinPathEqual $profile $PreviousState.profilePath) -or
+      (Get-DreamSkinProcessStartedAt $PreviousState.managedCodexPid) -ceq $PreviousState.managedCodexStartedAt -or
+      ($PreviousState.injectorStartedAt -and
+        (Get-DreamSkinProcessStartedAt $PreviousState.injectorPid) -ceq $PreviousState.injectorStartedAt)) {
+    throw 'Studio reconnect requires an inactive recorded session and its registered package and profile.'
+  }
+  Assert-DreamSkinNoReparseComponents -Path $profile
+  Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
+  $port = [int]$PreviousState.port
+  Assert-DreamSkinPort -Port $port
+  $target = Get-Process -Id $ProcessId -ErrorAction Stop
+  try {
+    $null = $target.Handle
+    $created = $target.StartTime.ToUniversalTime()
+    $window = $target.MainWindowHandle
+    if ($target.HasExited -or $created.Ticks -ne $StartedTicks -or
+        $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+        !(Test-DreamSkinPathEqual $target.Path $Codex.Executable) -or
+        !(Test-DreamSkinOwnedMainWindow $ProcessId $window) -or (Test-DreamSkinExternalDebugger $target)) {
+      throw 'The requested Studio window could not be verified.'
+    }
+    $entry = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+    if (!$entry -or !$entry.CreationDate -or $entry.ProcessId -ne $ProcessId -or
+        $entry.SessionId -ne $target.SessionId -or
+        [Math]::Abs(($created - $entry.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1 -or
+        !(Test-DreamSkinPathEqual $entry.ExecutablePath $Codex.Executable) -or
+        !(Test-DreamSkinReconnectCommand $entry.CommandLine $Codex.Executable $port $profile)) {
+      throw 'The window was not started with the exact Studio profile and loopback arguments.'
+    }
+    for ($pass = 0; $pass -lt 2; $pass++) {
+      $listeners = @(Get-DreamSkinPortListeners -Port $port)
+      if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $ProcessId -or
+          $listeners[0].LocalAddress -cne '127.0.0.1' -or $target.HasExited) {
+        throw 'The Studio loopback listener changed.'
+      }
+      if (!$pass) { $identity = Get-DreamSkinVerifiedCdpIdentity -Port $port -Codex $Codex }
+    }
+    $target.Refresh()
+    if (!$identity -or !$identity.BrowserId -or $identity.TargetCount -lt 1 -or $target.HasExited -or
+        $target.MainWindowHandle -ne $window -or !(Test-DreamSkinOwnedMainWindow $ProcessId $window)) {
+      throw 'The Studio browser did not retain the verified window and page.'
+    }
+    return $identity
+  } finally { $target.Dispose() }
 }
 
 function Get-DreamSkinAuthorizedReplacement {

@@ -1168,6 +1168,13 @@ internal sealed class WallpaperEngineDialog : Form
           }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
+        catch (SkinConnectionException error)
+        {
+          if (!_disposed) _status.Text = _embedded ? "皮肤未连接" : error.Message;
+          // All queued items share the disconnected client. The manager
+          // shows the complete recovery instructions in the inspector.
+          break;
+        }
         catch (Exception error) { if (!_disposed) _status.Text = error.Message; }
         _currentApply = _queuedApply;
         _queuedApply = null;

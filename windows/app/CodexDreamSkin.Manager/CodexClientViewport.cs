@@ -11,6 +11,38 @@ internal static class CodexClientViewport
   private const string PackageName = "OpenAI.Codex";
   private const string PublisherId = "2p2nqsd0c76g0";
 
+  // A hint for choosing the action in Studio, never authorization to take
+  // over a window. PowerShell rechecks the process, profile and endpoint.
+  internal static bool OwnsStudioPort(int pid, int port)
+  {
+    if (pid <= 0 || port is < 1024 or > 65535) return false;
+    // AF_INET / TCP_TABLE_OWNER_PID_LISTENER. Studio launches on 127.0.0.1.
+    const int rowSize = 24;
+    int size = 4096;
+    for (int attempt = 0; attempt < 3 && size is >= 4 and <= 4 * 1024 * 1024; attempt++)
+    {
+      var rows = new byte[size];
+      var result = GetExtendedTcpTable(rows, ref size, false, 2, 3, 0);
+      if (result == 122) continue;
+      if (result != 0 || size < 4 || size > rows.Length) return false;
+      int count = BitConverter.ToInt32(rows, 0);
+      if (count < 0 || count > (size - 4) / rowSize) return false;
+      for (int i = 0; i < count; i++)
+      {
+        int start = 4 + i * rowSize;
+        if (rows[start + 8] * 256 + rows[start + 9] == port &&
+            BitConverter.ToUInt32(rows, start + 4) == 0x0100007f &&
+            BitConverter.ToInt32(rows, start + 20) == pid) return true;
+      }
+      break;
+    }
+    return false;
+  }
+
+  [DllImport("iphlpapi.dll", ExactSpelling = true)]
+  private static extern uint GetExtendedTcpTable([Out] byte[] rows, ref int size,
+    [MarshalAs(UnmanagedType.Bool)] bool sorted, int family, int table, uint reserved);
+
   // Only offer a normal restart when there is exactly one registered app
   // window in our session. The startup script revalidates before closing.
   internal static CodexWindowIdentity? SingleWindow()

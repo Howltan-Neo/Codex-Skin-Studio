@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace CodexDreamSkin.Manager;
 
+internal sealed class SkinConnectionException(string message) : InvalidOperationException(message);
+
 internal sealed partial class DreamSkinService : IDisposable
 {
   private readonly RuntimeProvisioner _runtime;
@@ -38,22 +40,45 @@ internal sealed partial class DreamSkinService : IDisposable
     _runner = new PowerShellRunner(runtime);
   }
 
-  public async Task StartAsync(CancellationToken cancellationToken = default)
+  public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null)
   {
+    // Both the title-bar action and applying an item come through here.
+    // Never request a replacement when recovering an interrupted startup.
+    var candidate = await Task.Run(() =>
+    {
+      if (WatcherIsRunning() || CodexClientViewport.SingleWindow() is not { } target) return null;
+      return BindingFor(target) == WindowBinding.Recoverable ? target : null;
+    }, cancellationToken);
+    if (reconnect is not null && reconnect != candidate)
+      throw new SkinConnectionException("Codex 窗口已变化，请重新连接。");
+    string[] arguments = candidate is null ? [] :
+    [
+      "-ReconnectCodexPid", candidate.Pid.ToString(CultureInfo.InvariantCulture),
+      "-ReconnectCodexStartedTicks", candidate.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
+    ];
     var result = await _runner.RunScriptAsync(
       _runtime.StartScript,
-      Array.Empty<string>(),
+      arguments,
       cancellationToken,
       captureOutput: true,
       timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds);
+    if (result.ExitCode != 0)
+    {
+      if (candidate is not null)
+        throw new SkinConnectionException("未能确认当前窗口的连接。窗口已保留，请稍后再点「重新连接」。");
+      if (result.StandardError.Contains("Codex must be closed by the user", StringComparison.Ordinal))
+        throw new SkinConnectionException("当前窗口还没有加载皮肤。请保存草稿，然后点击上方「重启并应用」。");
+      if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
+        throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
+    }
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
 
   internal async Task<bool> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
   {
     if (await Task.Run(() => CodexClientViewport.SingleWindow() != expected || WatcherIsRunning() ||
-          IsManagedWindow(expected), token))
-      throw new InvalidOperationException("Codex 窗口状态已变化，请重新检查后再试。");
+          BindingFor(expected) != WindowBinding.Ordinary, token))
+      throw new SkinConnectionException("Codex 窗口状态已变化，请重新检查后再试。");
     var arguments = new List<string>
     {
       "-ReplaceCodexPid", expected.Pid.ToString(CultureInfo.InvariantCulture),
@@ -74,9 +99,14 @@ internal sealed partial class DreamSkinService : IDisposable
     if (result.ExitCode != 0)
     {
       var stillOpen = await Task.Run(() => CodexClientViewport.SingleWindow() == expected, token);
-      throw new InvalidOperationException(stillOpen
-        ? "原窗口仍在运行。请保存草稿并从 Codex 菜单退出，然后点击启动。"
-        : "带皮肤的 Codex 未能启动。请确认原窗口已退出，再点击启动。");
+      if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
+        throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
+      if (!stillOpen && await Task.Run(() => CodexClientViewport.SingleWindow() is { } current &&
+          BindingFor(current) == WindowBinding.Recoverable, token))
+        throw new SkinConnectionException("Codex 已打开，皮肤还未连接。点击上方「重新连接」即可保留当前会话。");
+      throw new SkinConnectionException(stillOpen
+        ? "原窗口仍在运行。请保存草稿，从 Codex 菜单退出后再点击「启动 Codex」。"
+        : "未能启动带皮肤的 Codex。请确认原窗口已退出，再点击「启动 Codex」。");
     }
     return result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal);
   }
@@ -1065,16 +1095,23 @@ internal sealed partial class DreamSkinService : IDisposable
       var root = state.RootElement;
       if ((root.TryGetProperty("watcherStopped", out var stopped) && stopped.ValueKind == JsonValueKind.True) ||
           !root.TryGetProperty("port", out var port) || !port.TryGetInt32(out int cdpPort) || cdpPort is < 1024 or > 65535 ||
+          !root.TryGetProperty("managedCodexPid", out var client) || !client.TryGetInt32(out int clientPid) || clientPid <= 0 ||
+          !root.TryGetProperty("managedCodexStartedAt", out var born) || born.ValueKind != JsonValueKind.String ||
+          !DateTimeOffset.TryParse(born.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var clientStarted) ||
           !root.TryGetProperty("injectorPid", out var id) || !id.TryGetInt32(out var pid) || pid <= 0 ||
           !root.TryGetProperty("injectorStartedAt", out var time) || time.ValueKind != JsonValueKind.String ||
           !DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started))
         return false;
       using var process = Process.GetProcessById(pid);
+      // A dying watcher and a new client can briefly coexist on the same
+      // port. Do not show "connected" or dismiss recovery instructions until
+      // the recorded client itself owns that listener.
+      using var host = Process.GetProcessById(clientPid);
       var active = !process.HasExited &&
         process.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase) &&
         process.StartTime.ToUniversalTime() == started.UtcDateTime &&
-        System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
-          .Any(endpoint => endpoint.Port == cdpPort && System.Net.IPAddress.IsLoopback(endpoint.Address));
+        !host.HasExited && host.StartTime.ToUniversalTime() == clientStarted.UtcDateTime &&
+        CodexClientViewport.OwnsStudioPort(clientPid, cdpPort);
       if (active)
       {
         try
@@ -1105,26 +1142,38 @@ internal sealed partial class DreamSkinService : IDisposable
   internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible, string? previewIdentity)
   {
     var status = ReadStatus(out var framing);
-    if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target &&
-        !IsManagedWindow(target))
-      status = status with { RestartTarget = target };
+    if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target)
+      status = BindingFor(target) switch
+      {
+        WindowBinding.Ordinary => status with { RestartTarget = target },
+        WindowBinding.Recoverable => status with { ReconnectTarget = target },
+        _ => status,
+      };
     return (status, visible ? ReadStudioSettings(previewIdentity ?? status.AppearanceIdentity, status, framing) : null);
   }
 
-  private bool IsManagedWindow(CodexWindowIdentity target)
+  private enum WindowBinding { Ordinary, Managed, Recoverable, Unknown }
+
+  private WindowBinding BindingFor(CodexWindowIdentity target)
   {
     try
     {
       using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
-      if (state is null) return false;
+      if (state is null) return WindowBinding.Ordinary;
       var root = state.RootElement;
-      return root.TryGetProperty("managedCodexPid", out var pid) && pid.TryGetInt32(out var id) && id == target.Pid &&
-        root.TryGetProperty("managedCodexStartedAt", out var time) && time.ValueKind == JsonValueKind.String &&
-        DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started) &&
-        started.UtcDateTime.Ticks == target.StartedUtcTicks;
+      if (!root.TryGetProperty("managedCodexPid", out var pid) || !pid.TryGetInt32(out var id) || id <= 0 ||
+          !root.TryGetProperty("managedCodexStartedAt", out var time) || time.ValueKind != JsonValueKind.String ||
+          !DateTimeOffset.TryParse(time.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started))
+        return WindowBinding.Unknown;
+      if (id == target.Pid && started.UtcDateTime.Ticks == target.StartedUtcTicks) return WindowBinding.Managed;
+      if (root.TryGetProperty("profilePath", out var profile) &&
+          string.Equals(profile.GetString(), Path.Combine(_runtime.StateRoot, "cdp-profile"), StringComparison.OrdinalIgnoreCase) &&
+          root.TryGetProperty("port", out var port) && port.TryGetInt32(out var number) &&
+          CodexClientViewport.OwnsStudioPort(target.Pid, number)) return WindowBinding.Recoverable;
+      return WindowBinding.Ordinary;
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
-    { return true; }
+    { return WindowBinding.Unknown; }
   }
 
   private DreamSkinStatus ReadStatus(out WallpaperFraming framing)

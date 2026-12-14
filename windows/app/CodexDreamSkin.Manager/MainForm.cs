@@ -62,7 +62,8 @@ internal sealed partial class MainForm : Form
   private readonly StudioReadout _panelLabel = new();
   private readonly Label _selectionTitle = new();
   private readonly Label _selectionMeta = new();
-  private readonly Label _messageLabel = new();
+  private readonly StudioPreviewFeedback _feedback = new();
+  private bool _connectionIssue;
   private readonly ActionButton _transport = new(ActionGlyph.Pause);
   private readonly ActionButton _inspectPlaylist = new(ActionGlyph.Playlist);
   private readonly Label _libraryPathLabel = new();
@@ -278,7 +279,7 @@ internal sealed partial class MainForm : Form
     StudioTheme.Current = next;
     var changeNativeMode = previous.IsDark != next.IsDark;
     next.Restyle(this, previous, changeNativeMode);
-    if (_messageLabel.ForeColor == previous.Error) _messageLabel.ForeColor = next.Error;
+    if (_feedback.HasMessage) _feedback.ApplyTheme();
     next.StyleCaption(Handle, changeNativeMode);
   }
 
@@ -296,6 +297,7 @@ internal sealed partial class MainForm : Form
       _rotation.ListsChanged -= _libraryGrid.Invalidate;
       _rotation.ListsChanged -= RefreshStatus;
       _rotation.WallpaperChanged -= OnApplied;
+      _rotation.ConnectionFailed -= OnGalleryConnectionFailed;
       _releaseTimer.Dispose();
       if (_releaseClient.IsValueCreated) _releaseClient.Value.Dispose();
       Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
@@ -483,7 +485,9 @@ internal sealed partial class MainForm : Form
     _embeddedGallery.ItemApplied += item =>
     {
       RefreshStatus();
-      ShowMessage(item.ApplyMode == "preview" ? $"已应用静态预览 · {item.Title}" : $"已应用 · {item.Title}", false);
+      // The gallery already shows the full title. Keep confirmations on
+      // the same line so long filenames don't move the selected artwork.
+      ShowMessage(item.ApplyMode == "preview" ? "已应用静态预览" : "已应用", false);
     };
     var themes = _themesPage = new SavedThemesPage(_service, _lifetime.Token) { Dock = DockStyle.Fill, Visible = false };
     themes.ThemeSelected += async (item, reveal) =>
@@ -935,45 +939,11 @@ internal sealed partial class MainForm : Form
     _motionButton.Click += async (_, _) => await ToggleMotionAsync();
     CreateComparison();
     _previewHeader.Controls.AddRange([_previewHeading, _previewState, _motionButton, _compareButton, _focusButton]);
-    void ArrangePreviewHeader()
-    {
-      int w = _previewHeader.Width;
-      int h = LogicalToDeviceUnits(33);
-      int title = LogicalToDeviceUnits(_editingCrop || _focusPreview ? 91 : 50);
-      _previewHeading.SetBounds(0, 0, title, h);
-      int end = w;
-      if (_focusButton.Visible)
-      {
-        end -= h;
-        _focusButton.SetBounds(end, 0, h, h);
-      }
-      if (_compareButton.Visible)
-      {
-        _compareButton.StudioIconOnly = end - title < LogicalToDeviceUnits(358);
-        int button = _compareButton.StudioIconOnly ? h : LogicalToDeviceUnits(90);
-        int space = LogicalToDeviceUnits(4);
-        end -= button + space;
-        _compareButton.SetBounds(end, space / 2, button, h - space);
-        end -= space;
-      }
-      if (_motionButton.Visible)
-      {
-        _motionButton.StudioIconOnly = end - title < LogicalToDeviceUnits(196);
-        int button = _motionButton.StudioIconOnly ? h : LogicalToDeviceUnits(90);
-        int space = LogicalToDeviceUnits(4);
-        end -= button + space;
-        _motionButton.SetBounds(end, space / 2, button, h - space);
-        end -= space;
-      }
-      _previewState.SetBounds(title, 0, Math.Max(0, end - title), h);
-      _messageLabel.Bounds = _previewState.Bounds;
-    }
-    _previewHeader.SizeChanged += (_, _) => ArrangePreviewHeader();
-    _previewHeading.TextChanged += (_, _) => ArrangePreviewHeader();
-    _compareButton.VisibleChanged += (_, _) => ArrangePreviewHeader();
-    _motionButton.VisibleChanged += (_, _) => ArrangePreviewHeader();
-    _focusButton.VisibleChanged += (_, _) => ArrangePreviewHeader();
-    _previewHeader.VisibleChanged += (_, _) => ArrangePreviewHeader();
+    _previewHeading.TextChanged += (_, _) => ResizePreview();
+    _compareButton.VisibleChanged += (_, _) => ResizePreview();
+    _motionButton.VisibleChanged += (_, _) => ResizePreview();
+    _focusButton.VisibleChanged += (_, _) => ResizePreview();
+    _previewHeader.VisibleChanged += (_, _) => ResizePreview();
 
     _preview.BackColor = Surface;
     _previewSlot.Height = 170;
@@ -1168,17 +1138,10 @@ internal sealed partial class MainForm : Form
     _appearanceControls = [settingsScroll, tabs];
     settingsScroll.PrepareOnFirstShow(pages.Skip(1), _lifetime.Token);
 
-    _messageLabel.UseMnemonic = false;
-    _messageLabel.BackColor = Surface;
-    _messageLabel.Cursor = Cursors.Hand;
-    _messageLabel.Click += (_, _) => _messageLabel.Visible = false;
-    _messageLabel.ForeColor = TextMuted;
-    _messageLabel.TextAlign = ContentAlignment.MiddleLeft;
-    _messageLabel.AutoEllipsis = true;
-    _messageLabel.Visible = false;
+    _feedback.Dismissed += DismissFeedback;
     previewPane.Controls.Add(panel);
-    _previewHeader.Controls.Add(_messageLabel);
-    _messageLabel.BringToFront();
+    _previewHeader.Controls.Add(_feedback);
+    _feedback.BringToFront();
     panel.Controls.Add(footer);
     previewPane.Controls.Add(_previewHeader);
     EnableDoubleBuffering(panel);
@@ -1311,6 +1274,28 @@ internal sealed partial class MainForm : Form
     }
   }
 
+  private int ArrangePreviewHeader(int width, int dpi, bool compact)
+  {
+    var row = ManagerLayout.PreviewHeader(width, dpi, _editingCrop || _focusPreview,
+      _focusButton.Visible, _compareButton.Visible, _motionButton.Visible);
+    _previewHeading.Bounds = row.Title;
+    if (_focusButton.Visible) _focusButton.Bounds = row.Focus;
+    if (_compareButton.Visible)
+    {
+      _compareButton.StudioIconOnly = row.CompactCompare;
+      _compareButton.Bounds = row.Compare;
+    }
+    if (_motionButton.Visible)
+    {
+      _motionButton.StudioIconOnly = row.CompactMotion;
+      _motionButton.Bounds = row.Motion;
+    }
+    _previewState.Bounds = row.Status;
+    var extra = _feedback.Arrange(row.Status, width, dpi, compact);
+    _previewState.Visible = !_feedback.IsInline;
+    return extra;
+  }
+
   private void ArrangePreview(Panel panel, Control shell)
   {
     var dpi = shell.DeviceDpi;
@@ -1319,6 +1304,7 @@ internal sealed partial class MainForm : Form
     var headerHeight = Px(shortWindow ? 33 : 41);
     var insets = shell.Padding;
     int width = Math.Max(1, shell.ClientSize.Width - insets.Horizontal);
+    headerHeight += ArrangePreviewHeader(width, dpi, shortWindow);
     int height = Math.Max(1, shell.ClientSize.Height - insets.Vertical - headerHeight);
     bool full = _editingCrop || _focusPreview;
     if (full && !_expandedLayout)
@@ -1716,7 +1702,7 @@ internal sealed partial class MainForm : Form
     {
       _editingCrop = editing;
       if (!editing) RefreshNavigator();
-      if (_messageLabel.Visible) _messageLabel.Hide();
+      DismissFeedback();
       _previewHeading.Text = editing ? "调整画面" : "当前壁纸";
       _resizePanes?.Invoke();
       if (_previewSlot.Parent is ScrollableControl body)
@@ -2250,6 +2236,11 @@ internal sealed partial class MainForm : Form
   private async Task StartFromStudioAsync()
   {
     if (_busy || _disposed) return;
+    if (_lastStatus?.ReconnectTarget is { } reconnect)
+    {
+      await RunOperationAsync("正在重新连接…", () => _service.StartAsync(_lifetime.Token, reconnect), "皮肤已恢复");
+      return;
+    }
     if (_lastStatus?.RestartTarget is not { } target)
     {
       await RunOperationAsync("正在启动 Codex 动态壁纸…", () => _service.StartAsync(_lifetime.Token), "Codex 动态壁纸已启动。");
@@ -2351,7 +2342,11 @@ internal sealed partial class MainForm : Form
         _lastStatus = status;
         _trayIcon.Text = $"{DisplayName} · {status.Summary}";
         _pauseRequested = status.Paused;
-        if (!Visible || WindowState == FormWindowState.Minimized) continue;
+        if (!Visible || WindowState == FormWindowState.Minimized)
+        {
+          _rotation.RecoverTrayScene(status);
+          continue;
+        }
         ApplyStatus(status, settings);
         if (settings is not null && identity == _previewIdentity && generation == _lookGeneration)
           _receiveStudioSettings?.Invoke(settings, true);
@@ -2367,6 +2362,7 @@ internal sealed partial class MainForm : Form
 
   private void ApplyStatus(DreamSkinStatus status, Dictionary<string, int>? settings)
   {
+    if (_connectionIssue && status.WatcherRunning && status.CodexRunning && !status.Paused) DismissFeedback();
     var summary = status.Summary;
     if (!status.Paused && status.WatcherRunning && status.CodexRunning && settings is not null)
     {
@@ -2377,8 +2373,9 @@ internal sealed partial class MainForm : Form
       _rotation.ObservePlayback(status.WatcherRunning && !status.Paused &&
         settings.GetValueOrDefault("paused") == 0 && settings.GetValueOrDefault("focused") == 0);
     _statusLabel.Text = summary;
-    _startButton.Text = status.RestartTarget is not null ? "重启并应用" : status.WatcherRunning ? "重新应用" : "启动 Codex";
-    var startLabel = status.RestartTarget is not null ? "正常关闭 Codex，再带皮肤重启" : "启动或重新应用 Codex 动态壁纸";
+    _startButton.Text = status.LaunchLabel;
+    var startLabel = status.ReconnectTarget is not null ? "保留当前 Codex 窗口和会话，重新连接皮肤" :
+      status.RestartTarget is not null ? "正常关闭 Codex，再带皮肤重启" : "启动或重新应用 Codex 动态壁纸";
     if (_startButton.AccessibleName != startLabel)
     {
       _startButton.AccessibleName = startLabel;
@@ -2453,19 +2450,37 @@ internal sealed partial class MainForm : Form
     UpdateActionState();
   }
 
+  private void DismissFeedback()
+  {
+    if (!_feedback.HasMessage) return;
+    _messageExpiry.Stop();
+    _connectionIssue = false;
+    _feedback.SetMessage("", false);
+    ResizePreview();
+  }
+
   private void ShowMessage(string message, bool error)
   {
-    _messageLabel.Text = message;
-    _messageLabel.ForeColor = error ? StudioTheme.Current.Error : TextMuted;
-    _toolTip.SetToolTip(_messageLabel, message);
-    _messageLabel.Visible = true;
+    _connectionIssue = false;
     _messageExpiry.Stop();
+    _feedback.SetMessage(message, error);
+    ResizePreview();
     if (!error) _messageExpiry.Start();
+  }
+
+  private void OnGalleryConnectionFailed(SkinConnectionException error)
+  {
+    // RunOperationAsync already owns errors from the framing editor.
+    if (!_disposed && !_busy) ShowError(error);
   }
 
   private void ShowError(Exception exception)
   {
+    if (exception is SkinConnectionException && Visible && WindowState != FormWindowState.Minimized &&
+        !_previewHeader.Visible) RevealInspector();
     ShowMessage(exception.Message, true);
+    _connectionIssue = exception is SkinConnectionException;
+    if (_connectionIssue) RefreshStatus();
     if (!Visible || WindowState == FormWindowState.Minimized)
     {
       _trayIcon.ShowBalloonTip(3500, DisplayName, "操作未完成。打开管理器查看原因并重试。", ToolTipIcon.Warning);
@@ -2521,7 +2536,8 @@ internal sealed partial class MainForm : Form
         }
       }
       var (paused, focused) = _service.GetPlaybackPreferences();
-      launch.Text = _lastStatus?.RestartTarget is null ? "启动 / 重新应用" : "重启并应用皮肤";
+      launch.Text = _lastStatus?.ReconnectTarget is not null ? "重新连接皮肤" :
+        _lastStatus?.RestartTarget is null ? "启动 / 重新应用" : "重启并应用皮肤";
       launch.Enabled = !_busy;
       playback.Text = WallpaperPlaybackLabel(paused);
       playback.Enabled = focus.Enabled = !_busy;

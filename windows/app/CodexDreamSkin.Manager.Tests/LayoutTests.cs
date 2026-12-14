@@ -2,8 +2,75 @@ using CodexDreamSkin.Manager;
 
 internal static class LayoutTests
 {
+  private static void CheckPreviewFeedback()
+  {
+    const string problem = "原窗口仍在运行。请保存草稿并从 Codex 菜单退出，然后点击启动。";
+    using var feedback = new StudioPreviewFeedback();
+    foreach (int dpi in new[] { 96, 120, 144, 168, 192 })
+    {
+      int Px(int n) => (int)Math.Round(n * dpi / 96d);
+      foreach (var logical in new[] { 192, 234, 287, 344, 465, 640 })
+      foreach (var expanded in new[] { false, true })
+      foreach (var compare in new[] { false, true })
+      foreach (var motion in new[] { false, true })
+      {
+        if (expanded && logical < 440) continue;
+        int width = Px(logical);
+        var row = ManagerLayout.PreviewHeader(width, dpi, expanded, true, compare, motion);
+        Check(row.Title.Bottom == row.Status.Bottom && row.Status.Left == row.Title.Right &&
+          row.Focus.Right == width && row.Focus.Width == Px(33), "preview labels share a baseline and zoom stays anchored");
+        var parts = new[] { row.Title, row.Status, row.Motion, row.Compare, row.Focus }
+          .Where(b => b.Width > 0).ToArray();
+        Check(parts.Zip(parts.Skip(1)).All(p => p.First.Right <= p.Second.Left),
+          "preview controls never overlap in a narrow inspector");
+        feedback.SetMessage(problem, true);
+        var extra = feedback.Arrange(row.Status, width, dpi, logical < 300);
+        Check(extra > 0 && !feedback.IsInline && feedback.Top > row.Title.Bottom &&
+          feedback.Width == width && feedback.Bottom <= row.Title.Bottom + extra &&
+          feedback.Text == problem, "actionable errors own the full next row, clear of both buttons");
+      }
+      var normal = ManagerLayout.PreviewHeader(Px(360), dpi, false, true, false, true);
+      feedback.SetMessage("已应用", false);
+      Check(feedback.Arrange(normal.Status, Px(360), dpi, false) == 0 && feedback.IsInline &&
+        feedback.Bounds == normal.Status, "short confirmations use the status row without changing preview layout");
+    }
+    var slot = new Rectangle(50, 0, 80, 33);
+    feedback.SetMessage(string.Join("\n", Enumerable.Repeat(problem, 30)), true);
+    Check(feedback.Arrange(slot, 240, 96, true) <= 80 &&
+      feedback.Controls.OfType<TextBox>().Any(box => box.Visible && box.ReadOnly &&
+        box.Text == feedback.Text && box.ScrollBars == ScrollBars.Vertical), "long feedback is scrollable and bounded");
+    feedback.SetMessage("", false);
+    Check(!feedback.Visible && !feedback.HasMessage && feedback.Arrange(slot, 240, 96, true) == 0,
+      "closing feedback restores the original header");
+  }
+
+  private static void CheckReconnectHint()
+  {
+    var status = new DreamSkinStatus(false, true, false, null, null, null, 100);
+    var target = new CodexWindowIdentity(Environment.ProcessId, 1, 1);
+    Check((status with { RestartTarget = target }).LaunchLabel == "重启并应用" &&
+      (status with { ReconnectTarget = target }).LaunchLabel == "重新连接" &&
+      (status with { WatcherRunning = true }).LaunchLabel == "重新应用", "reconnection is distinct from restart");
+    using var local = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+    local.Start();
+    var port = ((System.Net.IPEndPoint)local.LocalEndpoint).Port;
+    Check(CodexClientViewport.OwnsStudioPort(Environment.ProcessId, port) &&
+      !CodexClientViewport.OwnsStudioPort(int.MaxValue, port), "the port hint is scoped to the owning process");
+    local.Stop();
+    Check(!CodexClientViewport.OwnsStudioPort(Environment.ProcessId, port), "closed listeners cannot be reused");
+  }
+
   internal static void Run()
   {
+    // The console runner has no UI message loop for later async tests.
+    var autoInstall = WindowsFormsSynchronizationContext.AutoInstall;
+    try
+    {
+      WindowsFormsSynchronizationContext.AutoInstall = false;
+      CheckPreviewFeedback();
+    }
+    finally { WindowsFormsSynchronizationContext.AutoInstall = autoInstall; }
+    CheckReconnectHint();
     foreach (var dpi in new[] { 96, 120, 144, 168, 192 })
     {
       int lastGallery = 0, lastRail = 0, lastInspector = 0;

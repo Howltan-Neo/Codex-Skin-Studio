@@ -13,6 +13,8 @@ param(
   [guid]$UpdateFromBrowser,
   [int]$ReplaceCodexPid,
   [long]$ReplaceCodexStartedTicks,
+  [int]$ReconnectCodexPid,
+  [long]$ReconnectCodexStartedTicks,
   [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
   [string]$ResumeThreadId,
   [ValidatePattern('^[A-F0-9]{96}$')][string]$ResumeSelection,
@@ -24,6 +26,13 @@ $ErrorActionPreference = 'Stop'
 $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 $ProfilePathExplicit = $PSBoundParameters.ContainsKey('ProfilePath') -and [bool]$ProfilePath
 $replacementRequested = $PSBoundParameters.ContainsKey('ReplaceCodexPid') -or $PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks')
+$reconnectRequested = $PSBoundParameters.ContainsKey('ReconnectCodexPid') -or $PSBoundParameters.ContainsKey('ReconnectCodexStartedTicks')
+if ($reconnectRequested -and ($ReconnectCodexPid -le 0 -or $ReconnectCodexStartedTicks -le 0 -or
+    $replacementRequested -or $RestartExisting -or $PromptRestart -or $ExistingManagedSessionOnly -or
+    $ForegroundInjector -or $UpdateAttempt -or $UpdateFromBrowser -or $TaskbarWatcherFor -or
+    $SavedThemeDirectory -or $PortExplicit -or $ProfilePathExplicit)) {
+  throw 'Reconnect requires one specific window and cannot launch or replace a client.'
+}
 if ($replacementRequested -and (!$PSBoundParameters.ContainsKey('ReplaceCodexPid') -or
     !$PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks') -or $ReplaceCodexPid -le 0 -or $ReplaceCodexStartedTicks -le 0)) {
   throw 'Authorized replacement requires both a process ID and its creation time.'
@@ -86,6 +95,15 @@ if ($TaskbarWatcherFor) {
             [void][CodexDreamSkin.TaskbarWindow]::UpdateWindows([uint32]$browser.Id, $codex.AppUserModelId, $codex.Executable, $false)
           } else {
             [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $browser.Id -StartedAt $state.managedCodexStartedAt)
+          }
+          if (('CodexDreamSkin.TaskbarWindow' -as [type]) -and
+              ([CodexDreamSkin.TaskbarWindow]::NewToastCandidate -or $updateLogCursor.PendingWindow)) {
+            try {
+              $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+              if (!$attemptId) {
+                Resolve-DreamSkinToastWindow -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex
+              }
+            } catch { Write-Verbose 'Unable to verify a duplicate notification window.' }
           }
         }
         if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
@@ -233,6 +251,16 @@ try {
       }
     }
   }
+  $expectedStartedAt = "$($previousState.managedCodexStartedAt)"
+  if ($reconnectRequested) {
+    if ($cdpIdentity -or !$candidateMatchesCurrent) { throw 'The saved Studio connection has changed.' }
+    $cdpIdentity = Get-DreamSkinReconnectIdentity -Codex $savedCodex -PreviousState $previousState -StateRoot $StateRoot `
+      -ProcessId $ReconnectCodexPid -StartedTicks $ReconnectCodexStartedTicks
+    if (!$cdpIdentity) { throw 'The requested Studio window could not be reconnected.' }
+    $expectedPid = $ReconnectCodexPid
+    $expectedStartedAt = [DateTime]::new($ReconnectCodexStartedTicks, [DateTimeKind]::Utc).ToString('o')
+    $codex = $savedCodex
+  }
   $debugReady = $null -ne $cdpIdentity
   if ($ExistingManagedSessionOnly -and -not $debugReady) {
     throw 'An active, identity-verified Skin Studio session is required. No Codex process was launched.'
@@ -355,7 +383,7 @@ try {
       throw 'The verified endpoint does not belong to the Skin Studio launched process.'
     }
     $managedCodexStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $expectedPid
-    if (-not $managedCodexStartedAt -or ($debugReady -and $managedCodexStartedAt -cne "$($previousState.managedCodexStartedAt)")) {
+    if (-not $managedCodexStartedAt -or ($debugReady -and $managedCodexStartedAt -cne $expectedStartedAt)) {
       throw 'The managed Codex process creation time could not be verified.'
     }
   } catch {
