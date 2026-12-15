@@ -68,6 +68,28 @@ try {
   $null=Read-DreamSkinUpdaterLog $cursor
   if ($cursor.MainLog -ine $rotatedLog) { throw 'New active journal was not selected' }
   $log=$rotatedLog
+  if (Test-DreamSkinNewToastOffer $cursor) { throw 'Probed an unchanged journal' }
+  $issued=[DateTimeOffset]::UtcNow.ToString('o')
+  $uuid='11111111-2222-4333-8444-555555555555'
+  $sampleOffer=$issued+' info [desktop-notifications] show notification actionCount=0 kind=turn-complete notificationId=turn-["'+$uuid+'","fixture","local","'+$uuid+'","'+$uuid+'"]'
+  [IO.File]::AppendAllText($log,'unrelated'+[Environment]::NewLine+$sampleOffer.Substring(0,42))
+  $cursor.NextOfferProbe=$null
+  if (Test-DreamSkinNewToastOffer $cursor) { throw 'Probed an incomplete marker' }
+  $null=Read-DreamSkinUpdaterLog $cursor
+  [IO.File]::AppendAllText($log,$sampleOffer.Substring(42)+[Environment]::NewLine)
+  if (Test-DreamSkinNewToastOffer $cursor) { throw 'Probe ignored its cooldown' }
+  $cursor.NextOfferProbe=$null
+  if (!(Test-DreamSkinNewToastOffer $cursor) -or $cursor.NewOffers -or $cursor.OfferProof) {
+    throw 'Probe missed a split marker or authorized it without the cursor'
+  }
+  $cursor.NextOfferProbe=$null
+  if (Test-DreamSkinNewToastOffer $cursor) { throw 'Probed the same tail twice' }
+  $null=Read-DreamSkinUpdaterLog $cursor
+  if ($cursor.NewOffers -ne 1 -or !$cursor.OfferProof) { throw 'Missed the fresh notification before the idle sweep' }
+  $cursor.NewOffers=0
+  $cursor.OfferedTicks=0L
+  $cursor.OfferProof=$null
+  'PASS quick click lookahead, split journal line, cooldown and single-use hint'
   $events.WatchToast([uint32]$other.Id)
   # Only the two fixture windows are eligible. No shell properties on real clients.
   [void]$type::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
@@ -203,7 +225,9 @@ try {
     $relay = Start-Process -FilePath $exe -ArgumentList "relay$n" -WorkingDirectory $scratch -WindowStyle Hidden -PassThru
     $null = $relay.Handle
     $script:children += $relay
-    [void](Wait-ForMarker "relay$n.handle")
+    # The forwarded activation may exit before it has a frame. Pin the real
+    # process handle, not the completion of an unrelated CLR/UI startup.
+    if ($relay.HasExited -or !$relay.Handle) { throw 'Relay did not start' }
   }
   function Start-ExistingWindow([int]$n, [DateTime]$serviceTime) {
     $events.Arm($main,$owner,$other,$scratch,$owner.Id,$serviceTime)
@@ -293,10 +317,9 @@ try {
   if (!$pending.Delayed) { throw 'Missing timeout fixture hold' }
   [void](Wait-ForMarker "toast.restored.$n")
   $events.Wait(120)
-  $restored=$events.TakeShow()
-  if ($pending.Delayed -or !$restored -or $restored.Delayed -or $pending.Confirm($main.Id) -or
+  $other.Refresh()
+  if ($pending.Delayed -or $events.HasShow -or $other.MainWindowHandle -ne $otherHandle -or $pending.Confirm($main.Id) -or
       [IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw 'Unconfirmed window stayed hidden or was closed' }
-  $restored.Dispose()
   Remove-FixtureShow $n
   "PASS ordinary tray re-open, service PID reuse, pause and unconfirmed activation restored exactly once"
   # When the click reached the live journal before the SHOW, the forwarding
@@ -373,8 +396,18 @@ try {
     $body=$body.Replace('private long ReadShell(DateTimeOffset shown) {',@"
       public int Reads;
       public bool Delivered;
+      public bool PairFixture;
+      public bool InvalidPair;
+      public void ExistingFocus(IntPtr handle) {
+        Receive(resumeHook,3,handle,0,0,0,unchecked((uint)Environment.TickCount));
+      }
       private long ReadShell(DateTimeOffset shown) {
         Reads++;
+        if (PairFixture) {
+          var launch = shown.AddMilliseconds(-153);
+          return Delivered && ShellNotification.Match(shown, offered, lastShell, launch,
+            launch.AddMilliseconds(InvalidPair ? 25 : 5), false) ? launch.UtcTicks : 0;
+        }
         return Delivered ? shown.UtcTicks : 0;
       }
       private long ProductionReadShell(DateTimeOffset shown) {
@@ -463,6 +496,9 @@ try {
       $late.Delivered=$case -ne 'missing'
       [void]$other.WaitForExit(45)
       for ($pass=0; $pass -lt 12 -and $cursor.PendingWindow; $pass++) {
+        # Keep this assertion on the three fast reads. The separate delayed
+        # delivery cases below cover the remaining four journal slots.
+        if (([DateTimeOffset]::UtcNow-$notice.Shown).TotalMilliseconds -ge 205) { break }
         Resolve-DreamSkinToastWindow @params
         [void]$other.WaitForExit(11)
       }
@@ -481,6 +517,134 @@ try {
     }
     "PASS late Windows evidence after missed SHOW, input change, denied focus, missing events and bounded retries"
   } finally { $late.Dispose(); $cursor.Signals=$null }
+  # Delivery lag is not the difference between the two event timestamps.
+  # Exercise the real SHOW hook, parent/process checks, rollback timer and
+  # PS dispatcher. Only the OS event records and foreground are fixtures.
+  $machine=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id,$null)
+  # Keep the native owner checks in Resolve. At the CLI boundary use the
+  # fixture's runtime paths and a single synthetic disappearing tag. The
+  # real selection code must consume the right proof exactly once.
+  $dispatch=@{calls=0}
+  $engine=Get-DreamSkinRuntimeEnginePaths $scratch
+  $state.nodePath=Join-Path $engine.Runtime 'node\node.exe'
+  $state.injectorPath=Join-Path $engine.Scripts 'injector.mjs'
+  $state.port=5555
+  $selection=${function:Invoke-DreamSkinToastSelection}
+  function Get-DreamSkinToastTags { return @{} }
+  function Invoke-DreamSkinNative {
+    param($FilePath,$ArgumentList,[switch]$DiscardStderr)
+    $dispatch.calls++
+    $dispatch.args=@($ArgumentList)
+  }
+  function Invoke-DreamSkinToastSelection {
+    param($Cursor,$Notice,$Browser,$Owner,$State,$Root,$Codex)
+    & $selection $Cursor $Notice $Browser @{Path=$State.nodePath; HasExited=$Owner.HasExited} $State $Root $Codex
+  }
+  try {
+    $cursor.Signals=$machine
+    $cursor.OfferedTicks=[DateTimeOffset]::UtcNow.AddSeconds(-113).UtcTicks
+    $cursor.ClickAt=$null
+    $machine.SetJournal($null,$cursor.OfferedTicks-10000000,0)
+    $machine.SetApplication('pkg','app','test.exe',$cursor.OfferedTicks)
+    $machine.PairFixture=$true
+    foreach ($case in 'tray-200','tray-500','tray-1000','existing-500','input-500','invalid-200','missing-2000','offer-1000') {
+      $n++
+      $delay=[int]$case.Split('-')[1]
+      $existing=$case.StartsWith('existing-')
+      $machine.WatchToast(0)
+      $machine.Reads=0
+      $machine.Delivered=$false
+      $machine.InvalidPair=$case.StartsWith('invalid-')
+      $dispatch.calls=0
+      $proof=New-DreamSkinToastTarget $sampleOffer
+      if (!$proof) { throw 'Missing fixture proof' }
+      $cursor.ToastTags=@{([string]$n)=$true}
+      $cursor.ToastTargets=@{([string]$n)=@{Proof=$proof;Expires=[DateTimeOffset]::UtcNow.AddMinutes(1)}}
+      $lateOffer=$case.StartsWith('offer-')
+      if ($lateOffer) {
+        # The client wrote its earlier offer after SHOW. The tag already
+        # vanished, so the original may return but navigation must abstain.
+        $machine.SetJournal($null,$cursor.Started.UtcTicks,0)
+        $cursor.ToastTargets=@{}
+        $cursor.ToastTags=@{}
+        $cursor.OfferedTicks=0L
+        $cursor.NewOffers=0
+      }
+      $fake::Requests=0
+      $fake::AllowFocus=$true
+      $fake::Foreground=$otherHandle
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      if ($existing) {
+        New-Marker "toast.show.$n"
+        [void](Wait-ForMarker "toast.shown.$n")
+        [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      }
+      $machine.WatchToast([uint32]$other.Id)
+      $machine.Arm($main,$owner,$other,$scratch,$owner.Id,$owner.StartTime)
+      if ($existing) { $machine.ExistingFocus($otherHandle) }
+      else { Start-NotifyInvocation $n; New-Marker "toast.show.$n" }
+      $limit=[DateTime]::UtcNow.AddMilliseconds(900)
+      do { $machine.Wait(35) } while (!$machine.HasShow -and [DateTime]::UtcNow -lt $limit)
+      $notice=$machine.TakeShow()
+      if (!$notice -or $notice.WasVisible -ne $existing -or $notice.Delayed -eq $existing -or
+          $notice.WindowsActivation -or $fake::Requests) { throw "Incorrect provisional state for $case" }
+      $hidden='none'
+      if (!$existing) {
+        $ticks=[long](Wait-ForMarker "toast.hidden.$n")
+        $hidden=[Math]::Round($ticks*1000.0/[Diagnostics.Stopwatch]::Frequency,1)
+      }
+      $cursor.PendingWindow=@{Id=$other.Id; At=$notice.Shown; Handle=$otherHandle; Notice=$notice}
+      $changed=$false
+      do {
+        $age=([DateTimeOffset]::UtcNow-$notice.Shown).TotalMilliseconds
+        $machine.Delivered=$age -ge $delay
+        if ($lateOffer -and !$cursor.OfferedTicks -and $age -ge 190) {
+          $line=$sampleOffer.Replace($issued,$notice.Shown.AddMilliseconds(-400).ToString('o'))
+          [IO.File]::AppendAllText($log,$line+[Environment]::NewLine)
+          $null=Read-DreamSkinUpdaterLog $cursor
+          if (!$cursor.OfferedTicks -or !$cursor.NewOffers) { throw 'Late offer not observed by the pending cursor' }
+        }
+        if (!$changed -and $case.StartsWith('input-') -and $age -ge 350) { $fake::LastAction++; $changed=$true }
+        Resolve-DreamSkinToastWindow @params
+        if (!$machine.Delivered -and $fake::Requests) { throw "Premature activation for $case" }
+        if (!$cursor.PendingWindow) { break }
+        $machine.Wait($(if ($age -lt 120){12}else{65}))
+      } while ($age -lt 1420)
+      if ($case.StartsWith('tray-') -or $existing -or $lateOffer) {
+        if ($dispatch.calls -ne [int](!$lateOffer) -or $cursor.ToastTargets.Count -or
+            (!$lateOffer -and ($dispatch.args[1] -cne 'notification-selection' -or $dispatch.args[4] -cne $proof))) {
+          throw "Wrong dispatch for $case, calls=$($dispatch.calls), remaining tickets=$($cursor.ToastTargets.Count)"
+        }
+        if ($cursor.PendingWindow -or $fake::Requests -ne 1 -or $fake::Foreground -ne $mainHandle -or
+            !$notice.WindowsActivation -or [IO.File]::Exists((Join-Path $scratch "toast.restored.$n"))) {
+          throw "Late evidence did not return to the original for $case, reads=$($machine.Reads)"
+        }
+        if ($existing) {
+          if ([IO.File]::Exists((Join-Path $scratch "toast.hidden.$n"))) { throw 'Existing window hidden' }
+          Remove-FixtureShow $n
+        }
+      } else {
+        if ($notice.WindowsActivation -or $fake::Requests -or $dispatch.calls -or $fake::Foreground -ne $otherHandle) {
+          throw "Unsafe foreground change for $case"
+        }
+        [void](Wait-ForMarker "toast.restored.$n")
+        $notice.Dispose()
+        $cursor.PendingWindow=$null
+        $machine.Wait(35)
+        if ($machine.HasShow) { throw "A rollback became a second activation for $case" }
+        Remove-FixtureShow $n
+      }
+      if ($machine.Reads -gt 7 -or [IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) {
+        throw "Excessive reads or destructive return for $case, reads=$($machine.Reads)"
+      }
+      "PASS Windows delivery $case, reads=$($machine.Reads), hidden ms=$hidden, focus requests=$($fake::Requests)"
+    }
+  } finally {
+    ${function:Invoke-DreamSkinToastSelection}=$selection
+    $machine.Dispose()
+    $cursor.Signals=$null
+    $cursor.ToastTargets=@{}
+  }
   if ($guard.inquiries -ne 4) { throw "Unexpected identity lookup count $($guard.inquiries)" }
   "PASS native notification return, $Rounds shows, first includes negative tests, show-to-hide ms: $($elapsed -join ', ')"
 } finally {
@@ -489,7 +653,7 @@ try {
   if ($cursor -and $cursor.ToastProcess) { $cursor.ToastProcess.Dispose() }
   New-Marker 'stop'
   foreach ($child in $children) {
-    if (!$child.WaitForExit(38000)) { throw 'Fixture did not exit' }
+    if (!$child.WaitForExit(63000)) { throw 'Fixture did not exit' }
     $child.Dispose()
   }
   Assert-DreamSkinNoReparseComponents $scratch

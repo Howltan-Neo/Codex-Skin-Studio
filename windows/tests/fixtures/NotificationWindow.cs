@@ -84,7 +84,7 @@ internal static class NotificationWindow
             -31000, -31000, 240, 140, IntPtr.Zero, IntPtr.Zero, info.Instance, IntPtr.Zero);
         if (window == IntPtr.Zero) return 3;
         File.WriteAllText(role + ".handle", window.ToInt64().ToString());
-        var until = DateTime.UtcNow.AddSeconds(35);
+        var until = DateTime.UtcNow.AddSeconds(60);
         IntPtr extra = IntPtr.Zero;
         bool checkedMinimized = false, resumed = false, reshown = false;
         while (DateTime.UtcNow < until && !File.Exists("stop")) {

@@ -1,5 +1,11 @@
 # Windows Changelog
 
+## 2.3.1
+
+[中文](../docs/releases/v2.3.1.md) · [English](../docs/releases/v2.3.1-en.md)
+
+- 更早识别新通知。系统记录写入较晚时，Studio 会短暂重试，优先回到带皮肤的原窗口。只有本机会话唯一匹配时才尝试补选，用户切走后停止尝试。
+
 ## 2.3.0
 
 [中文](../docs/releases/v2.3.0.md) · [English](../docs/releases/v2.3.0-en.md)
