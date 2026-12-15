@@ -1454,6 +1454,26 @@ function Sync-DreamSkinToastTags {
   return $ticket
 }
 
+# A canceled presentation is not a click. Only retire old tags which have
+# disappeared. Do not absorb a concurrently arriving tag before its offer,
+# consume an unrelated live ticket, or ask the renderer to navigate.
+function Remove-DreamSkinDismissedToastTags {
+  param([hashtable]$Cursor, [string]$Application)
+  if (!$Cursor.ToastTargets.Count -or $Cursor.NewOffers -or $Cursor.HasMore -or $Cursor.Attempt) { return }
+  $visible = Get-DreamSkinToastTags $Application
+  if ($null -eq $visible) {
+    $Cursor.ToastTargets = @{}
+    $Cursor.ToastTags = $null
+    return
+  }
+  foreach ($tag in @($Cursor.ToastTags.Keys)) {
+    if (!$visible.ContainsKey($tag)) {
+      $Cursor.ToastTags.Remove($tag)
+      $Cursor.ToastTargets.Remove($tag)
+    }
+  }
+}
+
 function Invoke-DreamSkinToastSelection {
   param([hashtable]$Cursor, [object]$Notice, [object]$Browser, [object]$Owner,
         [object]$State, [string]$Root, [object]$Codex)
@@ -1624,12 +1644,16 @@ function Resolve-DreamSkinToastWindow {
   if (([DateTimeOffset]::UtcNow - $pending.At).TotalSeconds -gt 3 -or
       $Browser.HasExited -or $Owner.HasExited -or !$Codex) {
     if ($pending.Notice) { $pending.Notice.Dispose() }
+    if ($pending.Verified -and $Codex -and !$Browser.HasExited -and !$Owner.HasExited) {
+      Remove-DreamSkinDismissedToastTags $Cursor $Codex.AppUserModelId
+    }
     return
   }
   $cached = $Cursor.ToastProcess
   $pinned = $cached -and $cached.Id -eq $pending.Id -and !$cached.HasExited
   $other = if ($pinned) { $cached } else { Get-Process -Id $pending.Id -ErrorAction SilentlyContinue }
   if (!$other) { if ($pending.Notice) { $pending.Notice.Dispose() }; return }
+  $pruneDismissed = $false
   try {
     $null = $other.Handle
     if (!$pending.Handle -or $other.HasExited -or $other.SessionId -ne $Browser.SessionId -or $other.Id -eq $Browser.Id -or
@@ -1699,11 +1723,15 @@ function Resolve-DreamSkinToastWindow {
     if ($wasVisible) {
       if (!$Cursor.Attempt -and !$Cursor.HasMore -and $Cursor.Signals -and
           $pending.Notice.AwaitingShell) { $Cursor.PendingWindow = $pending }
+      else { $pruneDismissed = $true }
       return
     }
     if (!$confirmed) {
-      if ($pending.Notice -and (!$pending.Notice.InputUnchanged -or $Cursor.Attempt -or
-          ($pending.Notice.WindowsActivation -and !$pending.Notice.CanReturn))) { return }
+      if ($pending.Notice -and (!$pending.Notice.InFlight -or !$pending.Notice.InputUnchanged -or $Cursor.Attempt -or
+          ($pending.Notice.WindowsActivation -and !$pending.Notice.CanReturn))) {
+        $pruneDismissed = $true
+        return
+      }
       $Cursor.PendingWindow = $pending
       return
     }
@@ -1732,7 +1760,9 @@ function Resolve-DreamSkinToastWindow {
     }
   } finally {
     if (!$pinned) { $other.Dispose() }
+    # Restore first. Reading notification history must not extend the hold.
     if ($pending.Notice -and !$Cursor.PendingWindow) { $pending.Notice.Dispose() }
+    if ($pruneDismissed) { Remove-DreamSkinDismissedToastTags $Cursor $Codex.AppUserModelId }
   }
 }
 
@@ -2215,7 +2245,7 @@ namespace CodexDreamSkin {
           return true;
         }
       }
-      internal bool InFlight { get { lock (gate) return !finished; } }
+      public bool InFlight { get { lock (gate) return !finished; } }
       public bool WindowsActivation { get { return ShellTicks != 0; } }
       public long ActivatedTicks { get { return ShellTicks; } }
       public bool InputUnchanged { get { return inputAtShow != 0 && InputStamp() == inputAtShow; } }

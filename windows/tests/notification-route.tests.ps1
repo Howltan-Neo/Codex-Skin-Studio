@@ -65,6 +65,38 @@ if (Resolve-FixtureTag $null) { throw 'Inaccessible history treated as a confirm
 if ($cursor.ToastTargets.Count) { throw 'Stale identities retained' }
 'PASS local notification tickets, unique tags, bounded lookups, expiry, ambiguity, update and replay rejection'
 
+# Recovery from a canceled SHOW must only subtract old, missing tags.
+# Keep another live notification clickable. Don't consume a new arrival
+# whose client journal entry hasn't reached the watcher yet.
+$fixture.history=@{}
+Sync-DreamSkinToastTags $cursor $application -Baseline
+$first=New-DreamSkinToastTarget $line
+$cursor.NewOffers=1; $cursor.OfferProof=$first
+$fixture.history=@{'101'=$true}
+Sync-DreamSkinToastTags $cursor $application
+Set-FixtureOffers @{'101'=$true;'102'=$true}
+$fixture.history=@{'102'=$true;'103'=$true}
+$before=$fixture.reads
+if (Remove-DreamSkinDismissedToastTags $cursor $application) { throw 'Removal returned a click' }
+if ($fixture.reads -ne $before+1 -or $cursor.ToastTags.Count -ne 1 -or !$cursor.ToastTags.ContainsKey('102') -or
+    $cursor.ToastTargets.Count -ne 1 -or $cursor.ToastTargets['102'].Proof -cne $proof) { throw 'Canceled offer corrupted unrelated tags' }
+$third=New-DreamSkinToastTarget $line
+$cursor.NewOffers=1; $cursor.OfferProof=$third
+Remove-DreamSkinDismissedToastTags $cursor $application
+if ($fixture.reads -ne $before+1) { throw 'Read history across an unprocessed offer' }
+Sync-DreamSkinToastTags $cursor $application
+if ((Resolve-FixtureTag @{'102'=$true}) -cne $third -or (Resolve-FixtureTag @{}) -cne $proof) {
+  throw 'An unrelated live tag or a concurrent arrival was lost'
+}
+Set-FixtureOffers @{'104'=$true}
+$fixture.history=$null
+Remove-DreamSkinDismissedToastTags $cursor $application
+if ($cursor.ToastTargets.Count -or $null -ne $cursor.ToastTags) { throw 'Inaccessible history left an actionable target' }
+$before=$fixture.reads
+Remove-DreamSkinDismissedToastTags $cursor $application
+if ($fixture.reads -ne $before) { throw 'Read history without a live ticket' }
+'PASS canceled activation clears only missing tags and preserves subsequent unique offers'
+
 # Exercise the actual dispatch, including the last-second ownership and input
 # checks. The CLI is a test double: do not connect to a running application.
 $fixture.history=@{}

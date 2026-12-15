@@ -590,7 +590,8 @@ try {
   $state.injectorPath=Join-Path $engine.Scripts 'injector.mjs'
   $state.port=5555
   $selection=${function:Invoke-DreamSkinToastSelection}
-  function Get-DreamSkinToastTags { return @{} }
+  $tagHistory=@{tags=@{}}
+  function Get-DreamSkinToastTags { return $tagHistory.tags.Clone() }
   function Invoke-DreamSkinNative {
     param($FilePath,$ArgumentList,[switch]$DiscardStderr)
     $dispatch.calls++
@@ -688,8 +689,21 @@ try {
           throw "Unsafe foreground change for $case"
         }
         [void](Wait-ForMarker "toast.restored.$n")
+        # A rollback must retire the missing tag. Otherwise the next offer
+        # appears to add and remove tags at once and loses its destination.
+        if ($cursor.PendingWindow) { Resolve-DreamSkinToastWindow @params }
+        if ($cursor.PendingWindow -or $cursor.ToastTargets.Count -or $cursor.ToastTags.Count) {
+          throw "Canceled notification blocked the next offer for $case"
+        }
+        $tagHistory.tags=@{'900'=$true}
+        $cursor.OfferProof=New-DreamSkinToastTarget $sampleOffer
+        $nextProof=$cursor.OfferProof
+        $cursor.NewOffers=1
+        Sync-DreamSkinToastTags $cursor 'fixture'
+        $tagHistory.tags=@{}
+        if (!$nextProof -or (Sync-DreamSkinToastTags $cursor 'fixture' -Activated) -cne $nextProof -or
+            (Sync-DreamSkinToastTags $cursor 'fixture' -Activated)) { throw "Second notification lost or replayed for $case" }
         $notice.Dispose()
-        $cursor.PendingWindow=$null
         $machine.Wait(35)
         if ($machine.HasShow) { throw "A rollback became a second activation for $case" }
         Remove-FixtureShow $n
