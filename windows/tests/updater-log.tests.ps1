@@ -127,9 +127,58 @@ try {
   $null = Read-DreamSkinUpdaterLog -Cursor $events
   if ($events.ClickAt) { throw 'Duplicate click was replayed' }
 
+  # Verify all fields used by the launch checks against the independent
+  # CIM provider path without exposing the test process command line.
+  $self = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop
+  $keyed = Get-DreamSkinToastProcessRecord $PID $self.Name
+  $snapshot = Get-DreamSkinToastProcessSnapshot "ProcessId=$PID"
+  foreach ($record in $keyed,$snapshot) {
+    if ($record.CreationDate.Kind -eq [DateTimeKind]::Unspecified -or
+        $record.CreationDate.ToFileTimeUtc() -ne $self.CreationDate.ToFileTimeUtc()) {
+      throw 'WMI local creation did not preserve the UTC identity'
+    }
+  }
+  foreach ($field in 'ProcessId','ParentProcessId','SessionId','CreationDate','ExecutablePath','CommandLine') {
+    if (!$keyed -or !$snapshot -or $keyed.$field -cne $self.$field -or
+        $snapshot.$field -cne $self.$field) { throw "Process identity mismatch in $field" }
+  }
+  if ((Get-DreamSkinToastProcessRecord $PID 'not-this-process.exe') -or
+      (Get-DreamSkinToastProcessRecord 0 $self.Name)) { throw 'Wrong process accepted' }
+  'PASS keyed notification process identity, creation precision and image checks'
+
   $exe = 'C:\Store App\ChatGPT.exe'
   $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
   $parent = @{ProcessId=11;SessionId=2;CreationDate=$launch.AddDays(-1);ExecutablePath=$service;CommandLine="$service -k UnistackSvcGroup -s WpnUserService"}
+  & {
+    $saved = $parent.Clone()
+    $saved.Name = 'svchost.exe'
+    $saved.CreationDate = $saved.CreationDate.UtcDateTime
+    $probe = @{ Signals=$true; ToastServiceHint=$null }
+    $stats = @{ queries=0; refresh=0; verified=0; active=$true }
+    function Get-DreamSkinToastProcessSnapshot {
+      param($Filter)
+      if ($Filter -notlike '*WpnUserService*' -or
+          $Filter -notlike '*SessionId=2*' -or $Filter -notlike "*Name='ChatGPT.exe'*") { throw 'Unscoped attach' }
+      $stats.queries++
+      return $saved
+    }
+    function Test-DreamSkinToastServiceIdentity {
+      param($Known)
+      if (![object]::ReferenceEquals($saved, $Known)) { throw 'Unexpected identity' }
+      $stats.verified++
+      return $stats.active
+    }
+    function Get-DreamSkinToastProcessRecord { param($ProcessId, $ImageName) $stats.refresh++ }
+    Watch-DreamSkinToastProcess $probe @{HasExited=$false; SessionId=2; Id=8} @{Executable=$exe}
+    if (![object]::ReferenceEquals($saved, (Get-DreamSkinToastParent $probe 11 2)) -or
+        $stats.queries -ne 1 -or $stats.refresh -or $stats.verified -ne 1) { throw 'Missed live push service' }
+    if ((Get-DreamSkinToastParent $probe 12 2) -or (Get-DreamSkinToastParent $probe 11 3) -or
+        $stats.refresh -ne 2 -or $stats.verified -ne 1) { throw 'Used a hint from the wrong process or session' }
+    $stats.active=$false
+    if ((Get-DreamSkinToastParent $probe 11 2) -or $probe.ToastServiceHint -or
+        $stats.refresh -ne 3 -or $stats.verified -ne 2) { throw 'Stale service hint survived a fresh lookup' }
+  }
+  'PASS verified service hint, wrong PID, different session and stale service recheck'
   $child = @{ProcessId=12;ParentProcessId=11;SessionId=2;CreationDate=$launch;ExecutablePath=$exe;CommandLine=('"'+$exe+'" type=click&tag=12345678901234567890')}
   if (!(Test-DreamSkinToastLaunch $child $parent $exe 2 8)) { throw 'Exact Windows notification launch was rejected' }
   foreach ($argsText in '', ' --user-data-dir=other', ' type=click&tag=x', ' type=click&tag=5 --other', ' type=click&tag=1&open=2', (' type=click&tag=3' + [char]10)) {

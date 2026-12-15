@@ -48,6 +48,15 @@ try {
   $mainHandle = [IntPtr][long](Wait-ForMarker 'primary.handle')
   $otherHandle = [IntPtr][long](Wait-ForMarker 'toast.handle')
   $type = [CodexDreamSkin.TaskbarWindow]
+  $identity = @{ ProcessId=$other.Id; SessionId=$other.SessionId; ExecutablePath=$exe; CreationDate=$other.StartTime.AddTicks(-9) }
+  if (!(Test-DreamSkinToastServiceIdentity $identity)) { throw 'Rejected sub-microsecond rounding' }
+  foreach ($change in 'CreationDate','ExecutablePath','SessionId','ProcessId') {
+    $changed = $identity.Clone()
+    $changed[$change] = @{ CreationDate=$other.StartTime.AddTicks(-10); ExecutablePath=($exe+'.old')
+      SessionId=($other.SessionId+1); ProcessId=0 }[$change]
+    if (Test-DreamSkinToastServiceIdentity $changed) { throw "Reused changed process $change" }
+  }
+  'PASS query-only process handle, PID, generation, session and image identity'
   # Exercise the bounded x64 parser even on older Windows where the basic
   # snapshot is unavailable. PID and image checks use only the live fixture.
   & {
@@ -164,16 +173,16 @@ try {
   function Test-DreamSkinToastEndpoint { return $guard.endpoint }
   # A deterministic ordinary launch. A slow system-wide WMI query here can
   # exceed the click freshness window and obscure the behavior under test.
-  function Get-CimInstance {
-    param($ClassName, $Filter, $ErrorAction)
+  function Get-DreamSkinToastProcessRecord {
+    param($ProcessId, $ImageName)
     $guard.inquiries++
-    if ($Filter -eq "ProcessId=$($other.Id)") {
+    if ($ProcessId -eq $other.Id -and $ImageName -ieq [IO.Path]::GetFileName($exe)) {
       $cmd = '"' + $exe + '"'
       if ($guard.fromNotification) { $cmd += ' type=click&tag=42' }
       return @{ProcessId=$other.Id; ParentProcessId=$PID; SessionId=$other.SessionId
         ExecutablePath=$exe; CommandLine=$cmd; CreationDate=$other.StartTime}
     }
-    if ($Filter -eq "ProcessId=$PID") {
+    if ($ProcessId -eq $PID -and $ImageName -ieq 'svchost.exe') {
       $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
       return @{ProcessId=$PID; ExecutablePath=$service; CreationDate=$owner.StartTime; SessionId=$owner.SessionId
         CommandLine="$service -k UnistackSvcGroup -s WpnUserService"}
@@ -525,6 +534,49 @@ try {
     if ([IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw "OS signals alone closed the $case window" }
   }
   "PASS shell return, existing windows, stale and repeated signals, changed input or focus, denied focus, pause, endpoint, owner, update; no close"
+  # A newly discovered click client may have presented while its identity
+  # was being checked. Exercise a real file signal and a real off-screen
+  # frame. Simulate only the foreground policy, input and event delivery.
+  foreach ($role in 'first','touched','no-offer','old-service') {
+    $watch=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id,$logs)
+    try {
+      $offer=[DateTimeOffset]::UtcNow.AddSeconds(-20).UtcTicks
+      $watch.SetJournal($null,$offer-10000,0)
+      if ($role -eq 'no-offer') { $offer=0L }
+      $watch.SetApplication('pkg','app','test.exe',$offer)
+      $fake::Requests=0
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      $fresh=Start-Process -FilePath $exe -ArgumentList $role -WorkingDirectory $scratch -WindowStyle Hidden -PassThru
+      $children+=$fresh
+      $hwnd=[IntPtr][long](Wait-ForMarker "$role.handle")
+      [IO.File]::WriteAllText((Join-Path $day ("codex-desktop-test-" + $fresh.Id + '-t0-i1-000000-0.log')), '')
+      $watch.Wait(800)
+      if ($watch.TakeNewProcess() -ne $fresh.Id) { throw 'Missing cold discovery' }
+      if ($role -eq 'touched') { $fake::LastAction++ }
+      $fake::Foreground=$hwnd
+      New-Marker "$role.show.1"
+      [void](Wait-ForMarker "$role.shown.1")
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      $watch.WatchToast([uint32]$fresh.Id)
+      $notice=$watch.CaptureSweep([uint32]$fresh.Id,$hwnd,[DateTimeOffset]::UtcNow)
+      if (!$notice -or $notice.Delayed) { throw 'Sweep without preflight changed a window' }
+      $born=$owner.StartTime
+      if ($role -eq 'old-service') { $born=$born.AddSeconds(-1) }
+      $watch.Arm($main,$owner,$fresh,$scratch,$owner.Id,$born)
+      $watch.RefreshActivation($notice,$offer)
+      if ($notice.Delayed -ne ($role -eq 'first') -or $notice.WindowsActivation -or $fake::Requests) {
+        throw "Unexpected cold sweep behavior for $role"
+      }
+      if ($role -eq 'first') { [void](Wait-ForMarker "$role.hidden.1") }
+      $notice.Dispose()
+      if ($role -eq 'first') { [void](Wait-ForMarker "$role.restored.1") }
+      elseif ([IO.File]::Exists((Join-Path $scratch "$role.hidden.1"))) { throw "Hid $role" }
+      New-Marker "$role.dismiss.1"
+      [void](Wait-ForMarker "$role.dismissed.1")
+      if ([IO.File]::Exists((Join-Path $scratch "$role.closed.1"))) { throw "Closed $role" }
+    } finally { $watch.Dispose() }
+  }
+  'PASS first-sweep hold and rollback, changed input, missing offer and stale service'
   # Reproduce a cold process visible before hook installation, then publish
   # the OS event pair on a later pump. Use real off-screen frame handles and
   # a mock foreground policy so an interactive desktop is never activated.
@@ -728,6 +780,9 @@ try {
   New-Marker 'stop'
   foreach ($child in $children) {
     if (!$child.WaitForExit(63000)) { throw 'Fixture did not exit' }
+    if ($identity -and $child.Id -eq $identity.ProcessId -and (Test-DreamSkinToastServiceIdentity $identity)) {
+      throw 'Retained an exited process'
+    }
     $child.Dispose()
   }
   Assert-DreamSkinNoReparseComponents $scratch

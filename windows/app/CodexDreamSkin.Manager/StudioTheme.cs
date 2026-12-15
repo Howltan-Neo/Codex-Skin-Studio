@@ -140,32 +140,51 @@ internal sealed record StudioTheme(Color Canvas, Color Surface, Color Raised, Co
 
   internal void Restyle(Control root, StudioTheme previous, bool updateNativeMode)
   {
-    var oldTokens = previous.Tokens;
-    var newTokens = Tokens;
-    var roles = new Dictionary<int, Color>(oldTokens.Length);
-    for (int i = 0; i < oldTokens.Length; i++) roles[oldTokens[i].ToArgb()] = newTokens[i];
-    Color Map(Color color) => roles.GetValueOrDefault(color.ToArgb(), color);
-    void Apply(Control control)
+    // Rounding can give a surface and the text on a primary button the
+    // same RGB mid-transition. Resolve fills and text independently.
+    var fills = new Dictionary<int, Color>
     {
-      var background = Map(control.BackColor);
-      var foreground = Map(control.ForeColor);
+      [previous.Canvas.ToArgb()] = Canvas, [previous.Surface.ToArgb()] = Surface,
+      [previous.Raised.ToArgb()] = Raised, [previous.Hover.ToArgb()] = Hover,
+      [previous.Edge.ToArgb()] = Edge, [previous.Accent.ToArgb()] = Accent,
+      [previous.Selection.ToArgb()] = Selection, [previous.Primary.ToArgb()] = Primary,
+      [previous.PrimaryHover.ToArgb()] = PrimaryHover, [previous.Sheen.ToArgb()] = Sheen
+    };
+    var inks = new Dictionary<int, Color>
+    {
+      [previous.Ink.ToArgb()] = Ink, [previous.Muted.ToArgb()] = Muted,
+      [previous.Accent.ToArgb()] = Accent, [previous.OnAccent.ToArgb()] = OnAccent,
+      [previous.OnPrimary.ToArgb()] = OnPrimary, [previous.Error.ToArgb()] = Error
+    };
+    Color Fill(Color color) => fills.GetValueOrDefault(color.ToArgb(), color);
+    Color Text(Color color) => inks.GetValueOrDefault(color.ToArgb(), color);
+
+    // WinForms propagates an ancestor's colors immediately. Read the old
+    // frame first, then apply parent-first and leave inherited values unset.
+    var frame = new List<(Control Control, Color Background, Color Foreground)>();
+    void Capture(Control control)
+    {
+      frame.Add((control, Fill(control.BackColor), Text(control.ForeColor)));
+      foreach (Control child in control.Controls) Capture(child);
+    }
+    Capture(root);
+    foreach (var (control, background, foreground) in frame)
+    {
       if (control.BackColor.ToArgb() != background.ToArgb()) control.BackColor = background;
       if (control.ForeColor.ToArgb() != foreground.ToArgb()) control.ForeColor = foreground;
       if (control is Button button)
       {
-        button.FlatAppearance.BorderColor = Map(button.FlatAppearance.BorderColor);
-        button.FlatAppearance.MouseOverBackColor = Map(button.FlatAppearance.MouseOverBackColor);
+        button.FlatAppearance.BorderColor = Fill(button.FlatAppearance.BorderColor);
+        button.FlatAppearance.MouseOverBackColor = Fill(button.FlatAppearance.MouseOverBackColor);
       }
       if (control is ActionButton action)
       {
-        action.StudioSelectionColor = Map(action.StudioSelectionColor);
-        action.StudioFocusColor = Map(action.StudioFocusColor);
+        action.StudioSelectionColor = Fill(action.StudioSelectionColor);
+        action.StudioFocusColor = Text(action.StudioFocusColor);
       }
       if (updateNativeMode && (control is ListView || control is ScrollableControl { AutoScroll: true }))
         StyleNativeScroll(control);
-      foreach (Control child in control.Controls) Apply(child);
     }
-    Apply(root);
     root.Invalidate(true);
   }
 }
