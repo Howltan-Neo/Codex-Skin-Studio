@@ -53,21 +53,7 @@ internal sealed class ReleaseNotesPanel : Panel
 
   internal void SetContent(string raw)
   {
-    var blocks = new List<string>();
-    var headings = new HashSet<int>();
-    string? intro = null;
-    foreach (var text in raw.Split('\n'))
-    {
-      var line = text.Trim();
-      if (line.StartsWith("## 下载") || line.StartsWith("## Downloads")) break;
-      if (line.Length == 0 || line.StartsWith("# ") || line.StartsWith('|') || line.StartsWith('<') ||
-          line.Contains("https://") || line.StartsWith("[完整变更")) continue;
-      line = line.Replace("**", "").Replace("`", "");
-      if (line.StartsWith("## ")) { headings.Add(blocks.Count); line = line.TrimStart('#', ' '); }
-      else if (line.StartsWith("- ")) line = "•  " + line[2..];
-      else if (intro == null) intro = line;
-      blocks.Add(line);
-    }
+    var (blocks, headings, intro) = ReleaseNotesParser.ParseContent(raw);
     _summary = intro ?? blocks.FirstOrDefault(s => s.StartsWith('•'))?.TrimStart('•', ' ') ??
       "此版本暂未提供更新说明。你的壁纸和设置会保留。";
     int end = _summary.IndexOf('。');

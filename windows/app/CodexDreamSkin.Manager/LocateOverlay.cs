@@ -7,6 +7,13 @@ namespace CodexDreamSkin.Manager;
 internal sealed class LocateOverlay : Button
 {
   private bool _hover, _pressed;
+  private Bitmap? _underlay;
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) { _underlay?.Dispose(); _underlay = null; }
+    base.Dispose(disposing);
+  }
 
   internal LocateOverlay()
   {
@@ -16,9 +23,7 @@ internal sealed class LocateOverlay : Button
     TabStop = true;
     Cursor = Cursors.Hand;
     SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
-      ControlStyles.SupportsTransparentBackColor, true);
-    BackColor = Color.Transparent;
+      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
     UseVisualStyleBackColor = false;
   }
 
@@ -34,6 +39,23 @@ internal sealed class LocateOverlay : Button
     if (Width <= 0 || Height <= 0) return;
     var theme = StudioTheme.Current;
     var g = e.Graphics;
+    // ButtonBase can omit the background pass, including during WM_PRINT.
+    // Composite both layers in the same buffer, with no erase between them.
+    if (Parent is StudioGallery gallery)
+    {
+      // Give ClearType a small gutter. Clipping a glyph at the leftmost pixel
+      // changes its subpixel coverage where the button meets the original row.
+      const int pad = 3;
+      var rect = Rectangle.Inflate(Bounds, pad, pad);
+      if (_underlay?.Size != rect.Size)
+      {
+        _underlay?.Dispose();
+        _underlay = new Bitmap(rect.Width, rect.Height);
+      }
+      using (var layer = Graphics.FromImage(_underlay)) gallery.PaintLocatorBackground(layer, rect);
+      g.DrawImageUnscaled(_underlay, -pad, -pad);
+    }
+    else g.Clear(theme.Surface);
     var state = g.Save();
     try
     {

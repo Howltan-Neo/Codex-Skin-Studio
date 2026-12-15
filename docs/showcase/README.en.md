@@ -1,10 +1,10 @@
 # Codex Skin Studio · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.3/CodexSkinStudio-Setup-v2.3.3.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.3/SHA256SUMS.txt)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt)
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.3.3 release notes](../releases/v2.3.3-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.3.4 release notes](../releases/v2.3.4-en.md).
 
 [Live scenes](#workspace-230) · [Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 
@@ -52,6 +52,16 @@ Use the eyedropper to choose an accent from the current wallpaper. The image bel
 [![Workspace component with wallpaper swatches and custom input using sample data](codex-swatches.png)](codex-swatches.png)
 
 This workspace component uses sample data.
+
+<a id="studio-details-234"></a>
+
+## Find the current wallpaper and read an update
+
+Click the pin at the bottom right of the library to scroll to the active wallpaper without applying it again. Click the Studio version number to read the release summary, then expand the details in place.
+
+[![The round locator and release summary in light and dark themes](studio-details-234.png)](studio-details-234.png)
+
+These two native Windows 2.3.4 controls are shown side by side with sample artwork and the actual release summary.
 
 <a id="studio-theme-233"></a>
 
@@ -181,4 +191,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. Unchanged views are from 2.0.2, including real blank Codex windows with stills from local scenes. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-[Download Windows 2.3.3](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.3) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)
+[Download Windows 2.3.4](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.4) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)

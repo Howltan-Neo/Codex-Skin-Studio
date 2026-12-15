@@ -9,6 +9,45 @@ using System.Text.RegularExpressions;
 
 namespace CodexDreamSkin.Manager;
 
+internal static class ReleaseNotesParser
+{
+  internal static (List<string> Blocks, HashSet<int> Headings, string? Intro) ParseContent(string raw)
+  {
+    var blocks = new List<string>();
+    var headings = new HashSet<int>();
+    string? intro = null;
+    string? pendingHeading = null;
+    foreach (var text in raw.Split('\n'))
+    {
+      var line = text.Trim();
+      if (line.StartsWith("## 下载") || line.StartsWith("## Downloads")) break;
+      if (line.Length == 0 || line.StartsWith("# ") || line.StartsWith('|') || line.StartsWith('<') ||
+          line.StartsWith("[完整变更")) continue;
+      // Keep the label of ordinary inline links, never their destination. Images,
+      // raw URLs and HTML are not release-note text and remain excluded.
+      line = Regex.Replace(line, @"!?\[([^\[\]\r\n]*)\]\([^()\r\n]*\)",
+        m => m.Value.StartsWith('!') ? "" : m.Groups[1].Value, RegexOptions.NonBacktracking);
+      if (line.Contains('<') || line.Contains('>') ||
+          Regex.IsMatch(line, @"(?:[a-z][a-z0-9+.-]*://|www\.)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)) continue;
+      line = line.Replace("**", "").Replace("`", "").Trim();
+      // The bilingual header is navigation, not the one-line update summary.
+      if (line is "中文 · English" or "English · 中文" or "-" or "*") continue;
+      if (line.StartsWith("## ")) { pendingHeading = line.TrimStart('#', ' '); continue; }
+      else if (line.StartsWith("- ")) line = "•  " + line[2..];
+      if (string.IsNullOrWhiteSpace(line) || line == "•  ") continue;
+      if (!line.StartsWith('•') && intro == null) intro = line;
+      if (pendingHeading != null)
+      {
+        headings.Add(blocks.Count);
+        blocks.Add(pendingHeading);
+        pendingHeading = null;
+      }
+      blocks.Add(line);
+    }
+    return (blocks, headings, intro);
+  }
+}
+
 internal sealed record StudioRelease(Version Version, string Notes, long Size, string Sha256);
 
 internal sealed class StudioReleaseClient : IDisposable

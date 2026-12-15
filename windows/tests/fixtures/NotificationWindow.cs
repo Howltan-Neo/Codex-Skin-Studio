@@ -72,10 +72,18 @@ internal static class NotificationWindow
         var info = new ClassInfo { Name = "Chrome_WidgetWin_1", Callback = Callback,
             Instance = Process.GetCurrentProcess().MainModule.BaseAddress };
         if (RegisterClass(ref info) == 0) return 2;
-        if (role == "cold") {
-            File.WriteAllText("cold.started", "ready");
+        if (role == "relayOnly") {
+            var relayWait = Stopwatch.StartNew();
+            while (!File.Exists("relayOnly.exit")) {
+                if (File.Exists("stop") || relayWait.ElapsedMilliseconds > 5000) return 5;
+                Thread.Sleep(2);
+            }
+            return 0;
+        }
+        if (role == "cold" || role == "preframe") {
+            File.WriteAllText(role + ".started", "ready");
             var wait = Stopwatch.StartNew();
-            while (!File.Exists("cold.create")) {
+            while (!File.Exists(role + ".create")) {
                 if (File.Exists("stop") || wait.ElapsedMilliseconds > 5000) return 5;
                 Thread.Sleep(2);
             }

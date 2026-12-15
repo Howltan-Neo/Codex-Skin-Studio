@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.4
+
+[中文](../docs/releases/v2.3.4.md) · [English](../docs/releases/v2.3.4-en.md)
+
+- 在显示之前核对通知转交进程。进程提前退出时仍可识别同一窗口。系统记录晚到时提前复核，减少副窗停留时间，仍可能短暂闪现。
+- 修复定位按钮四角遮住缩略图和文字的问题。更新窗口直接展示本版摘要，详情保留链接文字。
+
 ## 2.3.3
 
 [中文](../docs/releases/v2.3.3.md) · [English](../docs/releases/v2.3.3-en.md)

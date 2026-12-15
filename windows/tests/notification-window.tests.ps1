@@ -440,6 +440,54 @@ try {
     $start=$content.LastIndexOf('using System;', $head)
     $body=$content.Substring($start,$content.IndexOf("'@", $head)-$start)
     $body=$body.Replace('namespace CodexDreamSkin {','namespace StudioFixture {')
+    # No subscription to the desktop's notification logs. Feed only synthetic
+    # metadata into the production one-shot signal, then require a real read.
+    $body=$body.Replace('private void Observe(int id, string provider) {',@"
+        internal Arrival(System.Threading.AutoResetEvent signal) { wake = signal; }
+        internal void Feed(int id, string provider) { Observe(id,provider); }
+        private void Observe(int id, string provider) {
+"@)
+    $body=$body.Replace('internal bool CanReadShell() {',@"
+      public static bool PairSignals(int first, bool changeInput) {
+        using (var ready = new System.Threading.AutoResetEvent(false))
+        using (var sample = new NotificationShow(1,IntPtr.Zero,DateTimeOffset.UtcNow.AddMilliseconds(-540))) {
+          var pair = sample.arrival = new ShellNotification.Arrival(ready);
+          string app = "Microsoft-Windows-AppModel-Runtime";
+          string push = "Microsoft-Windows-PushNotifications-Platform";
+          if (!sample.CanReadShell() || sample.CanReadShell() || sample.ShellWait != 65) return false;
+          pair.Feed(first,first == 201 ? app : push);
+          pair.Feed(first,first == 201 ? app : push);
+          pair.Feed(201,push); pair.Feed(3055,app);
+          if (ready.WaitOne(0) || sample.CanReadShell()) return false;
+          if (changeInput) LastAction++;
+          pair.Feed(first == 201 ? 3055 : 201,first == 201 ? push : app);
+          if (!ready.WaitOne(0) || sample.CanReadShell() == changeInput || sample.CanReadShell()) return false;
+          pair.Feed(201,app); pair.Feed(3055,push);
+          if (ready.WaitOne(0) || sample.WindowsActivation || sample.Delayed || sample.CanReturn) return false;
+          sample.StopListening();
+          using (var unused = new ShellNotification.Arrival(ready)) {
+            unused.Feed(201,app); unused.Dispose(); unused.Feed(3055,push);
+            return !ready.WaitOne(0) && (changeInput || sample.AwaitingShell);
+          }
+        }
+      }
+      internal bool CanReadShell() {
+"@)
+    $body=$body.Replace('private bool CanReuseRelay(long relay, long lastOffer, DateTimeOffset shown) {',@"
+      public bool CheckPreparedRelay() {
+        var moment = DateTimeOffset.UtcNow;
+        var offer = moment.AddSeconds(-1).UtcTicks;
+        var relay = moment.AddMilliseconds(-48).UtcDateTime.ToFileTimeUtc();
+        if (!CanReuseRelay(relay,offer,moment) || CanReuseRelay(0,offer,moment) ||
+            CanReuseRelay(relay,0,moment) || CanReuseRelay(relay,moment.AddHours(-2).UtcTicks,moment) ||
+            CanReuseRelay(relay,moment.AddMilliseconds(-1).UtcTicks,moment) ||
+            CanReuseRelay(relay,offer,moment.AddMilliseconds(372)) ||
+            CanReuseRelay(relay,offer,moment.AddMilliseconds(-65))) return false;
+        lastActivation = relay;
+        return !CanReuseRelay(relay,offer,moment);
+      }
+      private bool CanReuseRelay(long relay, long lastOffer, DateTimeOffset shown) {
+"@)
     $body=$body.Replace('[DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();',@"
     public static IntPtr Foreground;
     public static bool AllowFocus;
@@ -486,6 +534,17 @@ try {
     Add-Type @compiler -TypeDefinition $body
   }
   $fake=[StudioFixture.TaskbarWindow]
+  foreach ($first in 201,3055) {
+    foreach ($changed in $true,$false) {
+      if (![StudioFixture.TaskbarWindow+NotificationShow]::PairSignals($first,$changed)) {
+        throw "Unexpected one-shot wake or window action for $first, input changed=$changed"
+      }
+    }
+  }
+  $prepared=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id, $null)
+  try { if (!$prepared.CheckPreparedRelay()) { throw 'Stale or unrelated CREATE relay' } }
+  finally { $prepared.Dispose() }
+  'PASS both notification signal orders, duplicate, wrong provider, expiry, input and prepared relay bounds'
   $cursor.Signals=$null
   $events.Dispose()
   $events=$null
@@ -721,7 +780,7 @@ try {
         Resolve-DreamSkinToastWindow @params
         if (!$machine.Delivered -and $fake::Requests) { throw "Premature activation for $case" }
         if (!$cursor.PendingWindow) { break }
-        $machine.Wait($(if ($age -lt 120){12}else{65}))
+        $machine.Wait($(if ($age -lt 120){12}elseif ($notice.CanReturn){16}else{$notice.ShellWait}))
       } while ($age -lt 1420)
       if ($case.StartsWith('tray-') -or $existing -or $lateOffer) {
         if ($dispatch.calls -ne [int](!$lateOffer) -or $cursor.ToastTargets.Count -or
@@ -771,6 +830,51 @@ try {
     $cursor.Signals=$null
     $cursor.ToastTargets=@{}
   }
+  # An older tray client creates a fresh frame while its service relay is
+  # still alive. The relay exits before SHOW. No real notifications, input,
+  # journal writes or foreground changes are needed to exercise this path.
+  $frame=Start-Process -FilePath $exe -ArgumentList preframe -WorkingDirectory $scratch -WindowStyle Hidden -PassThru
+  $children+=$frame
+  $null=$frame.Handle
+  [void](Wait-ForMarker 'preframe.started')
+  $warmup=2340-[int]([DateTime]::Now-$frame.StartTime).TotalMilliseconds
+  if ($warmup -gt 0) { [void]$frame.WaitForExit($warmup) }
+  $prepared=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id, $null)
+  try {
+    $fake::Requests=0
+    $offer=[DateTimeOffset]::UtcNow.AddSeconds(-5).UtcTicks
+    $prepared.SetJournal($null,$offer-10000000,0)
+    $prepared.SetApplication('pkg','app','test.exe',$offer)
+    $prepared.WatchToast([uint32]$frame.Id)
+    $prepared.Arm($main,$owner,$frame,$scratch,$owner.Id,$owner.StartTime)
+    $relay=Start-Process -FilePath $exe -ArgumentList relayOnly -WorkingDirectory $scratch -WindowStyle Hidden -PassThru
+    $children+=$relay
+    $null=$relay.Handle
+    $stamp=$relay.StartTime.ToFileTimeUtc()
+    New-Marker 'preframe.create'
+    $handle=[IntPtr][long](Wait-ForMarker 'preframe.handle')
+    $prepared.Wait(35)
+    $seen=$prepared.GetType().GetField('preparedRelay',[Reflection.BindingFlags]'Instance,NonPublic')
+    if (!$seen -or $seen.GetValue($prepared) -ne $stamp -or $prepared.HasShow -or $fake::Requests) {
+      throw 'CREATE must only pin the exact live relay'
+    }
+    New-Marker 'relayOnly.exit'
+    if (!$relay.WaitForExit(1800) -or $relay.ExitCode -ne 0) { throw 'The service relay did not exit cleanly' }
+    $fake::Foreground=$handle
+    New-Marker 'preframe.show.1'
+    $prepared.Wait(800)
+    $notice=$prepared.TakeShow()
+    if (!$notice -or !$notice.Delayed -or $notice.WindowsActivation -or $fake::Requests) {
+      throw 'Exited relay was not held safely on presentation'
+    }
+    $elapsedTicks=[long](Wait-ForMarker 'preframe.hidden.1')
+    $notice.Dispose()
+    [void](Wait-ForMarker 'preframe.restored.1')
+    if (Test-Path -LiteralPath (Join-Path $scratch 'preframe.closed.1')) { throw 'Relay hint authorized a close' }
+    New-Marker 'preframe.dismiss.1'
+    [void](Wait-ForMarker 'preframe.dismissed.1')
+    "PASS relay exited between CREATE and SHOW, restored without receipt, hide ms=$([math]::Round(1000*$elapsedTicks/[Diagnostics.Stopwatch]::Frequency,1))"
+  } finally { $prepared.Dispose() }
   if ($guard.inquiries -ne 4) { throw "Unexpected identity lookup count $($guard.inquiries)" }
   "PASS native notification return, $Rounds shows, first includes negative tests, show-to-hide ms: $($elapsed -join ', ')"
 } finally {
