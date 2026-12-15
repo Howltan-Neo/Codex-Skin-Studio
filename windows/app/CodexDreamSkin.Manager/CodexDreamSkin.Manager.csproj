@@ -14,7 +14,7 @@
     <RootNamespace>CodexDreamSkin.Manager</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\codex-dream-skin.ico</ApplicationIcon>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <Product>Codex Skin Studio</Product>
     <Description>One-click wallpaper manager for the official Codex Windows app.</Description>
     <Authors>CCDawn</Authors>

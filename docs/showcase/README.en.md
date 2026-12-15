@@ -1,10 +1,10 @@
 # Codex Skin Studio · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.1.0/CodexSkinStudio-Setup-v2.1.0.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.1.0/SHA256SUMS.txt)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/CodexSkinStudio-Setup-v2.2.0.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/SHA256SUMS.txt)
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.1.0 release notes](../releases/v2.1.0-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.2.0 release notes](../releases/v2.2.0-en.md).
 
 [Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 
@@ -29,6 +29,10 @@ Click a swatch under the Studio preview to set the wallpaper’s theme color. Ap
 Switch back by hand or let the playlist rotate. Studio restores each look. To return to automatic colors, click the checked swatch again or choose 恢复自动 (Restore auto) next to the wallpaper color in Codex’s Appearance panel.
 
 In Codex, open **Appearance → Wallpaper theme color** to select a swatch or enter a six-digit hexadecimal color. Click the selected swatch again or choose Restore auto to return to automatic colors.
+
+Use the eyedropper to choose an accent from the current wallpaper. The image below shows an isolated component with sample data in a real browser.
+
+[![Wallpaper workspace eyedropper component](workspace-eyedropper.png)](workspace-eyedropper.png)
 
 [![Workspace component with wallpaper swatches and custom input using sample data](codex-swatches.png)](codex-swatches.png)
 
@@ -152,4 +156,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. Unchanged views are from 2.0.2, including real blank Codex windows with stills from local scenes. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-[Download Windows 2.1.0](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.1.0) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)
+[Download Windows 2.2.0](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.2.0) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)
