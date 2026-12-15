@@ -1129,6 +1129,15 @@ try {
       <div id="empty-list" data-sidebar-nav-list style="background:var(--ds-wallpaper-popup)">
         <div class="py-2 text-base text-codex-description opacity-50">No matching projects</div>
       </div>
+      <div data-radix-popper-content-wrapper>
+        <div id="workspace-picker" data-slot="popover-content" role="dialog">
+          <div>
+            <div class="text-codex-description flex min-h-6 items-center truncate px-row-x py-row-y text-sm leading-4">更多设置</div>
+            <label class="text-default">新建工作树</label>
+            <span data-menu-section-label="true" class="text-codex-description">分支</span>
+          </div>
+        </div>
+      </div>
       <div id="rail-popup" data-slot="popover-content" role="dialog">
         <div data-thread-user-message-navigation-tooltip-preview="true">
           <strong>预览标题</strong>
@@ -1313,6 +1322,9 @@ try {
     ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
     ["#empty-list > div", "#empty-list"],
+    ["#workspace-picker .text-codex-description", "#workspace-picker"],
+    ["#workspace-picker [data-menu-section-label]", "#workspace-picker"],
+    ["#workspace-picker label", "#workspace-picker"],
     ["#rail-popup strong", "#rail-popup"], ["#rail-popup p", "#rail-popup"],
     ["#rail-popup a", "#rail-popup"], ["#rail-popup td", "#rail-popup"],
     ["#project-name input", "#project-name"], ["#project-name input", "#project-name", "::placeholder"],
