@@ -2,56 +2,74 @@ using System.Drawing.Drawing2D;
 
 namespace CodexDreamSkin.Manager;
 
-// A real button keeps keyboard and accessibility behavior while its window
-// region prevents the square corners from covering gallery content.
+// Keep a native button for keyboard navigation and assistive technology.
+// Paint against the real tile underneath so the rim isn't a jagged HWND region.
 internal sealed class LocateOverlay : Button
 {
-  private bool _hover;
+  private bool _hover, _pressed;
+
   internal LocateOverlay()
   {
     AccessibleName = "定位当前壁纸";
+    AccessibleDescription = "滚动到正在使用的壁纸并高亮显示，不会切换壁纸。";
     AccessibleRole = AccessibleRole.PushButton;
     TabStop = true;
     Cursor = Cursors.Hand;
     SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-  }
-
-  protected override void OnResize(EventArgs e)
-  {
-    base.OnResize(e);
-    using var path = new GraphicsPath();
-    path.AddEllipse(0, 0, Math.Max(1, Width), Math.Max(1, Height));
-    Region = new Region(path);
+      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+      ControlStyles.SupportsTransparentBackColor, true);
+    BackColor = Color.Transparent;
+    UseVisualStyleBackColor = false;
   }
 
   protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
   protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
+  protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _pressed = e.Button == MouseButtons.Left; Invalidate(); }
+  protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); _pressed = false; Invalidate(); }
   protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+  protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); _pressed = false; Invalidate(); }
 
   protected override void OnPaint(PaintEventArgs e)
   {
+    if (Width <= 0 || Height <= 0) return;
     var theme = StudioTheme.Current;
     var g = e.Graphics;
-    g.SmoothingMode = SmoothingMode.AntiAlias;
-    g.Clear(theme.Surface);
-    using var fill = new SolidBrush(_hover ? theme.Accent : theme.Selection);
-    g.FillEllipse(fill, .5f, .5f, Width - 1, Height - 1);
-    using var edge = new Pen(theme.Edge);
-    g.DrawEllipse(edge, .5f, .5f, Width - 1, Height - 1);
-    float scale = Width / 44f, cx = Width / 2f, cy = Height / 2f;
-    using var pen = new Pen(_hover ? theme.OnAccent : theme.Accent, Math.Max(1.5f, 1.8f * scale));
-    g.DrawEllipse(pen, cx - 6 * scale, cy - 6 * scale, 12 * scale, 12 * scale);
-    g.DrawEllipse(pen, cx - 2 * scale, cy - 2 * scale, 4 * scale, 4 * scale);
-    g.DrawLine(pen, cx, cy - 10 * scale, cx, cy - 6 * scale);
-    g.DrawLine(pen, cx, cy + 6 * scale, cx, cy + 10 * scale);
-    g.DrawLine(pen, cx - 10 * scale, cy, cx - 6 * scale, cy);
-    g.DrawLine(pen, cx + 6 * scale, cy, cx + 10 * scale, cy);
-    if (Focused && ShowFocusCues)
+    var state = g.Save();
+    try
     {
-      using var focus = new Pen(pen.Color, Math.Max(1, scale)) { DashStyle = DashStyle.Dot };
-      g.DrawEllipse(focus, 3 * scale, 3 * scale, Width - 6 * scale - 1, Height - 6 * scale - 1);
+      float scale = Math.Min(Width, Height) / 40f;
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.PixelOffsetMode = PixelOffsetMode.Half;
+      g.TranslateTransform(Width * .5f, Height * .5f);
+      g.ScaleTransform(scale, scale);
+      bool hot = _hover && Enabled;
+      var ink = hot ? theme.OnAccent : theme.Accent;
+      using var shadow = new SolidBrush(Color.FromArgb(theme.IsDark ? 68 : 34, 15, 22, 50));
+      g.FillEllipse(shadow, -19.3f, -18.4f, 38.6f, 38.2f);
+      if (_pressed && hot) g.ScaleTransform(.94f, .94f);
+      using var surface = new SolidBrush(hot ? theme.Accent : StudioTheme.Mix(theme.Surface, theme.Selection, .35f));
+      g.FillEllipse(surface, -18.5f, -18.5f, 37f, 37f);
+      using var edge = new Pen(hot ? theme.OnAccent : StudioTheme.Mix(theme.Edge, theme.Accent, .25f), 1f);
+      g.DrawEllipse(edge, -18.5f, -18.5f, 37f, 37f);
+      if (Focused && ShowFocusCues)
+      {
+        using var ring = new Pen(ink, 1.2f);
+        g.DrawEllipse(ring, -15.8f, -15.8f, 31.6f, 31.6f);
+      }
+
+      // Symmetric pin, open centre and a short baseline. Keep the strokes
+      // round at fractional scale factors instead of clipping a font glyph.
+      using var stroke = new Pen(ink, 1.65f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+      using var pin = new GraphicsPath();
+      pin.AddBezier(0f, 6.8f, -1.25f, 5.75f, -7.05f, .7f, -7.05f, -3.0f);
+      pin.AddBezier(-7.05f, -3.0f, -7.05f, -6.98f, -3.96f, -10f, 0f, -10f);
+      pin.AddBezier(0f, -10f, 3.96f, -10f, 7.05f, -6.98f, 7.05f, -3.0f);
+      pin.AddBezier(7.05f, -3.0f, 7.05f, .7f, 1.25f, 5.75f, 0f, 6.8f);
+      pin.CloseFigure();
+      g.DrawPath(stroke, pin);
+      g.DrawEllipse(stroke, -2.35f, -5.35f, 4.7f, 4.7f);
+      g.DrawLine(stroke, -4.5f, 9.5f, 4.5f, 9.5f);
     }
+    finally { g.Restore(state); }
   }
 }

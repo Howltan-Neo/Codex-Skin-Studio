@@ -1129,17 +1129,79 @@ export async function restoreStudioSelection(proof) {
   }
 }
 
-async function reopenSelection(port, browserId, proof) {
+// Use only an unambiguous stale Windows activation. Native delivery remains
+// authoritative. An opaque, short-lived ticket matches a local sidebar id,
+// never a title, a project path or the last thread that happened to speak.
+export async function restoreStudioNotification(proof, deadline) {
+  if (typeof proof !== "string" || !/^[A-F0-9]{96}$/.test(proof) || !Number.isSafeInteger(deadline) ||
+      deadline <= Date.now() || deadline - Date.now() > 1500) return false;
+  const selector = 'aside.app-shell-left-panel [data-app-action-sidebar-thread-row][role="group"]' +
+    '[data-app-action-sidebar-thread-kind="local"][data-app-action-sidebar-thread-host-id="local"]' +
+    '[data-app-action-sidebar-thread-id]';
+  const identity = row => row.getAttribute("data-app-action-sidebar-thread-id");
+  const active = row => row.getAttribute("aria-current") === "page";
+  const eligible = row => row.isConnected && row.matches(selector) && row.getClientRects().length &&
+    !row.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]');
+  let interrupted = false;
+  const stop = () => { interrupted = true; };
+  const input = ["pointerdown", "wheel", "keydown", "blur"];
+  const allowed = () => !interrupted && !document.hidden && document.hasFocus() &&
+    Date.now() < deadline && document.documentElement.getAttribute("data-dream-skin") === "active" &&
+    !document.querySelector('[role="dialog"][aria-modal="true"],dialog[open]');
+  if (!allowed()) return false;
+  for (const event of input) window.addEventListener(event, stop, true);
+  try {
+    const rows = [...document.querySelectorAll(selector)];
+    if (!rows.length || rows.length > 256) return false;
+    const salt = proof.slice(0, 32), want = proof.slice(32);
+    const ids = new Set(rows.map(identity).filter(id => /^local:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)));
+    const matches = await Promise.all([...ids].map(async id => {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + id));
+      const hex = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase();
+      return hex === want ? id : null;
+    }));
+    const targets = matches.filter(Boolean);
+    if (!allowed() || targets.length !== 1) return false;
+    const [id] = targets;
+    const candidates = () => [...document.querySelectorAll(selector)].filter(row => identity(row) === id && eligible(row));
+    const found = candidates();
+    if (found.some(active)) return true;
+    if (found.length !== 1) return false;
+    const [row] = found;
+    // Recheck after native navigation and any virtualization on this frame.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    if (!allowed()) return false;
+    const current = candidates();
+    if (current.some(active)) return true;
+    if (current.length !== 1 || current[0] !== row) return false;
+    row.click();
+    for (let i = 0; i < 8 && allowed(); i++) {
+      if (candidates().some(active)) return true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    return false;
+  } finally {
+    for (const event of input) window.removeEventListener(event, stop, true);
+  }
+}
+
+async function reopenSelection(port, browserId, proof, notificationDeadline = null) {
+  const notify = notificationDeadline !== null;
+  if (notify && (!Number.isSafeInteger(notificationDeadline) || notificationDeadline <= Date.now() ||
+                 notificationDeadline - Date.now() > 1500)) return false;
   if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
       !/^[a-zA-Z0-9._-]{1,200}$/.test(browserId ?? "") || !/^[A-F0-9]{96}$/.test(proof ?? "")) return false;
   const { connectCodexTargets } = await import("./injector.mjs");
-  const targets = await connectCodexTargets(port, 2500, browserId);
+  const targets = await connectCodexTargets(port, notify ? 1000 : 2500, browserId);
   try {
     const visible = [];
     for (const { session } of targets) {
       if (await session.evaluate('!document.hidden && !!document.querySelector("[data-app-shell-frame]")')) visible.push(session);
     }
     if (visible.length !== 1) return false;
+    if (notify) {
+      return await visible[0].evaluate(`(${restoreStudioNotification.toString()})(${JSON.stringify(proof)},${notificationDeadline})`) === true;
+    }
     return await visible[0].evaluate(`(${restoreStudioSelection.toString()})(${JSON.stringify(proof)})`) === true;
   } finally {
     for (const { session } of targets) session.close();
@@ -1147,11 +1209,12 @@ async function reopenSelection(port, browserId, proof) {
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
-    process.argv[2] === "resume-selection") {
+    ["resume-selection", "notification-selection"].includes(process.argv[2])) {
   // injector.mjs imports this module too. Finish evaluating the entry point
   // before importing the injector or the CLI deadlocks on its own top-level await.
   setImmediate(async () => {
-    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
+    const deadline = process.argv[2] === "notification-selection" ? Number(process.argv[6]) : null;
+    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5], deadline).catch(() => false);
     console.log(ok ? "selected" : "unavailable");
   });
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&

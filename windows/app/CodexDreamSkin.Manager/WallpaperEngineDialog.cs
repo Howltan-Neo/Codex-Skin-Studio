@@ -73,6 +73,13 @@ internal sealed class WallpaperEngineDialog : Form
   }
   internal void Locate(WallpaperEngineGalleryItem item)
   {
+    _pendingFollow = null;
+    if (_view.ContainsId(item.Id) && _rotation.SortedInventory(ViewSort) is not null)
+    {
+      _locatePending = false;
+      _view.LocateId(item.Id);
+      return;
+    }
     ResetFilters();
     _locateId = item.Id;
     _locatePending = true;
@@ -741,6 +748,7 @@ internal sealed class WallpaperEngineDialog : Form
   internal void SetFavoritesView(bool enabled)
   {
     if (_favoritesOnly == enabled) return;
+    _locatePending = false;
     _locateId = null;
     if (_editingId is not null) CloseEditor();
     var previous = new ViewState(_search.Text, _filter.SelectedIndex, _rating, _view.Selected?.Id, _view.ScrollOffset);
@@ -1010,13 +1018,7 @@ internal sealed class WallpaperEngineDialog : Form
     if (_locatePending)
     {
       _locatePending = false;
-      if (_locateId is { } id && _view.ContainsId(id))
-      {
-        _view.SelectId(id, reveal: true, notify: true);
-        _view.HighlightId(id);
-        _view.Focus();
-      }
-      else _status.Text = "当前壁纸未收录到图库。";
+      if (_locateId is not { } id || !_view.LocateId(id)) _status.Text = "当前壁纸未收录到图库。";
     }
     if (_view.Selected is null && _previewedItem is { } previous && _view.ContainsId(previous.Id))
       _view.SelectId(previous.Id);

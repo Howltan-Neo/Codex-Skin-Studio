@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { access, realpath, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -13,86 +12,14 @@ import {
   readControlAction, readStudioPreferences, refreshWallpaperLook, updateControls,
 } from "../scripts/studio-session.mjs";
 
-const browserPaths = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-];
+import { openFixtureBrowser } from "./fixture-browser.mjs";
+
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
 
-async function closeBrowser(browser, profile) {
-  if (browser.exitCode === null && browser.signalCode === null && browser.pid) {
-    const exit = new Promise((done) => browser.once("exit", done));
-    browser.kill();
-    await Promise.race([exit, new Promise((done) => setTimeout(done, 5000).unref())]);
-  }
-  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
-}
-
-async function startBrowser() {
-  const temp = await realpath(tmpdir());
-  const failures = [];
-  for (const executable of browserPaths) {
-    try { await access(executable); } catch { continue; }
-    const profile = await mkdtemp(join(temp, "studio-appearance-browser-"));
-    const browser = spawn(executable, [
-      "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-      "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
-    ], { stdio: "ignore", windowsHide: true });
-    let spawnError;
-    browser.once("error", (error) => { spawnError = error; });
-    const deadline = Date.now() + 45_000;
-    while (!spawnError && browser.exitCode === null && browser.signalCode === null && Date.now() < deadline) {
-      try {
-        const lines = await readFile(join(profile, "DevToolsActivePort"), "utf8");
-        const port = Number(lines.split("\n")[0]);
-        if (Number.isInteger(port) && port > 0 && port <= 65535) return { browser, profile, port };
-      } catch (error) {
-        if (error.code !== "ENOENT" && error.code !== "EBUSY" && error.code !== "EPERM") {
-          await closeBrowser(browser, profile);
-          throw error;
-        }
-      }
-      await new Promise((done) => setTimeout(done, 150));
-    }
-    failures.push(`${executable.split("/").pop()} (${spawnError?.code ?? browser.exitCode ?? "startup timeout"})`);
-    await closeBrowser(browser, profile);
-  }
-  throw new Error(`No independent Chrome or Edge test endpoint available: ${failures.join(", ")}`);
-}
-
-const { browser, profile, port } = await startBrowser();
-let socket;
+const { profile, socket, command, evaluate, close } = await openFixtureBrowser();
 let fixtureServer;
 try {
-  const target = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" }).then((response) => response.json());
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolveOpen, reject) => {
-    socket.addEventListener("open", resolveOpen, { once: true });
-    socket.addEventListener("error", reject, { once: true });
-  });
-  let sequence = 0;
-  const pending = new Map();
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (!message.id || !pending.has(message.id)) return;
-    const { resolve: resolveCommand, reject } = pending.get(message.id);
-    pending.delete(message.id);
-    if (message.error) reject(new Error(message.error.message));
-    else resolveCommand(message.result);
-  });
-  function command(method, params = {}) {
-    const id = ++sequence;
-    return new Promise((resolveCommand, reject) => {
-      pending.set(id, { resolve: resolveCommand, reject });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async function evaluate(expression) {
-    const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
-    return result.result.value;
-  }
   async function screenshot(name) {
     const result = await command("Page.captureScreenshot", { format: "png", fromSurface: true });
     await writeFile(join(evidence, name), Buffer.from(result.data, "base64"));
@@ -3780,11 +3707,15 @@ try {
     const search = root.querySelector('input[type=search]');
     const locate = root.querySelector('[aria-label="定位当前壁纸"]');
     const wait = () => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const waitLocated = async () => {
+      const end = performance.now() + 1500;
+      while (!grid.querySelector('[data-located]') && performance.now() < end) await wait();
+    };
     grid.scrollTop = 0; await wait();
     const first = locate.getBoundingClientRect();
     locate.dispatchEvent(new WheelEvent('wheel', { deltaY: 155, bubbles: true, cancelable: true }));
     const wheel = grid.scrollTop > 100;
-    locate.click(); await wait();
+    locate.click(); await waitLocated();
     const target = grid.querySelector('[data-id="big-4999"]');
     const bounds = grid.getBoundingClientRect(), tile = target?.getBoundingClientRect();
     const last = locate.getBoundingClientRect();
@@ -3795,7 +3726,7 @@ try {
     const remote = !!target && target.hasAttribute('data-located') && grid.scrollTop > 50000 &&
       tile.top >= bounds.top - 1 && tile.bottom <= last.top && grid.childElementCount <= 64;
     search.value = '海 [ 227 ]'; search.dispatchEvent(new Event('input'));
-    locate.click(); await wait();
+    locate.click(); await waitLocated();
     const hidden = grid.querySelector('[data-id="big-4999"]');
     const filtered = search.value === '海 [ 227 ]' && !!hidden?.hasAttribute('data-located') &&
       !!grid.querySelector('[data-id="big-227"]');
@@ -3894,7 +3825,6 @@ try {
   assert.equal((await readControlAction(session)).workspace, undefined, "A closed collection cannot request another batch");
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
-  socket?.close();
   fixtureServer?.close();
-  await closeBrowser(browser, profile);
+  await close();
 }

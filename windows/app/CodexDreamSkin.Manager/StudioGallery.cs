@@ -19,6 +19,7 @@ internal sealed partial class StudioGallery : Control
   private GalleryMode _mode;
   private int _density, _offset, _destination, _scrollOrigin;
   private long _scrollStart, _hoverStart, _pulseStart;
+  private bool _locating;
   private int _selection = -1, _hot = -1, _outgoing = -1, _down = -1, _pulse = -1;
   private bool _pressedHeart, _dragBar, _overBar, _paused, _disposed;
   private int _dragY, _dragOffset, _densityDelta;
@@ -42,7 +43,7 @@ internal sealed partial class StudioGallery : Control
     AccessibleRole = AccessibleRole.List;
     AccessibleDescription = "单击预览，双击或按 Enter 应用。方向键浏览，F 收藏，Ctrl 加滚轮调整卡片大小。";
     _motion.Tick += (_, _) => Advance();
-    _locateHighlight.Tick += (_, _) => { _locateHighlight.Stop(); var old = _locatedId; _locatedId = null; Redraw(Index(old)); };
+    _locateHighlight.Tick += (_, _) => ClearLocation();
     _release.Tick += (_, _) =>
     {
       _release.Stop();
@@ -105,13 +106,19 @@ internal sealed partial class StudioGallery : Control
     if (refresh) ClearCovers();
     StopMotion();
     StopGalleryFrame();
+    // Equal scroll ranges can contain completely different rows after a sort
+    // or a change of source. Only the decoded covers are safe to reuse.
+    _completeRange = null;
     _items = items;
     _byId.Clear();
     for (int i = 0; i < items.Count; i++) _byId.TryAdd(items[i].Id, i);
     _selection = Index(selection);
     _grid = GalleryLayout.Create(ClientSize, items.Count, DeviceDpi, _mode, _density, _locate is not null);
     int anchored = Index(anchor);
-    Jump(resetScroll ? 0 : anchored < 0 ? _offset : _grid.Bounds(anchored, 0).Top - top);
+    int located = Index(_locatedId);
+    if (located < 0) ClearLocation();
+    Jump(located >= 0 ? _grid.Locate(located) :
+      resetScroll ? 0 : anchored < 0 ? _offset : _grid.Bounds(anchored, 0).Top - top);
     if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
     Invalidate();
   }
@@ -133,21 +140,54 @@ internal sealed partial class StudioGallery : Control
     SelectIndex(i, reveal, notify);
   }
 
-  internal void HighlightId(string id)
+  private void ClearLocation()
   {
-    Redraw(Index(_locatedId));
-    _locatedId = id;
-    Redraw(Index(id));
     _locateHighlight.Stop();
-    _locateHighlight.Start();
+    var old = _locatedId;
+    _locatedId = null;
+    Redraw(Index(old));
   }
 
-  internal void RestoreOffset(int offset) => Jump(offset);
+  internal bool LocateId(string id)
+  {
+    int index = Index(id);
+    if (index < 0) return false;
+    ClearLocation();
+    StopMotion();
+    _locatedId = id;
+    SelectIndex(index, reveal: false, notify: true);
+    Focus();
+    // Selecting may have re-laid out the inspector. Use the final grid.
+    index = Index(id);
+    if (index < 0) { ClearLocation(); return false; }
+    int target = _grid.Locate(index);
+    int delta = target - _offset;
+    if (!IsAvailable || !Animate || Math.Abs(delta) < Px(8)) Jump(target);
+    else
+    {
+      // Do not decode the whole library in passing. Ease the last screen
+      // into place, with the destination thumbnail at the front of the queue.
+      int travel = Math.Min(Math.Abs(delta), Math.Max(_grid.Stride, _grid.UsableHeight));
+      _offset = _scrollOrigin = target - Math.Sign(delta) * travel;
+      _destination = target;
+      _locating = true;
+      _scrollStart = Stopwatch.GetTimestamp();
+      _motion.Start();
+      RequestCovers();
+      Invalidate();
+    }
+    Redraw(index);
+    _locateHighlight.Start();
+    return true;
+  }
+
+  internal void RestoreOffset(int offset) { ClearLocation(); Jump(offset); }
 
   private void SelectIndex(int i, bool reveal, bool notify)
   {
     if (_selection != i)
     {
+      if (_locatedId is not null && Index(_locatedId) != i) ClearLocation();
       Redraw(_selection);
       _selection = i;
       Redraw(i);
@@ -200,7 +240,9 @@ internal sealed partial class StudioGallery : Control
     }
     if (previous == _grid) return;
     var y = first / _grid.Columns * _grid.Stride + (int)(within * _grid.Stride / (double)Math.Max(1, previous.Stride));
-    if (keep || anchorSelection && _selection >= 0 && previous.Mode != _mode) y = _grid.Reveal(_selection, y);
+    int located = Index(_locatedId);
+    if (located >= 0) y = _grid.Locate(located);
+    else if (keep || anchorSelection && _selection >= 0 && previous.Mode != _mode) y = _grid.Reveal(_selection, y);
     Jump(y);
     ResetHover();
     Invalidate();
@@ -254,6 +296,7 @@ internal sealed partial class StudioGallery : Control
 
   private void Jump(int y)
   {
+    _locating = false;
     _scrollStart = 0;
     _destination = Math.Clamp(y, 0, _grid.MaxOffset);
     if (_offset == _destination) return;
@@ -294,6 +337,8 @@ internal sealed partial class StudioGallery : Control
 
   protected override void OnMouseWheel(MouseEventArgs e)
   {
+    if (_locating) StopMotion();
+    ClearLocation();
     if (ModifierKeys.HasFlag(Keys.Control))
     {
       ZoomGrid(e.Location, e.Delta);
@@ -324,11 +369,12 @@ internal sealed partial class StudioGallery : Control
     if (!IsAvailable) { StopMotion(); return; }
     if (_scrollStart != 0)
     {
-      double t = Math.Min(1, Stopwatch.GetElapsedTime(_scrollStart).TotalMilliseconds / 105);
+      double t = Math.Min(1, Stopwatch.GetElapsedTime(_scrollStart).TotalMilliseconds / (_locating ? 225 : 105));
       int y = _destination - (int)Math.Round((_destination - _scrollOrigin) * Math.Pow(1 - t, 3));
       if (y != _offset) { _offset = y; Invalidate(); }
       if (t >= 1 || y == _destination)
       {
+        _locating = false;
         _scrollStart = 0;
         RequestCovers();
         if (ClientRectangle.Contains(PointToClient(Cursor.Position))) UpdateHot(PointToClient(Cursor.Position));
@@ -349,6 +395,7 @@ internal sealed partial class StudioGallery : Control
 
   private void StopMotion()
   {
+    _locating = false;
     _motion.Stop();
     _scrollStart = _hoverStart = _pulseStart = 0;
     _destination = _offset;
@@ -442,6 +489,8 @@ internal sealed partial class StudioGallery : Control
   {
     base.OnMouseDown(e);
     if (e.Button is not (MouseButtons.Left or MouseButtons.Right)) return;
+    ClearLocation();
+    _locating = false;
     Focus();
     _scrollStart = 0; _destination = _offset;
     if (_grid.MaxOffset > 0 && e.X >= Width - _grid.Bar)
@@ -522,6 +571,8 @@ internal sealed partial class StudioGallery : Control
   protected override void OnKeyDown(KeyEventArgs e)
   {
     base.OnKeyDown(e);
+    if (_locating) StopMotion();
+    ClearLocation();
     if (_items.Count == 0)
     {
       if (_emptyAction && e.KeyData is Keys.Enter or Keys.Space)

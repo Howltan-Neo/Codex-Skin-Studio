@@ -150,6 +150,7 @@ if ($TaskbarWatcherFor) {
               Assert-DreamSkinNoReparseComponents -Path $updateLogCursor.Root
               $updateLogCursor.Signals = [CodexDreamSkin.TaskbarWindow+NotificationSignals]::new(
                 [uint32]$browser.Id, $updateLogCursor.Root)
+              Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId -Baseline
               Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex
             } catch { Write-Verbose 'Notification preflight unavailable; using the verified window sweep.' }
           }
@@ -164,6 +165,9 @@ if ($TaskbarWatcherFor) {
                 Resolve-DreamSkinToastWindow -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex
               }
             } catch { Write-Verbose 'Unable to verify a duplicate notification window.' }
+          }
+          if ($updateLogCursor.NewOffers -and !$updateLogCursor.PendingWindow -and !$urgent) {
+            Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId
           }
           try {
             $null = Sync-DreamSkinTaskbarBadge -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex

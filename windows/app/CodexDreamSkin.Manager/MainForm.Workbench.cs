@@ -83,22 +83,28 @@ internal sealed partial class MainForm
 
   private async void LocateActive()
   {
-    if (_editingCrop) return;
+    if (_editingCrop) { ShowMessage("请先完成画面调整，再定位当前壁纸。", false); return; }
     if (_activeItem is not { } item) { ShowMessage("当前壁纸未收录到图库。", false); return; }
+    // Locate within the current source first. A workshop item can also be
+    // imported to the local library, where the key is its media identity.
+    if (_localLibraryButton.StudioSelected && LocalActiveId(item) is { } localId &&
+        _libraryGrid.LocateId(localId)) return;
+    if ((_favoritesButton.StudioSelected && _rotation.IsFavorite(item.Id)) ||
+        (_wallpaperEngineButton.StudioSelected && item.Source != "manager-local"))
+    {
+      ReturnToLibrary();
+      _embeddedGallery?.Locate(item);
+      return;
+    }
     if (item.Source == "manager-local")
     {
-      _localLibraryButton.PerformClick();
-      _searchBox.Clear();
+      if (!_localLibraryButton.StudioSelected) _localLibraryButton.PerformClick();
+      if (_libraryGrid.LocateId(item.Id)) return;
+      if (_searchBox.TextLength > 0) _searchBox.Clear();
       _searchTimer.Stop();
       await ReloadLibraryAsync();
-      if (_disposed) return;
-      if (_libraryGrid.ContainsId(item.Id))
-      {
-        _libraryGrid.SelectId(item.Id, reveal: true, notify: true);
-        _libraryGrid.HighlightId(item.Id);
-        _libraryGrid.Focus();
-      }
-      else ShowMessage("当前壁纸未收录到本地壁纸库。", false);
+      if (_disposed || !_localLibraryButton.StudioSelected || _activeItem?.Id != item.Id || _searchBox.TextLength != 0) return;
+      if (!_libraryGrid.LocateId(item.Id)) ShowMessage("当前壁纸未收录到本地壁纸库。", false);
       return;
     }
     ShowWallpaperEngine();

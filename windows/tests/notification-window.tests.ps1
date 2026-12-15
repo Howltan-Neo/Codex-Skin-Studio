@@ -99,6 +99,39 @@ try {
     throw 'Unexpected process inquiry'
   }
   $elapsed = @()
+  # A real CREATE followed by SHOW on a process whose identity was already
+  # checked. No extra call into the tested watcher between SHOW and the hide.
+  $cold=Start-Process -FilePath $exe -ArgumentList cold -WorkingDirectory $scratch -WindowStyle Hidden -PassThru
+  $children+=$cold
+  $null=$cold.Handle
+  [void](Wait-ForMarker 'cold.started')
+  New-Marker 'state.json'
+  $coldEvents=[CodexDreamSkin.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id,'')
+  try {
+    $coldEvents.WatchToast([uint32]$cold.Id)
+    $coldEvents.Arm($main,$owner,$cold,$scratch,$owner.Id,$owner.StartTime)
+    $coldEvents.SetJournal($log,$cursor.Started.UtcTicks,0L)
+    [IO.File]::AppendAllText($log,[DateTimeOffset]::UtcNow.ToString('o') + ' info [desktop-notifications] notification click open notificationId=turn-["cold"]' + [Environment]::NewLine)
+    New-Marker 'cold.create'
+    $coldHandle=[IntPtr][long](Wait-ForMarker 'cold.handle')
+    $coldEvents.Wait(35)
+    $handleField=$coldEvents.GetType().GetField('preparedHandle',[Reflection.BindingFlags]'Instance,NonPublic')
+    if (!$handleField -or $handleField.GetValue($coldEvents) -ne $coldHandle -or $coldEvents.HasShow -or
+        (Test-Path -LiteralPath (Join-Path $scratch 'cold.hidden.1'))) { throw 'CREATE classification failed' }
+    New-Marker 'cold.show.1'
+    $coldEvents.Wait(800)
+    $coldNotice=$coldEvents.TakeShow()
+    if (!$coldNotice -or !$coldNotice.Delayed -or $coldNotice.Handle -ne $coldHandle) { throw 'Cold preflight did not cover the first frame' }
+    $coldTicks=[long](Wait-ForMarker 'cold.hidden.1')
+    if (Test-Path -LiteralPath (Join-Path $scratch 'cold.closed.1')) { throw 'Cold preflight closed on hint alone' }
+    $null=Read-DreamSkinUpdaterLog $cursor
+    if (!(Test-DreamSkinToastPair $cursor $coldNotice.Shown ([DateTimeOffset]$cold.StartTime) ([DateTimeOffset]::UtcNow) $cold.Id) -or
+        !$coldNotice.Confirm([uint32]$main.Id)) { throw 'Cold return failed' }
+    [void](Wait-ForMarker 'cold.closed.1')
+    if (Test-Path -LiteralPath (Join-Path $scratch 'cold.restored.1')) { throw 'Cold notification flashed again after confirmation' }
+    $cursor.ClickAt=$null
+    "PASS preflight on native CREATE, cold SHOW to HIDE ms: $([Math]::Round($coldTicks * 1000.0 / [Diagnostics.Stopwatch]::Frequency,1))"
+  } finally { $coldEvents.Dispose() }
   for ($round=1; $round -le $Rounds; $round++) {
     if ($round -eq 2) {
       New-Marker 'minimize'
@@ -231,6 +264,29 @@ try {
     $n++
   }
   "PASS delayed clicks, hide times in ms: $($delays -join ', '); close only after confirmation"
+  # Chromium may show a second time during a navigation. This is the same
+  # owned activation and must keep its original input stamp and timeout.
+  Start-NotifyInvocation $n
+  Start-ExistingWindow $n $owner.StartTime
+  Resolve-DreamSkinToastWindow @params
+  $hold=$cursor.PendingWindow.Notice
+  if (!$hold.Delayed) { throw 'Missing repeat-show hold' }
+  [void](Wait-ForMarker "toast.hidden.$n")
+  [IO.File]::Delete((Join-Path $scratch "toast.hidden.$n"))
+  New-Marker "toast.again.$n"
+  $events.Wait(160)
+  [void](Wait-ForMarker "toast.again-shown.$n")
+  [void](Wait-ForMarker "toast.hidden.$n")
+  if (!$hold.Delayed -or $events.HasShow -or (Test-Path (Join-Path $scratch "toast.closed.$n"))) {
+    throw 'Repeated SHOW escaped the first hold or closed without a receipt'
+  }
+  [IO.File]::AppendAllText($log, [DateTimeOffset]::UtcNow.ToString('o') + ' info [desktop-notifications] notification click open notificationId=turn-["test"]' + [Environment]::NewLine)
+  $null=Read-DreamSkinUpdaterLog $cursor
+  Resolve-DreamSkinToastWindow @params
+  [void](Wait-ForMarker "toast.closed.$n")
+  if ($cursor.PendingWindow -or $cursor.ClickAt) { throw 'Duplicate activation was left pending' }
+  'PASS repeated SHOW covered by a single hold and closed only after confirmation'
+  $n++
   Start-NotifyInvocation $n
   Start-ExistingWindow $n $owner.StartTime
   $pending=$events.TakeShow()
@@ -314,6 +370,15 @@ try {
     }
 "@)
     $body=$body.Replace('private static uint InputStamp() {','public static uint LastAction = 1; private static uint InputStamp() { return LastAction; } private static uint SystemInputStamp() {')
+    $body=$body.Replace('private long ReadShell(DateTimeOffset shown) {',@"
+      public int Reads;
+      public bool Delivered;
+      private long ReadShell(DateTimeOffset shown) {
+        Reads++;
+        return Delivered ? shown.UtcTicks : 0;
+      }
+      private long ProductionReadShell(DateTimeOffset shown) {
+"@)
     if ($body.Contains('extern bool SetForegroundWindow') -or !$body.Contains('static int Requests')) { throw 'Fixture must not change desktop focus' }
     $compiler=Get-DreamSkinTaskbarCompilerOptions
     Add-Type @compiler -TypeDefinition $body
@@ -367,6 +432,55 @@ try {
     if ([IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw "OS signals alone closed the $case window" }
   }
   "PASS shell return, existing windows, stale and repeated signals, changed input or focus, denied focus, pause, endpoint, owner, update; no close"
+  # Reproduce a cold process visible before hook installation, then publish
+  # the OS event pair on a later pump. Use real off-screen frame handles and
+  # a mock foreground policy so an interactive desktop is never activated.
+  $late=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id, $null)
+  try {
+    $cursor.Signals=$late
+    $cursor.OfferedTicks=[DateTimeOffset]::UtcNow.AddSeconds(-113).UtcTicks
+    $late.SetJournal($null,$cursor.OfferedTicks-10000000,0)
+    foreach ($case in 'late','new-input','rejected','missing') {
+      $n++
+      $late.WatchToast(0)
+      $late.Reads=0
+      $late.Delivered=$false
+      $fake::Requests=0
+      $fake::AllowFocus=$case -ne 'rejected'
+      $fake::Foreground=$otherHandle
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      New-Marker "toast.show.$n"
+      [void](Wait-ForMarker "toast.shown.$n")
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      $late.WatchToast([uint32]$other.Id)
+      $late.Arm($main,$owner,$other,$scratch,$owner.Id,$owner.StartTime)
+      $notice=$late.CaptureSweep([uint32]$other.Id,$otherHandle,[DateTimeOffset]::UtcNow)
+      if (!$notice -or $late.CaptureSweep([uint32]$main.Id,$otherHandle,$notice.Shown)) { throw 'Unverified sweep identity' }
+      $cursor.PendingWindow=@{Id=$other.Id;At=$notice.Shown;Handle=$otherHandle;Notice=$notice}
+      Resolve-DreamSkinToastWindow @params
+      if ($late.Reads -ne 1 -or $notice.Delayed -or $notice.WindowsActivation -or $fake::Requests) { throw 'Unproved sweep changed focus' }
+      if ($case -eq 'new-input') { $fake::LastAction++ }
+      $late.Delivered=$case -ne 'missing'
+      [void]$other.WaitForExit(45)
+      for ($pass=0; $pass -lt 12 -and $cursor.PendingWindow; $pass++) {
+        Resolve-DreamSkinToastWindow @params
+        [void]$other.WaitForExit(11)
+      }
+      if ($case -eq 'late') {
+        if ($cursor.PendingWindow -or $fake::Requests -ne 1 -or $fake::Foreground -ne $mainHandle -or
+            !$notice.WindowsActivation) { throw 'No return after late Windows activation' }
+        [void](Wait-ForMarker "toast.hidden.$n")
+      } else {
+        if ($fake::Requests -ne [int]($case -eq 'rejected') -or $notice.Delayed -or
+            [IO.File]::Exists((Join-Path $scratch "toast.hidden.$n"))) { throw "Unconfirmed sweep affected $case, focus=$($fake::Requests), hidden=$($notice.Delayed), activation=$($notice.WindowsActivation), reads=$($late.Reads), pending=$([bool]$cursor.PendingWindow), same=$($cursor.PendingWindow.Notice -eq $notice), age=$(([DateTimeOffset]::UtcNow - $notice.Shown).TotalMilliseconds)" }
+        $notice.Dispose()
+        $cursor.PendingWindow=$null
+        Remove-FixtureShow $n
+      }
+      if ($late.Reads -gt 3 -or [IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw "Unbounded or destructive retry for $case" }
+    }
+    "PASS late Windows evidence after missed SHOW, input change, denied focus, missing events and bounded retries"
+  } finally { $late.Dispose(); $cursor.Signals=$null }
   if ($guard.inquiries -ne 4) { throw "Unexpected identity lookup count $($guard.inquiries)" }
   "PASS native notification return, $Rounds shows, first includes negative tests, show-to-hide ms: $($elapsed -join ', ')"
 } finally {

@@ -608,8 +608,8 @@
       .surface .studio-viewport > .item[data-icon=locate] {
         position: absolute; z-index: 3; right: calc(10px + var(--locate-gap)); bottom: var(--locate-gap);
         width: var(--locate-size); height: var(--locate-size); border-radius: 50%;
-        background: color-mix(in srgb, var(--accent) 12%, var(--lift)); color: var(--accent);
-        box-shadow: 0 2px 8px #080f2933, inset 0 0 0 1px var(--line);
+        background: color-mix(in srgb, var(--accent) 6%, var(--lift)); color: var(--accent);
+        box-shadow: 0 2px 6px #080f2926, inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line));
       }
       .surface .studio-viewport > .item[data-icon=locate]:disabled { display: none; }
       .surface .studio-viewport > .item[data-icon=locate]:is(:hover,:focus-visible) {
@@ -930,7 +930,7 @@
       clear: "M3 6h18M9 6V3h6v3M5.5 6l1 13q.1 2 2.1 2h6.8q2 0 2.1-2l1-13M10 10v7m4-7v7",
       refresh: "M4 10a8.2 8.2 0 0 1 14-4l2 2V3m0 5h-5M20 14a8.2 8.2 0 0 1-14 4l-2-2v5m0-5h5",
       heart: "M12 21 4.1 13.3C-2 7 6.1.2 11 5.2l1 1.1 1-1.1C18-.1 26 7 19.8 13.3Z",
-      locate: "M12 3v3m0 12v3M3 12h3m12 0h3M18 12a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-4 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+      locate: "M12 18.5C10.6 17.4 5 12.5 5 8.8a7 7 0 0 1 14 0c0 3.7-5.6 8.6-7 9.7ZM14.35 8.8a2.35 2.35 0 1 1-4.7 0 2.35 2.35 0 1 1 4.7 0ZM7.5 21.5h9",
       search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2.3 5.3L21 21",
       cycle: "M18 2.5 21 6l-3 3M3 10V9q0-3 3-3h15M6 21.5 3 18l3-3m15-1v1q0 3-3 3H3",
       clock: "M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
@@ -2088,26 +2088,55 @@
       const viewport = element("div", "studio-viewport");
       const grid = element("div", "studio-grid");
       viewport.appendChild(grid);
+      let locateFrame = 0;
+      function stopLocating() {
+        if (locateFrame) ownerWindow.cancelAnimationFrame(locateFrame);
+        locateFrame = 0;
+      }
+      for (const event of ["wheel", "pointerdown", "keydown"])
+        viewport.addEventListener(event, stopLocating, { passive: true, capture: true });
       const locate = button(viewport, "定位当前壁纸", () => {
         const id = snapshot.current?.id;
         if (!snapshot.items?.some(item => item.id === id)) return;
-        setTab("library");
+        stopLocating();
+        if (!favoritesOnly || !marked.has(id)) setTab("library");
         showingProperties = false;
+        clearTimeout(locateTimer);
         grid.querySelector("[data-located]")?.removeAttribute("data-located");
         locatedId = id;
-        renderLibrary();
+        if (!matched.some(item => item.id === id) || grid.hidden) renderLibrary();
+        else layoutTiles();
         const index = matched.findIndex(item => item.id === id);
         if (index < 0 || !metrics) return;
-        selectedIndex = index;
-        const row = Math.floor(index / metrics.columns);
-        const inset = Math.max(0, (metrics.visibleHeight - metrics.pitch - metrics.overlap) / 2);
-        grid.scrollTop = Math.max(0, row * metrics.pitch - inset);
-        drawTiles(grid.scrollTop);
-        const tile = tiles.get(id);
-        if (!tile) return;
-        tile.setAttribute("data-located", "");
-        clearTimeout(locateTimer);
-        locateTimer = setTimeout(() => tile.removeAttribute("data-located"), 1800);
+        const targetTop = () => {
+          const row = Math.floor(index / metrics.columns);
+          const inset = Math.max(0, (metrics.visibleHeight - metrics.pitch - metrics.overlap) / 2);
+          return Math.max(0, Math.min(grid.scrollHeight - grid.clientHeight, row * metrics.pitch - inset));
+        };
+        const end = targetTop();
+        const distance = end - grid.scrollTop;
+        const origin = end - Math.sign(distance) * Math.min(Math.abs(distance), metrics.visibleHeight);
+        const instant = Math.abs(distance) < 8 || ownerWindow.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const started = ownerWindow.performance.now();
+        function step(now) {
+          locateFrame = 0;
+          if (closed || gallery.hidden || grid.hidden || locatedId !== id ||
+              snapshot.current?.id !== id || matched[index]?.id !== id) return;
+          const t = instant ? 1 : Math.min(1, Math.max(0, (now - started) / 225));
+          const target = targetTop();
+          grid.scrollTop = target + (origin - target) * (1 - t) ** 3;
+          if (t < 1) {
+            drawTiles(grid.scrollTop, false);
+            locateFrame = ownerWindow.requestAnimationFrame(step);
+            return;
+          }
+          // Resolve the tile by identity only after virtualization has caught up.
+          selectedIndex = index;
+          drawTiles(grid.scrollTop);
+          tiles.get(id)?.setAttribute("data-located", "");
+          locateTimer = setTimeout(() => tiles.get(id)?.removeAttribute("data-located"), 1800);
+        }
+        step(started);
       }, "locate", true);
       locate.setAttribute("aria-label", "定位当前壁纸");
       locate.disabled = true;
@@ -2986,7 +3015,7 @@
           if (!searchText.has(item)) searchText.set(item, item.title.toLocaleLowerCase());
           return searchText.get(item).includes(filter);
         });
-        const located = locatedId && !favoritesOnly && !editing && locatedId === snapshot.current?.id
+        const located = locatedId && (!favoritesOnly || marked.has(locatedId)) && !editing && locatedId === snapshot.current?.id
           ? snapshot.items?.find(item => item.id === locatedId) : null;
         if (located && !matched.some(item => item.id === located.id)) matched.push(located);
         selectedIndex = matched.findIndex(item => item.canApply && item.id === previousId);
@@ -3060,6 +3089,7 @@
       }
       function setTab(key) {
         if (activeTab === key) return;
+        stopLocating();
         locatedId = null;
         closeHex();
         const showGallery = key === "library" || key === "favorites";
@@ -3291,6 +3321,7 @@
         destroy() {
           closed = true;
           clearTimeout(coverTimer);
+          stopLocating();
           clearTimeout(locateTimer);
           clearTimeout(standardFields.save.studioTimer);
           clearTimeout(favoriteSave.studioTimer);

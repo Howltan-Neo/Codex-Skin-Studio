@@ -54,6 +54,15 @@ internal readonly record struct GalleryLayout(int Width, int Height, int Count, 
     return index < Count && Bounds(index, offset).Contains(point) ? index : -1;
   }
 
+  // An explicit locate is different from keyboard navigation. Put the item
+  // in the centre of the unobstructed area, even if it is already on screen.
+  internal int Locate(int index)
+  {
+    if ((uint)index >= (uint)Count) return 0;
+    var r = Bounds(index, 0);
+    return Math.Clamp(r.Top - Math.Max(Padding, (UsableHeight - r.Height) / 2), 0, MaxOffset);
+  }
+
   internal int Reveal(int index, int offset)
   {
     if (index < 0 || index >= Count) return Math.Clamp(offset, 0, MaxOffset);

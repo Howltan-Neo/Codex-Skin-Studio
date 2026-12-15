@@ -72,13 +72,21 @@ internal static class NotificationWindow
         var info = new ClassInfo { Name = "Chrome_WidgetWin_1", Callback = Callback,
             Instance = Process.GetCurrentProcess().MainModule.BaseAddress };
         if (RegisterClass(ref info) == 0) return 2;
+        if (role == "cold") {
+            File.WriteAllText("cold.started", "ready");
+            var wait = Stopwatch.StartNew();
+            while (!File.Exists("cold.create")) {
+                if (File.Exists("stop") || wait.ElapsedMilliseconds > 5000) return 5;
+                Thread.Sleep(2);
+            }
+        }
         var window = CreateWindowEx(0, info.Name, "Skin Studio test window", 0x00cf0000,
             -31000, -31000, 240, 140, IntPtr.Zero, IntPtr.Zero, info.Instance, IntPtr.Zero);
         if (window == IntPtr.Zero) return 3;
         File.WriteAllText(role + ".handle", window.ToInt64().ToString());
         var until = DateTime.UtcNow.AddSeconds(35);
         IntPtr extra = IntPtr.Zero;
-        bool checkedMinimized = false, resumed = false;
+        bool checkedMinimized = false, resumed = false, reshown = false;
         while (DateTime.UtcNow < until && !File.Exists("stop")) {
             if (role == "toast" && extra == IntPtr.Zero && File.Exists("two") && !File.Exists("one")) {
                 extra = CreateWindowEx(0, info.Name, "Second test window", 0x00cf0000,
@@ -104,6 +112,11 @@ internal static class NotificationWindow
             if (visible && File.Exists(role + ".dismiss." + round)) {
                 ShowWindow(window, 0);
                 File.WriteAllText(role + ".dismissed." + round, "dismissed");
+            }
+            if (!visible && !reshown && File.Exists(role + ".again." + round)) {
+                reshown = true;
+                ShowWindow(window, 4);
+                File.WriteAllText(role + ".again-shown." + round, "again");
             }
             if (!visible && File.Exists(role + ".show." + (round + 1))) {
                 round++;

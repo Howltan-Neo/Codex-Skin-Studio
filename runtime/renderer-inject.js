@@ -87,6 +87,11 @@
   }
   // Cache structural :has() predicates as element markers. Chromium otherwise
   // re-evaluates these stylesheet conditions during every native hover update.
+  // :has(*) is used only to disambiguate the empty top fade from a newer
+  // wrapper. Marking every non-leaf element in a long conversation for it
+  // is needlessly expensive. Fall back to general matching for other CSS.
+  const fadeOwner = "[data-app-shell-main-content-top-fade]";
+  const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
   const CSS_PREDICATES = __DREAM_SKIN_CSS_PREDICATES_JSON__
     .filter((item) => cssText.includes(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
@@ -2061,11 +2066,17 @@
 
   // Codex 26.930 retains previous routes in the DOM. Their anchors must not
   // select the active scope or receive public theme-part markers.
+  // Share the same snapshot between the shell, fallback and route checks.
+  // A cache never escapes a synchronous pass or retains a previous chat.
+  let passQueries = null;
   const queryAll = (selector) => {
     if (!selector) return [];
+    if (passQueries?.has(selector)) return passQueries.get(selector);
     try {
-      return [...document.querySelectorAll(selector)]
+      const nodes = [...document.querySelectorAll(selector)]
         .filter((node) => !node.closest?.('[data-app-shell-active-page="false"]'));
+      passQueries?.set(selector, nodes);
+      return nodes;
     } catch { return []; }
   };
   const selectorHit = (key) => queryAll(selectorByKey.get(key)?.selector).length > 0;
@@ -2225,21 +2236,42 @@
   const refreshPredicates = () => {
     if (!CSS_PREDICATES.length) return;
     const startedAt = now();
+    const leaves = new Map();
+    const findLeaves = (selector) => {
+      if (!leaves.has(selector)) leaves.set(selector, document.querySelectorAll(selector));
+      return leaves.get(selector);
+    };
     metrics.predicatePasses += 1;
     CSS_PREDICATES.forEach(({ selector, attribute, branches }, index) => {
       // Find the rare landmarks first. Running an unanchored :has() query over
       // every element repeats subtree searches, even when the landmark is absent.
       const candidates = new Set();
       for (const branch of branches) {
-        for (const leaf of document.querySelectorAll(branch.selector)) {
-          if (branch.relation === "sibling" || branch.relation === "adjacent") {
+        if (scopedFade && selector === ":has(*)") {
+          for (const owner of findLeaves(fadeOwner)) candidates.add(owner);
+          continue;
+        }
+        // A turn can have many matching markdown leaves. Once an ancestor's
+        // chain (or a prefix of its siblings) is covered, don't walk it again.
+        const visited = new Set();
+        const siblings = branch.relation === "sibling" || branch.relation === "adjacent" ? new Set() : null;
+        for (const leaf of findLeaves(branch.selector)) {
+          if (siblings) {
             for (let ancestor = leaf; ancestor; ancestor = ancestor.parentElement) {
+              if (visited.has(ancestor)) break;
+              visited.add(ancestor);
               for (let sibling = ancestor.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+                if (siblings.has(sibling)) break;
+                siblings.add(sibling);
                 candidates.add(sibling);
               }
             }
           } else {
-            for (let ancestor = leaf.parentElement; ancestor; ancestor = ancestor.parentElement) candidates.add(ancestor);
+            for (let ancestor = leaf.parentElement; ancestor; ancestor = ancestor.parentElement) {
+              if (visited.has(ancestor)) break;
+              visited.add(ancestor);
+              candidates.add(ancestor);
+            }
           }
         }
       }
@@ -2326,12 +2358,16 @@
     if (!root) return;
     metrics.ensureCalls += 1;
     if (rootPass) applyRootState(root);
-    if (partPass) {
-      refreshParts();
-      refreshPredicates();
-      syncTitlebarGlass();
-    }
-    if (scopePass) refreshScope();
+    if (!partPass && !scopePass) return;
+    passQueries = new Map();
+    try {
+      if (partPass) {
+        refreshParts();
+        refreshPredicates();
+        syncTitlebarGlass();
+      }
+      if (scopePass) return refreshScope();
+    } finally { passQueries = null; }
   };
 
   let sceneWorker = null;
@@ -2873,6 +2909,8 @@
     `[${PART_ATTR}]`,
     'main, aside, nav[aria-label], textarea, [contenteditable="true"], [role="textbox"]',
   ].join(", ");
+  const universalPredicate = CSS_PREDICATES.some(({ selector, branches }) =>
+    !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
   const positionalPredicates = CSS_PREDICATES.some(({ branches }) =>
     branches.some(({ selector }) => /:(?:empty|first-child|last-child|only-child|nth-child|nth-last-child)\b/i.test(selector)));
   const messageContentOnly = (record) => {
@@ -2885,7 +2923,7 @@
     if (!elements.length) return true;
     // A wildcard :has(*) predicate changes only when an element boundary goes
     // from empty to nonempty or back. Keep those structural transitions.
-    if (CSS_PREDICATES.some(({ branches }) => branches.some(({ selector }) => selector === "*"))) {
+    if (universalPredicate || record.target.hasAttribute?.("data-app-shell-main-content-top-fade")) {
       const current = record.target.children?.length;
       if (typeof current !== "number") return false;
       const added = [...record.addedNodes].filter((node) => node.nodeType === 1).length;
@@ -3089,8 +3127,7 @@
     detectShellAppearance,
   };
   const firstEnsureStartedAt = now();
-  ensure({ root: true, parts: true });
-  const initialScope = refreshScope();
+  const initialScope = ensure({ root: true, parts: true, scope: true }) ?? refreshScope();
   metrics.firstEnsureMs = Number((now() - firstEnsureStartedAt).toFixed(3));
 
   const observeAttributes = (node) => {
@@ -3108,7 +3145,7 @@
       attributeFilter: [
         "class", "role", "data-testid", "data-app-shell-main-surface",
         "data-app-shell-active-page", "data-codex-composer-root", "type",
-        "data-mention-list-scroll-area", "data-ready",
+        "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
       ],
     });
   };

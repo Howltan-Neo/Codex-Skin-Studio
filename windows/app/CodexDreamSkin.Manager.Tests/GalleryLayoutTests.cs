@@ -30,6 +30,17 @@ internal static class GalleryLayoutTests
                 Check(floating.Bounds(count - 1, floating.MaxOffset).Bottom < corner.Top &&
                   floating.Bounds(count - 1, offsetAtEnd).Bottom < corner.Top,
                   $"last tile clears locator on scroll and reveal: {scenario}");
+                foreach (int index in new[] { 0, count / 2, count - 1 })
+                {
+                  int centered = floating.Locate(index);
+                  var target = floating.Bounds(index, centered);
+                  Check(centered >= 0 && centered <= floating.MaxOffset &&
+                    target.Top >= floating.Padding && target.Bottom <= floating.UsableHeight - floating.Padding,
+                    $"located item fully visible above floating button: {index}, {scenario}");
+                  if (centered > 0 && centered < floating.MaxOffset)
+                    Check(Math.Abs(target.Top + target.Bottom - floating.UsableHeight) <= 1,
+                      $"located card centred independent of previous scroll: {index}, {scenario}");
+                }
               }
               Check(layout.MaxOffset >= 0, $"nonnegative scroll range: {scenario}");
               if (count == 0)
@@ -108,6 +119,8 @@ internal static class GalleryLayoutTests
           var shortEmpty = GalleryLayout.Create(new Size(Px(300), 1), 0, dpi, mode, density);
           Check(shortEmpty.MaxOffset == 0, $"empty inventory has no scroll in a short viewport: {mode} {dpi}");
           var shortList = GalleryLayout.Create(new Size(Px(300), Px(20)), 3, dpi, mode, density);
+          Check(shortList.Bounds(2, shortList.Locate(2)).Top == shortList.Padding,
+            "an oversized card starts at the leading edge");
           int shortOffset = shortList.Reveal(2, 0);
           var tallCell = shortList.Bounds(2, shortOffset);
           Check(shortOffset >= 0 && shortOffset <= shortList.MaxOffset && tallCell.Top >= 0 && tallCell.Top < shortList.Height,

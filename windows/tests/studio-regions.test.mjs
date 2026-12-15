@@ -9,7 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createStudioLookDeadline } from "../scripts/injector.mjs";
-import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, studioWallpaperIdentity, watchStudioWidgets } from "../scripts/studio-session.mjs";
+import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, restoreStudioNotification, studioWallpaperIdentity, watchStudioWidgets } from "../scripts/studio-session.mjs";
 
 test("legacy and malformed mode values keep automatic playback and the user's frame cap", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "studio-performance-"));
@@ -408,5 +408,58 @@ test("Glass settings never follow a redirected configuration directory", async (
     } finally { await unlink(alias); }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a stale toast can only select its exact local row once, without touching a prompt", async () => {
+  const id = "local:01234567-89ab-4cde-8fab-0123456789ab";
+  const salt = "0E".repeat(16);
+  const digest = createHash("sha256").update(salt + id).digest("hex").toUpperCase();
+  async function run(scenario) {
+    let clicks = 0, current = scenario === "selected";
+    const events = new Map();
+    const row = {
+      isConnected: true, matches: () => true, closest: () => null, getClientRects: () => [{}],
+      getAttribute(key) {
+        if (key === "aria-current") return current ? "page" : null;
+        if (key === "data-app-action-sidebar-thread-id") return id;
+        assert.fail("Nothing except a row id and current selection may be inspected");
+      },
+      click() { clicks++; current = true; },
+    };
+    const unrelated = { ...row,
+      getAttribute: key => key === "aria-current" ? null : "local:12345678-1234-5678-9123-123456789aaa",
+      click() { assert.fail("Another conversation was selected"); } };
+    const env = {
+      proof: scenario === "wrong" ? "F".repeat(96) : salt + digest,
+      deadline: Date.now() + (scenario === "old" ? -10 : 1200),
+      crypto: globalThis.crypto, TextEncoder,
+      window: { addEventListener(key, cb) { events.set(key, cb); }, removeEventListener(key) { events.delete(key); } },
+      setTimeout(cb) {
+        if (scenario === "interrupt") events.get("keydown")();
+        if (scenario === "recycle") row.isConnected = false;
+        if (scenario === "arrived") current = true;
+        queueMicrotask(cb);
+      },
+      document: {
+        hidden: scenario === "hidden", hasFocus: () => scenario !== "blurred",
+        documentElement: { getAttribute: () => scenario === "paused" ? "paused" : "active" },
+        querySelector: () => scenario === "dialog" ? {} : null,
+        querySelectorAll(selector) {
+          assert.match(selector, /data-app-action-sidebar-thread-host-id="local"/);
+          return scenario === "duplicate" ? [row, { ...row }] : [unrelated, row];
+        },
+      },
+    };
+    const result = await runInNewContext("(" + restoreStudioNotification.toString() + ")(proof, deadline)", env);
+    assert.equal(events.size, 0);
+    return { result, clicks };
+  }
+  assert.deepEqual(await run("target"), { result: true, clicks: 1 });
+  for (const scenario of ["selected", "arrived"]) {
+    assert.deepEqual(await run(scenario), { result: true, clicks: 0 });
+  }
+  for (const scenario of ["wrong", "old", "duplicate", "interrupt", "recycle", "dialog", "hidden", "paused", "blurred"]) {
+    assert.deepEqual(await run(scenario), { result: false, clicks: 0 }, scenario);
   }
 });

@@ -87,6 +87,11 @@
   }
   // Cache structural :has() predicates as element markers. Chromium otherwise
   // re-evaluates these stylesheet conditions during every native hover update.
+  // :has(*) is used only to disambiguate the empty top fade from a newer
+  // wrapper. Marking every non-leaf element in a long conversation for it
+  // is needlessly expensive. Fall back to general matching for other CSS.
+  const fadeOwner = "[data-app-shell-main-content-top-fade]";
+  const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
   const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-dream-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]))","attribute":"data-dream-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-dream-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-dream-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-dream-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-dream-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-ds-part=\"main\"])","attribute":"data-dream-has-5","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-5]), :is(* [data-ds-part=\"main\"]):not(*))"},{"selector":":has([data-ds-part=\"main\"], [data-ds-part=\"home\"])","attribute":"data-dream-has-6","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-6]), :is(* [data-ds-part=\"main\"], * [data-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-dream-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-dream-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-dream-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-dream-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-dream-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-dream-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-dream-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-dream-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(#codex-dream-skin-media)","attribute":"data-dream-has-13","branches":[{"selector":"#codex-dream-skin-media","relation":"descendant"}],"replacement":":is(:where([data-dream-has-13]), :is(* #codex-dream-skin-media):not(*))"},{"selector":":has(> .bg-background-mode-toggle-track)","attribute":"data-dream-has-14","branches":[{"selector":".bg-background-mode-toggle-track","relation":"child"}],"replacement":":is(:where([data-dream-has-14]), :is(* > .bg-background-mode-toggle-track):not(*))"},{"selector":":has(> .\\@container\\/settings-row progress)","attribute":"data-dream-has-15","branches":[{"selector":".\\@container\\/settings-row progress","relation":"child"}],"replacement":":is(:where([data-dream-has-15]), :is(* > .\\@container\\/settings-row progress):not(*))"},{"selector":":has(#codex-skin-studio-scene[data-ready])","attribute":"data-dream-has-16","branches":[{"selector":"#codex-skin-studio-scene[data-ready]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-16]), :is(* #codex-skin-studio-scene[data-ready]):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-dream-has-17","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-dream-has-17]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-18","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-dream-has-18]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-19","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-19]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-dream-has-20","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-20]), :is(* table):not(*))"},{"selector":":has(> [data-thread-user-message-navigation-tooltip-preview])","attribute":"data-dream-has-21","branches":[{"selector":"[data-thread-user-message-navigation-tooltip-preview]","relation":"child"}],"replacement":":is(:where([data-dream-has-21]), :is(* > [data-thread-user-message-navigation-tooltip-preview]):not(*))"},{"selector":":has(> div > [data-codex-escape-boundary])","attribute":"data-dream-has-22","branches":[{"selector":"div > [data-codex-escape-boundary]","relation":"child"}],"replacement":":is(:where([data-dream-has-22]), :is(* > div > [data-codex-escape-boundary]):not(*))"},{"selector":":has(> [role=\"menubar\"][data-orientation=\"horizontal\"])","attribute":"data-dream-has-23","branches":[{"selector":"[role=\"menubar\"][data-orientation=\"horizontal\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-23]), :is(* > [role=\"menubar\"][data-orientation=\"horizontal\"]):not(*))"},{"selector":":has(> [data-app-shell-workspace-row])","attribute":"data-dream-has-24","branches":[{"selector":"[data-app-shell-workspace-row]","relation":"child"}],"replacement":":is(:where([data-dream-has-24]), :is(* > [data-app-shell-workspace-row]):not(*))"},{"selector":":has([data-app-shell-inline-page-header=\"true\"])","attribute":"data-dream-has-25","branches":[{"selector":"[data-app-shell-inline-page-header=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-25]), :is(* [data-app-shell-inline-page-header=\"true\"]):not(*))"},{"selector":":has([data-sidebar-destination=\"builtin:automations\"][data-selected])","attribute":"data-dream-has-26","branches":[{"selector":"[data-sidebar-destination=\"builtin:automations\"][data-selected]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-26]), :is(* [data-sidebar-destination=\"builtin:automations\"][data-selected]):not(*))"},{"selector":":has([data-sidebar-navigation-root] [data-slate-sidebar-content])","attribute":"data-dream-has-27","branches":[{"selector":"[data-sidebar-navigation-root] [data-slate-sidebar-content]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-27]), :is(* [data-sidebar-navigation-root] [data-slate-sidebar-content]):not(*))"},{"selector":":has([data-thread-title-trigger])","attribute":"data-dream-has-28","branches":[{"selector":"[data-thread-title-trigger]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-28]), :is(* [data-thread-title-trigger]):not(*))"},{"selector":":has(> [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-29","branches":[{"selector":"[data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-29]), :is(* > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has([data-local-conversation-final-assistant])","attribute":"data-dream-has-30","branches":[{"selector":"[data-local-conversation-final-assistant]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-30]), :is(* [data-local-conversation-final-assistant]):not(*))"},{"selector":":has([class*=\"ComposerDropdownLabelValueContent-\"])","attribute":"data-dream-has-31","branches":[{"selector":"[class*=\"ComposerDropdownLabelValueContent-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-31]), :is(* [class*=\"ComposerDropdownLabelValueContent-\"]):not(*))"},{"selector":":has(.text-warning)","attribute":"data-dream-has-32","branches":[{"selector":".text-warning","relation":"descendant"}],"replacement":":is(:where([data-dream-has-32]), :is(* .text-warning):not(*))"},{"selector":":has([data-browser-sidebar-address-input])","attribute":"data-dream-has-33","branches":[{"selector":"[data-browser-sidebar-address-input]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-33]), :is(* [data-browser-sidebar-address-input]):not(*))"},{"selector":":has(+ :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-34","branches":[{"selector":":is([data-turn-activity-window], [data-history-section])[data-open=\"true\"]","relation":"adjacent"},{"selector":"[data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"adjacent"}],"replacement":":is(:where([data-dream-has-34]), :is(* + :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], * + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has(> [data-d-table-viewport])","attribute":"data-dream-has-35","branches":[{"selector":"[data-d-table-viewport]","relation":"child"}],"replacement":":is(:where([data-dream-has-35]), :is(* > [data-d-table-viewport]):not(*))"},{"selector":":has([data-d-component=\"radio-group\"])","attribute":"data-dream-has-36","branches":[{"selector":"[data-d-component=\"radio-group\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-36]), :is(* [data-d-component=\"radio-group\"]):not(*))"}]
     .filter((item) => cssText.includes(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
@@ -2061,11 +2066,17 @@
 
   // Codex 26.930 retains previous routes in the DOM. Their anchors must not
   // select the active scope or receive public theme-part markers.
+  // Share the same snapshot between the shell, fallback and route checks.
+  // A cache never escapes a synchronous pass or retains a previous chat.
+  let passQueries = null;
   const queryAll = (selector) => {
     if (!selector) return [];
+    if (passQueries?.has(selector)) return passQueries.get(selector);
     try {
-      return [...document.querySelectorAll(selector)]
+      const nodes = [...document.querySelectorAll(selector)]
         .filter((node) => !node.closest?.('[data-app-shell-active-page="false"]'));
+      passQueries?.set(selector, nodes);
+      return nodes;
     } catch { return []; }
   };
   const selectorHit = (key) => queryAll(selectorByKey.get(key)?.selector).length > 0;
@@ -2225,21 +2236,42 @@
   const refreshPredicates = () => {
     if (!CSS_PREDICATES.length) return;
     const startedAt = now();
+    const leaves = new Map();
+    const findLeaves = (selector) => {
+      if (!leaves.has(selector)) leaves.set(selector, document.querySelectorAll(selector));
+      return leaves.get(selector);
+    };
     metrics.predicatePasses += 1;
     CSS_PREDICATES.forEach(({ selector, attribute, branches }, index) => {
       // Find the rare landmarks first. Running an unanchored :has() query over
       // every element repeats subtree searches, even when the landmark is absent.
       const candidates = new Set();
       for (const branch of branches) {
-        for (const leaf of document.querySelectorAll(branch.selector)) {
-          if (branch.relation === "sibling" || branch.relation === "adjacent") {
+        if (scopedFade && selector === ":has(*)") {
+          for (const owner of findLeaves(fadeOwner)) candidates.add(owner);
+          continue;
+        }
+        // A turn can have many matching markdown leaves. Once an ancestor's
+        // chain (or a prefix of its siblings) is covered, don't walk it again.
+        const visited = new Set();
+        const siblings = branch.relation === "sibling" || branch.relation === "adjacent" ? new Set() : null;
+        for (const leaf of findLeaves(branch.selector)) {
+          if (siblings) {
             for (let ancestor = leaf; ancestor; ancestor = ancestor.parentElement) {
+              if (visited.has(ancestor)) break;
+              visited.add(ancestor);
               for (let sibling = ancestor.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+                if (siblings.has(sibling)) break;
+                siblings.add(sibling);
                 candidates.add(sibling);
               }
             }
           } else {
-            for (let ancestor = leaf.parentElement; ancestor; ancestor = ancestor.parentElement) candidates.add(ancestor);
+            for (let ancestor = leaf.parentElement; ancestor; ancestor = ancestor.parentElement) {
+              if (visited.has(ancestor)) break;
+              visited.add(ancestor);
+              candidates.add(ancestor);
+            }
           }
         }
       }
@@ -2326,12 +2358,16 @@
     if (!root) return;
     metrics.ensureCalls += 1;
     if (rootPass) applyRootState(root);
-    if (partPass) {
-      refreshParts();
-      refreshPredicates();
-      syncTitlebarGlass();
-    }
-    if (scopePass) refreshScope();
+    if (!partPass && !scopePass) return;
+    passQueries = new Map();
+    try {
+      if (partPass) {
+        refreshParts();
+        refreshPredicates();
+        syncTitlebarGlass();
+      }
+      if (scopePass) return refreshScope();
+    } finally { passQueries = null; }
   };
 
   let sceneWorker = null;
@@ -2873,6 +2909,8 @@
     `[${PART_ATTR}]`,
     'main, aside, nav[aria-label], textarea, [contenteditable="true"], [role="textbox"]',
   ].join(", ");
+  const universalPredicate = CSS_PREDICATES.some(({ selector, branches }) =>
+    !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
   const positionalPredicates = CSS_PREDICATES.some(({ branches }) =>
     branches.some(({ selector }) => /:(?:empty|first-child|last-child|only-child|nth-child|nth-last-child)\b/i.test(selector)));
   const messageContentOnly = (record) => {
@@ -2885,7 +2923,7 @@
     if (!elements.length) return true;
     // A wildcard :has(*) predicate changes only when an element boundary goes
     // from empty to nonempty or back. Keep those structural transitions.
-    if (CSS_PREDICATES.some(({ branches }) => branches.some(({ selector }) => selector === "*"))) {
+    if (universalPredicate || record.target.hasAttribute?.("data-app-shell-main-content-top-fade")) {
       const current = record.target.children?.length;
       if (typeof current !== "number") return false;
       const added = [...record.addedNodes].filter((node) => node.nodeType === 1).length;
@@ -3089,8 +3127,7 @@
     detectShellAppearance,
   };
   const firstEnsureStartedAt = now();
-  ensure({ root: true, parts: true });
-  const initialScope = refreshScope();
+  const initialScope = ensure({ root: true, parts: true, scope: true }) ?? refreshScope();
   metrics.firstEnsureMs = Number((now() - firstEnsureStartedAt).toFixed(3));
 
   const observeAttributes = (node) => {
@@ -3108,7 +3145,7 @@
       attributeFilter: [
         "class", "role", "data-testid", "data-app-shell-main-surface",
         "data-app-shell-active-page", "data-codex-composer-root", "type",
-        "data-mention-list-scroll-area", "data-ready",
+        "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
       ],
     });
   };
