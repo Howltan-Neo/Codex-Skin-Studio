@@ -41,6 +41,7 @@ internal enum ActionGlyph
   Timer,
   Compare,
   Tune,
+  Link,
 }
 
 internal sealed class ActionButton : Button
@@ -76,6 +77,12 @@ internal sealed class ActionButton : Button
   {
     get => _iconOnly;
     set { if (_iconOnly != value) { _iconOnly = value; Invalidate(); } }
+  }
+  private int? _progressAngle;
+  public int? StudioProgressAngle
+  {
+    get => _progressAngle;
+    set { if (_progressAngle != value) { _progressAngle = value; Invalidate(); } }
   }
   public Color StudioSelectionColor { get; set; }
   public Color StudioFocusColor { get; set; }
@@ -215,7 +222,8 @@ internal sealed class ActionButton : Button
     bool favorite = _glyph == ActionGlyph.HeartFilled;
     var red = BackColor.GetBrightness() < .5f ? Color.FromArgb(255, 127, 147) : Color.FromArgb(193, 40, 68);
     if (favorite) fill = Blend(BackColor, red, .12f);
-    if (!Enabled) fill = Blend(fill, Parent?.BackColor ?? fill, .7f);
+    if (_progressAngle.HasValue) fill = BackColor;
+    else if (!Enabled) fill = Blend(fill, Parent?.BackColor ?? fill, .7f);
     else if (_spacePressed || (_pressed && _pointerInside)) fill = Blend(fill, ForeColor, .14f);
     else if (_pointerInside || _inMotion)
     {
@@ -223,7 +231,8 @@ internal sealed class ActionButton : Button
       fill = Blend(fill, target, _hover);
     }
     if (SystemInformation.HighContrast)
-      fill = (_selected || _pointerInside) && Enabled ? SystemColors.Highlight : SystemColors.Control;
+      fill = _progressAngle.HasValue || (Enabled && (_selected || _pointerInside || BackColor == SystemColors.Highlight))
+        ? SystemColors.Highlight : SystemColors.Control;
     using var shape = Round(bounds, Math.Min(Math.Min(bounds.Width, bounds.Height), (int)((StudioNavigation ? 15 : 14) * scale)));
     using var brush = new SolidBrush(fill);
     graphics.FillPath(brush, shape);
@@ -235,9 +244,9 @@ internal sealed class ActionButton : Button
       using var rim = new Pen(highlighted ? highlight : FlatAppearance.BorderColor, highlighted ? Math.Max(1.5f, 1.5f * scale) : 1f);
       graphics.DrawPath(rim, shape);
     }
-    var ink = Enabled ? ForeColor : Blend(ForeColor, fill, .55f);
+    var ink = Enabled || _progressAngle.HasValue ? ForeColor : Blend(ForeColor, fill, .55f);
     if (SystemInformation.HighContrast)
-      ink = !Enabled ? SystemColors.GrayText : fill == SystemColors.Highlight ? SystemColors.HighlightText : SystemColors.ControlText;
+      ink = fill == SystemColors.Highlight ? SystemColors.HighlightText : Enabled ? SystemColors.ControlText : SystemColors.GrayText;
     else if (StudioNavigation && _selected) ink = StudioFocusColor;
     if (StudioNavigation && _selected && !_iconOnly && !SystemInformation.HighContrast)
     {
@@ -258,7 +267,13 @@ internal sealed class ActionButton : Button
     if (_studioIcon is { } icon)
     {
       var y = (Height - icon.Height) / 2;
-      if (SystemInformation.HighContrast || StudioNavigation && _selected || favorite || summary)
+      if (_progressAngle is int angle)
+      {
+        using var arc = new Pen(ink, Math.Max(1.6f, 1.8f * scale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        float side = 12 * scale;
+        graphics.DrawArc(arc, start + (iconWidth - side) / 2, y + (icon.Height - side) / 2, side, side, angle, 255);
+      }
+      else if (SystemInformation.HighContrast || StudioNavigation && _selected || favorite || summary)
       {
         if (favorite && Enabled && !SystemInformation.HighContrast) ink = red;
         var glyphInk = summary && !SystemInformation.HighContrast && Enabled && !StudioFocusColor.IsEmpty
@@ -406,6 +421,15 @@ internal sealed class ActionButton : Button
       case ActionGlyph.Play:
         graphics.DrawEllipse(pen, 2, 2, 14, 14);
         graphics.FillPolygon(solid, [new PointF(7.5f, 5.6f), new PointF(12.6f, 9), new PointF(7.5f, 12.4f)]);
+        break;
+      case ActionGlyph.Link:
+        graphics.TranslateTransform(9, 9);
+        graphics.RotateTransform(-45);
+        graphics.DrawArc(pen, -8, -3, 6, 6, 90, 180);
+        graphics.DrawArc(pen, 2, -3, 6, 6, -90, 180);
+        Line(new(-5, -3), new(-1, -3)); Line(new(-5, 3), new(-1, 3));
+        Line(new(1, -3), new(5, -3)); Line(new(1, 3), new(5, 3));
+        Line(new(-3.2f, 0), new(3.2f, 0));
         break;
       case ActionGlyph.Power:
         graphics.DrawArc(pen, 2.6f, 2.6f, 12.8f, 12.8f, -48, 276);

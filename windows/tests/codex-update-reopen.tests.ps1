@@ -125,6 +125,41 @@ $script:fixtureTarget.CloseCalls = 0
 $good.CreationDate = $created.AddSeconds(-2)
 Assert-NoLaunch 'PID creation time mismatch'
 if ($script:fixtureTarget.CloseCalls) { throw 'A process with mismatched creation time was touched.' }
+# New Store builds may omit --codex-update-attempt. Preserve such a window,
+# and allow only a separate open tied to an actual, recent signed-package upgrade.
+$plain = [pscustomobject]@{ ProcessId = 744; ExecutablePath = $exe; CommandLine = ('"' + $exe + '"'); CreationDate = $created }
+$script:fixtureProcesses = @($plain, $child)
+$script:fixtureTarget.CloseCalls = 0
+$script:fixtureTarget.AllowClose = $true
+function Check-Handoff([string]$Label, [object]$Handoff, [int]$Count) {
+  $script:fixtureLaunched = 0; $script:fixtureCurrent = $script:fixtureState; $script:fixtureCalls = 0
+  Invoke-DreamSkinUpdateReopen -State $script:fixtureState -Root 'C:\fixture' -AttemptId $attempt `
+    -AcceptedAt ([DateTimeOffset]$created).AddSeconds(-60) -HandoffAt $Handoff -ObserveOnly -Launcher 'C:\fixture\start.ps1'
+  if ($script:fixtureLaunched -ne $Count -or $script:fixtureTarget.CloseCalls) { throw "$Label did not preserve the unmarked window." }
+}
+$done = ([DateTimeOffset]$created).AddSeconds(-3)
+$good.CreationDate = $created
+$script:fixtureProcesses = @($good, $child)
+Check-Handoff 'Matching updater after watcher exit' $done 1
+$good.CommandLine = $command.Replace("$attempt", [guid]::NewGuid().ToString())
+Check-Handoff 'Another updater attempt' $done 0
+$good.CommandLine = $command
+$script:fixtureProcesses = @($plain, $child)
+Check-Handoff 'Fresh default profile' $done 1
+Check-Handoff 'Missing handoff' $null 0
+Check-Handoff 'Expired handoff' $done.AddMinutes(-10) 0
+Check-Handoff 'Older window' ([DateTimeOffset]$created).AddSeconds(3) 0
+$plain.CommandLine += ' codex://threads/00000000-0000-4000-8000-000000000001'
+Check-Handoff 'Unrelated forwarded URL' $done 0
+$plain.CommandLine = '"' + $exe + '"'
+$plain.CreationDate = $created.AddSeconds(-3)
+Check-Handoff 'Process identity changed' $done 0
+$plain.CreationDate = $created
+$script:fixturePaused = $true
+Check-Handoff 'User paused' $done 0
+$script:fixturePaused = $false
+$script:fixtureProcesses = @($plain, $plain)
+Check-Handoff 'Ambiguous clients' $done 0
 Remove-Item function:Get-Process
 
 if ([Environment]::UserInteractive -and $env:SESSIONNAME -ne 'Services') {

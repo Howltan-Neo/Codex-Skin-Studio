@@ -32,7 +32,7 @@ internal sealed partial class MainForm
     }
   }
 
-  private void InstallStudioCaption(Control commands, Control status)
+  private void InstallStudioCaption(TableLayoutPanel commands, Control status)
   {
     _usage.BackColor = Canvas;
     ConnectUsage();
@@ -112,10 +112,11 @@ internal sealed partial class MainForm
     private readonly CaptionButton _maximize;
     private readonly CaptionButton _close;
     private readonly Font _wordmark = new("Segoe UI Semibold", 11.5f, FontStyle.Regular);
-    private readonly Control _commands, _status, _usageIndicator;
+    private readonly TableLayoutPanel _commands;
+    private readonly Control _status, _usageIndicator;
     private bool _maximized;
 
-    internal StudioCaption(Form form, Control commands, Control status, Control usageIndicator)
+    internal StudioCaption(Form form, TableLayoutPanel commands, Control status, Control usageIndicator)
     {
       _form = form;
       _commands = commands;
@@ -164,10 +165,26 @@ internal sealed partial class MainForm
       int Px(int n) => LogicalToDeviceUnits(n);
       int limit = _minimize.Left - Px(12);
       bool compact = Width < Px(805);
-      int controlsWidth = Px(compact ? 137 : 355);
+      // Round the columns separately at fractional DPI. The start action
+      // always retains its label; secondary controls compact first.
+      int start = Px(compact ? 116 : 128), pause = Px(compact ? 36 : 102);
+      int inspector = Px(compact ? 36 : 41), updates = Px(compact ? 36 : 103);
+      int controlsWidth = start + pause + inspector + updates;
+      if (_commands.ColumnStyles[0].Width != start || _commands.ColumnStyles[1].Width != pause ||
+          _commands.ColumnStyles[2].Width != inspector || _commands.ColumnStyles[3].Width != updates)
+      {
+        _commands.SuspendLayout();
+        _commands.ColumnStyles[0].Width = start;
+        _commands.ColumnStyles[1].Width = pause;
+        _commands.ColumnStyles[2].Width = inspector;
+        _commands.ColumnStyles[3].Width = updates;
+        if (_commands.GetControlFromPosition(1, 0) is ActionButton playback) playback.StudioIconOnly = compact;
+        if (_commands.GetControlFromPosition(3, 0) is ActionButton release) release.StudioIconOnly = compact;
+        _commands.ResumeLayout(true);
+      }
       _commands.SetBounds(limit - controlsWidth, (Height - Px(36)) / 2, controlsWidth, Px(36));
-      _status.Visible = Width >= Px(945);
       int space = Math.Max(0, _commands.Left - Px(205));
+      _status.Visible = space >= Px(201);
       int statusWidth = Math.Min(space, Px(201));
       int meterWidth = Math.Clamp(space - statusWidth, 0, Px(206));
       _usageIndicator.Visible = meterWidth >= Px(156);
@@ -192,7 +209,10 @@ internal sealed partial class MainForm
       }
       g.DrawImageUnscaled(_scaledLogo, left, (Height - size) / 2);
       int textLeft = left + size + LogicalToDeviceUnits(9);
-      TextRenderer.DrawText(g, _form.Text, _wordmark,
+      int room = _commands.Left - textLeft;
+      var title = room >= LogicalToDeviceUnits(153) ? _form.Text :
+        room >= LogicalToDeviceUnits(94) ? "Skin Studio" : "Studio";
+      TextRenderer.DrawText(g, title, _wordmark,
         new Rectangle(textLeft, 0, Math.Max(1, Math.Min(_commands.Left, _status.Visible ? _status.Left : _commands.Left) - textLeft - 4), Height), ForeColor,
         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
         TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);

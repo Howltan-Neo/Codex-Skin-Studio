@@ -2,6 +2,7 @@
 param(
   [int]$Port = 9335,
   [switch]$RestartExisting,
+  [switch]$OpenWithSkin,
   [switch]$PromptRestart,
   [string]$ProfilePath,
   [switch]$ForegroundInjector,
@@ -11,8 +12,10 @@ param(
   [int]$TaskbarWatcherFor,
   [guid]$UpdateAttempt,
   [guid]$UpdateFromBrowser,
+  [guid]$RecoverUpdateFrom,
   [int]$ReplaceCodexPid,
   [long]$ReplaceCodexStartedTicks,
+  [long]$ReplaceCodexWindow,
   [int]$ReconnectCodexPid,
   [long]$ReconnectCodexStartedTicks,
   [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')]
@@ -27,11 +30,19 @@ $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 $ProfilePathExplicit = $PSBoundParameters.ContainsKey('ProfilePath') -and [bool]$ProfilePath
 $replacementRequested = $PSBoundParameters.ContainsKey('ReplaceCodexPid') -or $PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks')
 $reconnectRequested = $PSBoundParameters.ContainsKey('ReconnectCodexPid') -or $PSBoundParameters.ContainsKey('ReconnectCodexStartedTicks')
+if ($OpenWithSkin -and ($PortExplicit -or $ProfilePathExplicit -or $RestartExisting -or $PromptRestart -or
+    $reconnectRequested -or $ExistingManagedSessionOnly -or $ForegroundInjector -or $UpdateAttempt -or
+    $UpdateFromBrowser -or $TaskbarWatcherFor -or $SavedThemeDirectory -or $RequireUnpaused)) {
+  throw 'Open with skin only supports the default private Studio profile.'
+}
 if ($reconnectRequested -and ($ReconnectCodexPid -le 0 -or $ReconnectCodexStartedTicks -le 0 -or
     $replacementRequested -or $RestartExisting -or $PromptRestart -or $ExistingManagedSessionOnly -or
     $ForegroundInjector -or $UpdateAttempt -or $UpdateFromBrowser -or $TaskbarWatcherFor -or
     $SavedThemeDirectory -or $PortExplicit -or $ProfilePathExplicit)) {
   throw 'Reconnect requires one specific window and cannot launch or replace a client.'
+}
+if ($PSBoundParameters.ContainsKey('ReplaceCodexWindow') -and (!$OpenWithSkin -or !$replacementRequested -or $ReplaceCodexWindow -le 0)) {
+  throw 'A window handle must belong to a specific open-with-skin request.'
 }
 if ($replacementRequested -and (!$PSBoundParameters.ContainsKey('ReplaceCodexPid') -or
     !$PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks') -or $ReplaceCodexPid -le 0 -or $ReplaceCodexStartedTicks -le 0)) {
@@ -50,6 +61,23 @@ if ($replacementRequested -and ($RestartExisting -or $PromptRestart -or $Existin
 $Injector = Join-Path $PSScriptRoot 'injector.mjs'
 . (Join-Path $PSScriptRoot 'common-windows.ps1')
 . (Join-Path $PSScriptRoot 'theme-windows.ps1')
+if ($PSBoundParameters.ContainsKey('RecoverUpdateFrom')) {
+  if ($PSBoundParameters.Count -ne 1 -or $RecoverUpdateFrom -eq [guid]::Empty) {
+    throw 'Update recovery must run independently for one saved browser.'
+  }
+  $root = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'
+  $state = Read-DreamSkinState -Path (Join-Path $root 'state.json')
+  if (!$state -or $state.watcherStopped -or "$RecoverUpdateFrom" -cne "$($state.browserId)" -or
+      !(Test-DreamSkinPathEqual -Left $state.profilePath -Right (Join-Path $root 'cdp-profile')) -or
+      (Test-DreamSkinPaused -StateRoot $root) -or
+      (Get-DreamSkinProcessStartedAt -ProcessId $state.managedCodexPid) -ceq $state.managedCodexStartedAt) { return }
+  $handoff = Get-DreamSkinRecentHandoff -State $state -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs')
+  if ($handoff) {
+    Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $handoff.Attempt -AcceptedAt $handoff.AttemptAt `
+      -HandoffAt $handoff.HandoffAt -Launcher $PSCommandPath -ObserveOnly
+  }
+  return
+}
 if ($TaskbarWatcherFor) {
   $root = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'
   $state = Read-DreamSkinState -Path (Join-Path $root 'state.json')
@@ -119,7 +147,10 @@ if ($TaskbarWatcherFor) {
       # Once the original verified browser has exited, require both its own
       # explicit accepted update and a newer registered package.
       if ($attemptId -and !$updateLogCursor.HasMore -and ($browser.HasExited -or $browser.WaitForExit(30000))) {
-        Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $attemptId -AcceptedAt $updateLogCursor.AttemptAt -Launcher $PSCommandPath
+        # A final cancellation or handoff may be flushed while the old browser exits.
+        $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+        if (!$attemptId -or $updateLogCursor.HasMore) { return }
+        Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $attemptId -AcceptedAt $updateLogCursor.AttemptAt -HandoffAt $updateLogCursor.HandoffAt -Launcher $PSCommandPath
       }
     } finally { $browser.Dispose() }
   } finally { $owner.Dispose() }
@@ -174,6 +205,11 @@ $operationLock = $null
 $startFailureCategory = 'internal-start-failure'
 $appearanceRecovery = 'not-needed'
 $themeSelectionTransaction = $null
+# The visible button and the update watcher may race an apply finishing. Wait
+# briefly under the existing locks instead of requiring another click.
+if (($OpenWithSkin -or $reconnectRequested) -and !$PSBoundParameters.ContainsKey('OperationLockTimeoutMilliseconds')) {
+  $OperationLockTimeoutMilliseconds = 10000
+}
 try {
   $operationLock = Enter-DreamSkinOperationLock `
     -TimeoutMilliseconds $OperationLockTimeoutMilliseconds
@@ -204,7 +240,11 @@ try {
   $StdoutPath = Join-Path $StateRoot 'injector.log'
   $StderrPath = Join-Path $StateRoot 'injector-error.log'
   $VerifyPath = Join-Path $StateRoot 'verify.log'
-  $themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot
+  $initOptions = @{}
+  if ($OpenWithSkin -or $reconnectRequested -or $UpdateAttempt) {
+    $initOptions.RecoveryTimeoutMilliseconds = [Math]::Min(10000, $OperationLockTimeoutMilliseconds)
+  }
+  $themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot @initOptions
   $pauseWasSet = Test-DreamSkinPaused -StateRoot $StateRoot
   if ($RequireUnpaused -and $pauseWasSet) {
     $startFailureCategory = 'superseded'
@@ -270,19 +310,59 @@ try {
   if ($RestartExisting -and $debugReady) {
     throw 'A managed Codex session is already active. Stop it explicitly before requesting a new session.'
   }
+  $originalWindow = [IntPtr]::Zero
+  $updateSwitch = $false
   if ($replacementRequested) {
     if ($debugReady) { throw 'An existing managed Codex session cannot be replaced.' }
     if ($PortExplicit -and -not (Test-DreamSkinPortAvailable -Port $Port)) {
       throw 'The requested debugging port is unavailable. Codex was not closed.'
     }
-    Request-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
+    if ($OpenWithSkin) {
+      # Keep the original alive until a new, independently verified renderer exists.
+      # Even when close authorization cannot be proven, a private open can be safe.
+      try {
+        $original = Get-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
+        try {
+          $handle = $original.MainWindowHandle
+          if (!$ReplaceCodexWindow -or $handle.ToInt64() -eq $ReplaceCodexWindow) { $originalWindow = $handle }
+        } finally { $original.Dispose() }
+      } catch { Write-Verbose 'Original window will be preserved.' }
+    } else {
+      Request-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
+    }
   }
   if (-not $debugReady) {
     foreach ($registeredCodex in @(Get-DreamSkinRegisteredCodexInstalls)) {
       $running = @(Get-DreamSkinCodexProcesses -Codex $registeredCodex)
       if ($running.Count -gt 0) {
+        if ($OpenWithSkin -and $registeredCodex.PackageFullName -ceq $currentCodex.PackageFullName -and
+            (Test-DreamSkinPlainClients -Processes $running -Executable $currentCodex.Executable)) { continue }
         if ($UpdateAttempt -and $registeredCodex.PackageFullName -ceq $currentCodex.PackageFullName) {
           $replacement = Get-DreamSkinUpdateRestartProcess -Processes $running -AttemptId $UpdateAttempt -Executable $registeredCodex.Executable
+          if (Test-DreamSkinPathEqual -Left $ProfilePath -Right (Join-Path $StateRoot 'cdp-profile')) {
+            # Re-read the old browser's own update log under the startup lock.
+            $handoff = Get-DreamSkinRecentHandoff -State $previousState -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs')
+            if ($handoff -and $handoff.Attempt -ceq "$UpdateAttempt" -and
+                (Test-DreamSkinHandoffClient -Processes $running -Codex $currentCodex -HandoffAt $handoff.HandoffAt -AttemptId $UpdateAttempt)) {
+              # Only the updater's exact, labelled process is eligible for a
+              # close after verification. A bare Store launch is left alone.
+              if ($replacement) {
+                try {
+                  $target = Get-Process -Id $replacement.ProcessId -ErrorAction Stop
+                  try {
+                    $ReplaceCodexPid = $target.Id
+                    $ReplaceCodexStartedTicks = $target.StartTime.ToUniversalTime().Ticks
+                    if ([Math]::Abs(($target.StartTime.ToUniversalTime() - $replacement.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1) {
+                      throw 'Updater process identity changed.'
+                    }
+                  } finally { $target.Dispose() }
+                  $original = Get-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
+                  try { $originalWindow = $original.MainWindowHandle; $updateSwitch = $true } finally { $original.Dispose() }
+                } catch { Write-Verbose 'The update window will be preserved.' }
+              }
+              continue
+            }
+          }
           if ($replacement) {
             $trayProcess = Get-Process -Id $replacement.ProcessId -ErrorAction SilentlyContinue
             if ($trayProcess) {
@@ -343,7 +423,7 @@ try {
       $arguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$Port")
       $arguments += "--user-data-dir=$ProfilePath"
       if ($ResumeThreadId) { $arguments += "codex://threads/$($ResumeThreadId.ToLowerInvariant())" }
-      if ($replacementRequested) {
+      if ($replacementRequested -and !$OpenWithSkin) {
         if (@(Get-DreamSkinReplacementProcesses -Registered @(Get-DreamSkinRegisteredCodexInstalls)).Count -gt 0) {
           throw 'Another Codex process appeared before launch. The replacement was not started.'
         }
@@ -530,6 +610,9 @@ try {
     # shell markers are not rendered yet when the daemon has barely started,
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
+    if ($OpenWithSkin -or $UpdateAttempt -or $reconnectRequested) {
+      [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
+    }
     $verifyDeadline = (Get-Date).AddSeconds(90)
     $retryDelay = 250
     $forceInjectedAfterVerifyFailure = $false
@@ -555,7 +638,7 @@ try {
       if (-not $forceInjectedAfterVerifyFailure) {
         $forceInjectedAfterVerifyFailure = $true
         if (-not $ExistingManagedSessionOnly) {
-          try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex) } catch {}
+          [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
         }
         $once = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
           $Injector, '--once', '--port', "$Port",
@@ -658,6 +741,17 @@ try {
     } catch { Write-Verbose 'Selection could not be restored.' }
   }
 
+  if (($OpenWithSkin -and $replacementRequested) -or $updateSwitch) {
+    $switched = $false
+    try {
+      if ($launchedWithCdp -and $originalWindow -ne [IntPtr]::Zero -and !$daemon.HasExited -and
+          (Test-DreamSkinUpdateSessionCurrent -Root $StateRoot -Original $state)) {
+        $switched = Complete-DreamSkinWindowSwitch -Codex $codex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks `
+          -Window $originalWindow -ManagedId $expectedPid -ManagedStartedAt $managedCodexStartedAt
+      }
+    } catch { Write-Verbose 'The original window is no longer safe to close.' }
+    if (!$switched) { Write-Output 'studio-original-retained' }
+  }
   Write-Host "Codex 动态壁纸已激活，验证回环端口 $Port。"
   if ($ResultToken) {
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken `

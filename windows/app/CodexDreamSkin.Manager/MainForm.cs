@@ -46,6 +46,9 @@ internal sealed partial class MainForm : Form
   private readonly Label _statusLabel = new();
   private readonly Panel _statusDot = new();
   private readonly ActionButton _startButton = new(ActionGlyph.Power);
+  private readonly System.Windows.Forms.Timer _launchPulse = new() { Interval = 33 };
+  private string? _launchProgress;
+  private bool _launchConfirmed;
   private readonly ActionButton _importButton = new(ActionGlyph.Add);
   private readonly ActionButton _pauseButton = new(ActionGlyph.Pause);
   private readonly ActionButton _themesButton = new(ActionGlyph.SavedThemes);
@@ -279,6 +282,7 @@ internal sealed partial class MainForm : Form
     StudioTheme.Current = next;
     var changeNativeMode = previous.IsDark != next.IsDark;
     next.Restyle(this, previous, changeNativeMode);
+    PaintLaunchAction();
     if (_feedback.HasMessage) _feedback.ApplyTheme();
     next.StyleCaption(Handle, changeNativeMode);
   }
@@ -291,6 +295,7 @@ internal sealed partial class MainForm : Form
       _lifetime.Cancel();
       if (_layoutSave.Enabled) SaveLayout();
       _layoutSave.Dispose();
+      _launchPulse.Dispose();
       _messageExpiry.Dispose();
       _catalog.Dispose();
       _rotation.ListsChanged -= UpdateFavoriteAction;
@@ -424,11 +429,16 @@ internal sealed partial class MainForm : Form
     _statusLabel.AccessibleName = "Codex 和动态壁纸运行状态";
     status.Controls.Add(_statusLabel, 1, 0);
 
-    ConfigureButton(_startButton, "启动 Codex", false);
+    ConfigureButton(_startButton, "启动 Codex", true);
+    _startButton.Font = StudioTypography.For(9.5f, FontStyle.Bold);
     _startButton.Size = new Size(150, 42);
     _startButton.Anchor = AnchorStyles.None;
     _startButton.AccessibleName = "启动或重新应用 Codex 动态壁纸";
     _startButton.Click += async (_, _) => await StartFromStudioAsync();
+    _launchPulse.Tick += (_, _) =>
+    {
+      if (_launchProgress is not null) _startButton.StudioProgressAngle = (int)(Environment.TickCount64 % 900 * 360 / 900);
+    };
     ConfigureButton(_importButton, "添加壁纸", false);
     _importButton.AccessibleName = "添加图片或视频壁纸";
     _importButton.Click += async (_, _) => await ImportWallpapersAsync();
@@ -568,9 +578,12 @@ internal sealed partial class MainForm : Form
     {
       var item = commands[i];
       item.Dock = DockStyle.Fill;
-      item.Margin = new Padding(1, 0, 1, 0);
-      item.BackColor = Canvas;
-      item.ForeColor = TextMuted;
+      item.Margin = i == 0 ? new Padding(1, 0, 6, 0) : new Padding(1, 0, 1, 0);
+      if (i != 0)
+      {
+        item.BackColor = Canvas;
+        item.ForeColor = TextMuted;
+      }
       toolbar.Controls.Add(item, i, 0);
     }
     foreach (var button in commands) _toolTip.SetToolTip(button, button.AccessibleName ?? button.Text);
@@ -636,7 +649,6 @@ internal sealed partial class MainForm : Form
       var metrics = (dpi, width, height, _settings.PreviewWidth, _settings.CompactNavigation, _inspectorHidden, _focusPreview, _editingCrop, _narrowInspector);
       if (last == metrics) return;
       last = metrics;
-      bool compact = width < Px(805);
       bool tight = height < Px(490);
       bool design = _editingCrop || _focusPreview;
       var bounds = ManagerLayout.ArrangeWorkspace(rootPane.ClientSize, dpi, _settings.PreviewWidth,
@@ -652,16 +664,6 @@ internal sealed partial class MainForm : Form
       _toggleInspector.Enabled = !_editingCrop || !_busy;
       string tip = hideCenter ? "返回图库" : showPreview ? "收起预览面板" : "显示预览面板";
       if (_toggleInspector.Text != tip) { _toggleInspector.Text = tip; _toolTip.SetToolTip(_toggleInspector, tip + "  Ctrl+I"); }
-      if (toolbar.ColumnStyles[0].Width != Px(compact ? 34 : 109))
-      {
-        toolbar.SuspendLayout();
-        toolbar.ColumnStyles[0].Width = Px(compact ? 34 : 109);
-        toolbar.ColumnStyles[1].Width = Px(compact ? 34 : 102);
-        toolbar.ColumnStyles[2].Width = Px(compact ? 34 : 41);
-        toolbar.ColumnStyles[3].Width = Px(compact ? 35 : 103);
-        _startButton.StudioIconOnly = _pauseButton.StudioIconOnly = _releaseButton.StudioIconOnly = compact;
-        toolbar.ResumeLayout(true);
-      }
       using var repaint = StudioRepaint.Begin(rootPane, _expandedLayout != design);
       rootPane.SuspendLayout();
       rail.SuspendLayout();
@@ -1009,6 +1011,7 @@ internal sealed partial class MainForm : Form
     {
       if (_galleryApplying && _gallerySelection is { } candidate && _embeddedGallery?.HasQueued(candidate) == true)
         _embeddedGallery.CancelWaiting();
+      else if (OpenSelectedWithSkin) await StartFromStudioAsync();
       else await ApplySelectedAsync();
     };
     ConfigureButton(_favoriteCurrent, "收藏当前壁纸", false);
@@ -2233,28 +2236,81 @@ internal sealed partial class MainForm : Form
     });
   }
 
-  private async Task StartFromStudioAsync()
+  private void PaintLaunchAction()
+  {
+    if (_disposed) return;
+    var status = _lastStatus;
+    var theme = StudioTheme.Current;
+    bool connected = status?.SkinActive == true && _launchProgress is null && !_connectionIssue;
+    var label = _launchProgress ?? (_launchConfirmed ? "皮肤已就绪" : status?.LaunchLabel ?? "启动 Codex");
+    bool resume = status?.ResumeWithSkin == true && _launchProgress is null && !_launchConfirmed;
+    var hint = _launchProgress ?? (_launchConfirmed ? "皮肤已就绪，点击可重新应用" :
+      resume ? "恢复当前窗口的皮肤并重新应用壁纸" :
+      status?.ReconnectTarget is not null ? "保留当前窗口和会话，重新连接皮肤" :
+      status?.RestartTarget is not null ? "先打开带皮肤的窗口并尝试恢复会话，验证成功后关闭原窗口。请先保存草稿" :
+      connected ? "在当前窗口重新应用皮肤，保留会话" :
+      status?.CodexRunning == true ? "打开带皮肤的 Codex，保留其他窗口" : "启动 Codex 并应用皮肤");
+    var glyph = _launchConfirmed ? ActionGlyph.Apply : resume ? ActionGlyph.Resume : status?.ReconnectTarget is not null ? ActionGlyph.Link :
+      status?.RestartTarget is not null ? ActionGlyph.Reset : connected ? ActionGlyph.Refresh : ActionGlyph.Power;
+    bool ready = connected || _launchConfirmed;
+    var fill = SystemInformation.HighContrast ? SystemColors.Highlight :
+      ready ? (theme.IsDark ? Color.FromArgb(119, 222, 199) : Color.FromArgb(10, 112, 100)) :
+      resume ? (theme.IsDark ? Color.FromArgb(255, 207, 133) : Color.FromArgb(144, 82, 10)) : theme.Primary;
+    var ink = SystemInformation.HighContrast ? SystemColors.HighlightText :
+      ready || resume ? (theme.IsDark ? Color.FromArgb(13, 40, 40) : Color.White) : theme.OnPrimary;
+    _startButton.Glyph = glyph;
+    if (_startButton.Text != label) _startButton.Text = label;
+    if (_startButton.BackColor != fill) _startButton.BackColor = fill;
+    if (_startButton.ForeColor != ink) _startButton.ForeColor = ink;
+    _startButton.StudioFocusColor = ink;
+    _startButton.FlatAppearance.MouseOverBackColor = SystemInformation.HighContrast ? fill : ready || resume
+      ? StudioTheme.Mix(fill, theme.IsDark ? Color.White : Color.Black, theme.IsDark ? .17f : .11f) : theme.PrimaryHover;
+    if (_startButton.AccessibleName != label || _startButton.AccessibleDescription != hint)
+    {
+      _startButton.AccessibleName = label;
+      _startButton.AccessibleDescription = hint;
+      _toolTip.SetToolTip(_startButton, hint);
+    }
+    _startButton.StudioProgressAngle = _launchProgress is null ? null : _startButton.StudioProgressAngle ?? -90;
+    _launchPulse.Enabled = _launchProgress is not null && !_windowSuspended && Visible &&
+      WindowState != FormWindowState.Minimized && SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast;
+  }
+
+  private Task RunLaunchAsync(string label, string progress, Func<Task> operation, Func<string> outcome) =>
+    RunOperationAsync(progress, operation, "皮肤已就绪。", outcome: outcome, launchLabel: label);
+
+  private async Task StartFromStudioAsync(bool options = false, bool allowClose = true)
   {
     if (_busy || _disposed) return;
-    if (_lastStatus?.ReconnectTarget is { } reconnect)
+    // Only a click on a visible restart action authorizes a normal close.
+    // Shortcuts, activation messages and wallpaper changes can never request one.
+    var selected = _lastStatus;
+    if (!allowClose || _launchConfirmed || selected?.RestartTarget is not { } target)
     {
-      await RunOperationAsync("正在重新连接…", () => _service.StartAsync(_lifetime.Token, reconnect), "皮肤已恢复");
+      var reconnect = selected?.ReconnectTarget;
+      var progress = reconnect is not null ? "正在连接…" : selected?.ResumeWithSkin == true ? "正在恢复…" :
+        selected?.SkinActive == true ? "正在应用…" : "正在打开…";
+      await RunLaunchAsync(progress,
+        reconnect is not null ? "正在重新连接…" : "正在打开带皮肤的 Codex…",
+        () => _service.StartAsync(_lifetime.Token, reconnect, openWindow: true),
+        () => reconnect is not null ? "皮肤已恢复" : "带皮肤的 Codex 已就绪。");
       return;
     }
-    if (_lastStatus?.RestartTarget is not { } target)
+    Guid? link = null;
+    var resume = true;
+    if (options)
     {
-      await RunOperationAsync("正在启动 Codex 动态壁纸…", () => _service.StartAsync(_lifetime.Token), "Codex 动态壁纸已启动。");
-      return;
+      ShowManager();
+      using var prompt = new StudioRestartPrompt();
+      if (prompt.ShowDialog(this) != DialogResult.Yes || _disposed) return;
+      link = prompt.ThreadId;
+      resume = prompt.Resume;
     }
-    ShowManager();
-    using var prompt = new StudioRestartPrompt();
-    if (prompt.ShowDialog(this) != DialogResult.Yes || _disposed) return;
-    bool returned = false;
-    var link = prompt.ThreadId;
-    var resume = prompt.Resume;
-    await RunOperationAsync("正在关闭原窗口并应用皮肤…",
-      async () => returned = await _service.RestartWithSkinAsync(target, resume, link, _lifetime.Token),
-      "已重启并应用皮肤。", outcome: () => returned ? "已恢复会话并应用皮肤。"
+    (bool Restored, bool Retained) result = default;
+    await RunLaunchAsync("正在重开…", "正在打开新窗口并验证皮肤…",
+      async () => result = await _service.RestartWithSkinAsync(target, resume, link, _lifetime.Token),
+      () => result.Retained ? "皮肤已就绪，原窗口已保留。"
+        : result.Restored ? "已恢复会话并应用皮肤。"
         : link.HasValue ? "已应用皮肤，已请求打开指定会话。"
         : resume ? "已应用皮肤，未确认回到原会话。" : "已重启并应用皮肤。");
   }
@@ -2265,11 +2321,16 @@ internal sealed partial class MainForm : Form
     string success,
     bool refreshLibrary = false,
     bool applying = false,
-    Func<string>? outcome = null)
+    Func<string>? outcome = null,
+    string? launchLabel = null)
   {
-    if (_busy)
+    if (_busy || _disposed) return;
+    var completed = false;
+    if (launchLabel is not null)
     {
-      return;
+      _launchConfirmed = false;
+      _launchProgress = launchLabel;
+      PaintLaunchAction();
     }
     _applying = applying;
     SetBusy(true);
@@ -2277,6 +2338,7 @@ internal sealed partial class MainForm : Form
     try
     {
       await operation();
+      completed = true;
       ShowMessage(outcome?.Invoke() ?? success, false);
       RefreshStatus();
       if (refreshLibrary)
@@ -2299,7 +2361,21 @@ internal sealed partial class MainForm : Form
     finally
     {
       _applying = false;
-      SetBusy(false);
+      if (launchLabel is not null)
+      {
+        _launchProgress = null;
+        _launchConfirmed = completed;
+        // The verified launch completes before the asynchronous status refresh.
+        // Do not pair a success check with the previous disconnected caption.
+        if (completed && !_disposed && _lastStatus?.SkinActive != true)
+        {
+          _statusLabel.Text = "Codex 已连接 · 皮肤已就绪";
+          _statusDot.BackColor = Success;
+          _toolTip.SetToolTip(_statusLabel, _statusLabel.Text);
+        }
+        PaintLaunchAction();
+      }
+      if (!_disposed) SetBusy(false);
     }
   }
 
@@ -2362,7 +2438,8 @@ internal sealed partial class MainForm : Form
 
   private void ApplyStatus(DreamSkinStatus status, Dictionary<string, int>? settings)
   {
-    if (_connectionIssue && status.WatcherRunning && status.CodexRunning && !status.Paused) DismissFeedback();
+    if (!status.SkinActive) _launchConfirmed = false;
+    if (_connectionIssue && status.SkinActive) DismissFeedback();
     var summary = status.Summary;
     if (!status.Paused && status.WatcherRunning && status.CodexRunning && settings is not null)
     {
@@ -2373,14 +2450,7 @@ internal sealed partial class MainForm : Form
       _rotation.ObservePlayback(status.WatcherRunning && !status.Paused &&
         settings.GetValueOrDefault("paused") == 0 && settings.GetValueOrDefault("focused") == 0);
     _statusLabel.Text = summary;
-    _startButton.Text = status.LaunchLabel;
-    var startLabel = status.ReconnectTarget is not null ? "保留当前 Codex 窗口和会话，重新连接皮肤" :
-      status.RestartTarget is not null ? "正常关闭 Codex，再带皮肤重启" : "启动或重新应用 Codex 动态壁纸";
-    if (_startButton.AccessibleName != startLabel)
-    {
-      _startButton.AccessibleName = startLabel;
-      _toolTip.SetToolTip(_startButton, startLabel);
-    }
+    PaintLaunchAction();
     _toolTip.SetToolTip(_statusLabel, $"{summary}；当前壁纸：{status.CurrentWallpaperLabel}");
     _statusDot.BackColor = status.Paused
       ? Warning
@@ -2455,6 +2525,8 @@ internal sealed partial class MainForm : Form
     if (!_feedback.HasMessage) return;
     _messageExpiry.Stop();
     _connectionIssue = false;
+    _launchConfirmed = false;
+    PaintLaunchAction();
     _feedback.SetMessage("", false);
     ResizePreview();
   }
@@ -2462,6 +2534,7 @@ internal sealed partial class MainForm : Form
   private void ShowMessage(string message, bool error)
   {
     _connectionIssue = false;
+    if (_launchConfirmed) { _launchConfirmed = false; PaintLaunchAction(); }
     _messageExpiry.Stop();
     _feedback.SetMessage(message, error);
     ResizePreview();
@@ -2502,6 +2575,7 @@ internal sealed partial class MainForm : Form
 
     AddItem("打开壁纸管理器", ActionGlyph.Window, (_, _) => ShowManager());
     var launch = AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await StartFromStudioAsync());
+    var restartOptions = AddItem("重启选项…", ActionGlyph.Window, async (_, _) => await StartFromStudioAsync(options: true));
     var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
     var focus = AddItem("开启专注模式", ActionGlyph.Focus, async (_, _) =>
     {
@@ -2536,8 +2610,9 @@ internal sealed partial class MainForm : Form
         }
       }
       var (paused, focused) = _service.GetPlaybackPreferences();
-      launch.Text = _lastStatus?.ReconnectTarget is not null ? "重新连接皮肤" :
-        _lastStatus?.RestartTarget is null ? "启动 / 重新应用" : "重启并应用皮肤";
+      launch.Text = _lastStatus?.LaunchLabel ?? "启动 / 重新应用";
+      restartOptions.Visible = _lastStatus?.RestartTarget is not null;
+      restartOptions.Enabled = !_busy;
       launch.Enabled = !_busy;
       playback.Text = WallpaperPlaybackLabel(paused);
       playback.Enabled = focus.Enabled = !_busy;
@@ -2589,7 +2664,7 @@ internal sealed partial class MainForm : Form
   internal void OpenManagedCodex()
   {
     ShowManager();
-    if (!_busy) _startButton.PerformClick();
+    if (!_busy) _ = StartFromStudioAsync(allowClose: false);
   }
 
   private bool _previewSuspended;
@@ -2601,6 +2676,7 @@ internal sealed partial class MainForm : Form
     if (background != _windowSuspended)
     {
       _windowSuspended = background;
+      PaintLaunchAction();
       if (_shown) _statusTimer.Enabled = !background;
       SyncUsage();
       _libraryGrid.SetSuspended(background);

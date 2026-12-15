@@ -56,6 +56,8 @@ function Invoke-DreamSkinStartupFixture {
     [string]$SavedMediaType = 'image',
     [switch]$SupersedeTheme,
     [switch]$WriteThemeFailure,
+    [switch]$PrivateSwitch,
+    [long]$RequestedWindow = 77,
     [switch]$SuccessfulVerification
   )
 
@@ -67,6 +69,8 @@ function Invoke-DreamSkinStartupFixture {
   $script:dateCall = 0
   $script:codexStopped = $false
   $script:codexStarted = $false
+  $script:directStarts = 0
+  $launchOutput = @()
   $script:cdpReady = [bool]$ReuseExistingCdp
   $script:codexProcessRunning = [bool]$ReuseExistingCdp
   $script:appearanceInstallCalls = 0
@@ -78,6 +82,23 @@ function Invoke-DreamSkinStartupFixture {
   $script:lastError = '(no error)'
   $script:resultAppearanceRecovery = $null
   $script:restartPromptCalls = 0
+  $script:switchCount = 0
+  $script:verifiedBeforeSwitch = $false
+  function Get-DreamSkinAuthorizedReplacement {
+    param($Codex, $ProcessId, $StartedTicks, $PreviousState)
+    if (!$PrivateSwitch -or $ProcessId -ne 404 -or $StartedTicks -ne 505) { throw 'Unexpected close candidate.' }
+    $original = [pscustomobject]@{MainWindowHandle = [IntPtr]77}
+    $original | Add-Member ScriptMethod Dispose {}
+    return $original
+  }
+  function Test-DreamSkinUpdateSessionCurrent { param($Root,$Original) return $true }
+  function Complete-DreamSkinWindowSwitch {
+    param($Codex,$ProcessId,$StartedTicks,$Window,$ManagedId,$ManagedStartedAt)
+    $script:switchCount++
+    $script:verifiedBeforeSwitch = $SuccessfulVerification -and $script:verifyPayloadIndex -gt 0 -and
+      $ProcessId -eq 404 -and $StartedTicks -eq 505 -and $Window -eq [IntPtr]77 -and $ManagedId -eq 909
+    return $true
+  }
   $script:browserId = 'fixture-browser'
   $script:themeFingerprint = 'previous'
   $script:themeWriteCalls = 0
@@ -175,6 +196,9 @@ function Invoke-DreamSkinStartupFixture {
   function Get-DreamSkinCodexProcesses {
     param([object]$Codex)
     if ($script:codexProcessRunning) { return @([pscustomobject]@{ ProcessId = 909 }) }
+    if ($PrivateSwitch) {
+      return [pscustomobject]@{ ProcessId = 404; CommandLine = ('"' + $Codex.Executable + '"'); ExecutablePath = $Codex.Executable }
+    }
     return @()
   }
   function Get-DreamSkinVerifiedCdpIdentity {
@@ -203,6 +227,7 @@ function Invoke-DreamSkinStartupFixture {
   function Get-DreamSkinPortListeners { param([int]$Port); return @([pscustomobject]@{OwningProcess = 909}) }
   function Start-DreamSkinCodexDirect {
     param([object]$Codex, [string[]]$Arguments)
+    $script:directStarts++
     $script:cdpReady = $true
     $script:codexProcessRunning = $true
     return 909
@@ -290,9 +315,10 @@ function Invoke-DreamSkinStartupFixture {
     $startBlock = [scriptblock]::Create($rawSource)
     try {
       $startParameters = @{ Port = 9335; RestartExisting = $ExplicitRestart; PromptRestart = $PromptForRestart }
+      if ($PrivateSwitch) { $startParameters = @{OpenWithSkin = $true; ReplaceCodexPid = 404; ReplaceCodexStartedTicks = 505; ReplaceCodexWindow = $RequestedWindow} }
       if ($WithResultToken) { $startParameters.ResultToken = '0123456789abcdef0123456789abcdef' }
       if ($SelectTheme) { $startParameters.SavedThemeDirectory = 'fixture-saved-theme' }
-      & $startBlock @startParameters
+      $launchOutput = @(& $startBlock @startParameters)
     } catch {
       $script:lastError = $_.Exception.Message
       $failed = $_.Exception.Message -like 'Dream Skin verification failed.*'
@@ -305,12 +331,16 @@ function Invoke-DreamSkinStartupFixture {
     Failed = $failed
     CodexStopped = $script:codexStopped
     CodexStarted = $script:codexStarted
+    DirectStarts = $script:directStarts
+    OriginalRetained = $launchOutput -contains 'studio-original-retained'
     AppearanceInstallCalls = $script:appearanceInstallCalls
     AppearanceRestoreCalls = $script:appearanceRestoreCalls
     RemoveCalls = $script:removeCalls
     ResultAppearanceRecovery = $script:resultAppearanceRecovery
     LastError = $script:lastError
     RestartPromptCalls = $script:restartPromptCalls
+    SwitchCount = $script:switchCount
+    VerifiedBeforeSwitch = $script:verifiedBeforeSwitch
     ThemeFingerprint = $script:themeFingerprint
     ThemeWriteCalls = $script:themeWriteCalls
     ThemeRestoreCalls = $script:themeRestoreCalls
@@ -336,6 +366,21 @@ $hiddenPayload = @'
 "pass":false}}]}
 '@
 $malformedPayload = '{not-json'
+
+$failedSwitch = Invoke-DreamSkinStartupFixture -VerifyPayloads @($hiddenPayload) -OncePayload $hiddenPayload -PrivateSwitch
+if ($failedSwitch.LastError -notlike 'Dream Skin verification failed.*' -or $failedSwitch.SwitchCount -ne 0) {
+  throw "A failed skin check must not close the original app: $($failedSwitch.LastError)"
+}
+$changedWindow = Invoke-DreamSkinStartupFixture -VerifyPayloads @($renderedPayload) -OncePayload $renderedPayload -PrivateSwitch -SuccessfulVerification -RequestedWindow 78
+if ($changedWindow.LastError -cne '(no error)' -or $changedWindow.SwitchCount -ne 0 -or
+    $changedWindow.DirectStarts -ne 1 -or !$changedWindow.OriginalRetained) {
+  throw 'A different window appearing in the same process must never inherit permission to close.'
+}
+$readySwitch = Invoke-DreamSkinStartupFixture -VerifyPayloads @($renderedPayload) -OncePayload $renderedPayload -PrivateSwitch -SuccessfulVerification
+if ($readySwitch.LastError -cne '(no error)' -or $readySwitch.SwitchCount -ne 1 -or $readySwitch.DirectStarts -ne 1 -or
+    $readySwitch.OriginalRetained -or !$readySwitch.VerifiedBeforeSwitch -or $readySwitch.RestartPromptCalls) {
+  throw "One click must switch the pinned ordinary window once, after verification: $($readySwitch.LastError), $($readySwitch.SwitchCount), $($readySwitch.VerifiedBeforeSwitch)"
+}
 
 $rendered = Invoke-DreamSkinStartupFixture `
   -VerifyPayloads @($renderedPayload, $malformedPayload) -OncePayload $malformedPayload

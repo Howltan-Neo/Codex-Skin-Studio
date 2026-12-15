@@ -196,14 +196,12 @@ internal sealed class PowerShellRunner
         + $" stderr 尾部：{ProcessResult.Tail(errorBuffer.ToString())}");
     }
 
-    // The child exited; its streams normally reach EOF immediately. If some
-    // long-lived grandchild still holds the redirected pipe, waiting forever
-    // would hang the Manager, so bail out with the partial output instead.
-    if (!await AwaitDrain(outputTask, errorTask).ConfigureAwait(false))
-    {
-      await KillProcessTreeAsync(process).ConfigureAwait(false);
-      await AwaitDrain(outputTask, errorTask).ConfigureAwait(false);
-    }
+    // Codex and its watcher can inherit a copy of the launcher's stdout pipe.
+    // Once PowerShell has exited there is no more launch output to produce.
+    // Drain any buffered result, never wait twice for the new window to exit.
+    var grace = script.Equals(_runtime.StartScript, StringComparison.OrdinalIgnoreCase)
+      ? TimeSpan.FromMilliseconds(300) : DrainGrace;
+    await AwaitDrain(outputTask, errorTask, grace).ConfigureAwait(false);
 
     var exitCode = process.HasExited ? SafeExitCode(process) : -1;
     return new ProcessResult(
@@ -224,12 +222,11 @@ internal sealed class PowerShellRunner
     }
   }
 
-  // Returns true when both pumps finished (EOF reached), false when abandoned.
-  private static async Task<bool> AwaitDrain(Task outputTask, Task errorTask)
+  // Never block a finished command on a pipe held by a descendant.
+  private static async Task AwaitDrain(Task outputTask, Task errorTask, TimeSpan? grace = null)
   {
     var drain = Task.WhenAll(outputTask, errorTask);
-    var finished = await Task.WhenAny(drain, Task.Delay(DrainGrace)).ConfigureAwait(false);
-    return finished == drain;
+    if (!drain.IsCompleted) await Task.WhenAny(drain, Task.Delay(grace ?? DrainGrace)).ConfigureAwait(false);
   }
 
   private static async Task KillProcessTreeAsync(Process process)

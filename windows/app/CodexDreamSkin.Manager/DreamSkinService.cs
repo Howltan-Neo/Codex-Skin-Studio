@@ -20,6 +20,9 @@ internal sealed partial class DreamSkinService : IDisposable
   private WallpaperEngineGalleryItem? _preloadRequested;
   private int _preloadGeneration;
   private bool _disposed;
+  private readonly object _updateGate = new();
+  private Process? _observedClient;
+  private Guid _observedBrowser;
 
   private sealed class PreloadedScene
   {
@@ -40,7 +43,7 @@ internal sealed partial class DreamSkinService : IDisposable
     _runner = new PowerShellRunner(runtime);
   }
 
-  public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null)
+  public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null, bool openWindow = false)
   {
     // Both the title-bar action and applying an item come through here.
     // Never request a replacement when recovering an interrupted startup.
@@ -51,7 +54,7 @@ internal sealed partial class DreamSkinService : IDisposable
     }, cancellationToken);
     if (reconnect is not null && reconnect != candidate)
       throw new SkinConnectionException("Codex 窗口已变化，请重新连接。");
-    string[] arguments = candidate is null ? [] :
+    string[] arguments = candidate is null ? (openWindow ? ["-OpenWithSkin"] : []) :
     [
       "-ReconnectCodexPid", candidate.Pid.ToString(CultureInfo.InvariantCulture),
       "-ReconnectCodexStartedTicks", candidate.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
@@ -67,22 +70,31 @@ internal sealed partial class DreamSkinService : IDisposable
       if (candidate is not null)
         throw new SkinConnectionException("未能确认当前窗口的连接。窗口已保留，请稍后再点「重新连接」。");
       if (result.StandardError.Contains("Codex must be closed by the user", StringComparison.Ordinal))
-        throw new SkinConnectionException("当前窗口还没有加载皮肤。请保存草稿，然后点击上方「重启并应用」。");
+        throw new SkinConnectionException(openWindow
+          ? "无法确认现有窗口的启动方式，已保留原窗口。请检查其他配置或调试窗口。"
+          : "当前窗口还没有加载皮肤。点击 Studio 顶部的蓝色按钮，即可打开带皮肤的 Codex。");
       if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
         throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
     }
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
 
-  internal async Task<bool> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
+  internal async Task<(bool Restored, bool Retained)> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
   {
     if (await Task.Run(() => CodexClientViewport.SingleWindow() != expected || WatcherIsRunning() ||
           BindingFor(expected) != WindowBinding.Ordinary, token))
-      throw new SkinConnectionException("Codex 窗口状态已变化，请重新检查后再试。");
+    {
+      // The window the user saw is gone or changed. Do not transfer close
+      // consent to its successor. Opening our own profile is still safe.
+      await StartAsync(token, openWindow: true);
+      return (false, true);
+    }
     var arguments = new List<string>
     {
+      "-OpenWithSkin",
       "-ReplaceCodexPid", expected.Pid.ToString(CultureInfo.InvariantCulture),
       "-ReplaceCodexStartedTicks", expected.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
+      "-ReplaceCodexWindow", expected.Window.ToInt64().ToString(CultureInfo.InvariantCulture),
     };
     if (resume && thread is { } id && id != Guid.Empty) arguments.AddRange(["-ResumeThreadId", id.ToString("D")]);
     else if (resume)
@@ -105,10 +117,11 @@ internal sealed partial class DreamSkinService : IDisposable
           BindingFor(current) == WindowBinding.Recoverable, token))
         throw new SkinConnectionException("Codex 已打开，皮肤还未连接。点击上方「重新连接」即可保留当前会话。");
       throw new SkinConnectionException(stillOpen
-        ? "原窗口仍在运行。请保存草稿，从 Codex 菜单退出后再点击「启动 Codex」。"
-        : "未能启动带皮肤的 Codex。请确认原窗口已退出，再点击「启动 Codex」。");
+        ? "带皮肤的窗口未通过验证，原窗口已保留。请稍后重试。"
+        : "未能确认皮肤已经就绪，请稍后再试。");
     }
-    return result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal);
+    return (result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal),
+      result.StandardOutput.Contains("studio-original-retained", StringComparison.Ordinal));
   }
 
   public (bool Paused, bool Focused) GetPlaybackPreferences()
@@ -1117,7 +1130,12 @@ internal sealed partial class DreamSkinService : IDisposable
         try
         {
           if (string.Equals(process.MainModule?.FileName, _runtime.NodePath, StringComparison.OrdinalIgnoreCase))
+          {
             verifiedWatcher = new UsageWatcher(new StudioUsageRoot(pid, started.UtcDateTime.Ticks));
+            if (root.TryGetProperty("browserId", out var browser) && browser.ValueKind == JsonValueKind.String &&
+                browser.TryGetGuid(out Guid browserGuid) && browserGuid != Guid.Empty)
+              ObserveClientExit(clientPid, clientStarted.UtcDateTime.Ticks, browserGuid);
+          }
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         { /* Optional metering never affects the connection status. */ }
@@ -1137,12 +1155,71 @@ internal sealed partial class DreamSkinService : IDisposable
     }
   }
 
-  public DreamSkinStatus GetStatus() => ReadStatus(out _);
+  // One process-exit notification, including when Studio is in the tray. No
+  // polling or additional helper while the browser is running. If an update
+  // took down the taskbar watcher as well, its handoff can still be recovered.
+  private void ObserveClientExit(int pid, long ticks, Guid browser)
+  {
+    lock (_updateGate)
+    {
+      if (_disposed || _observedBrowser == browser) return;
+      var client = Process.GetProcessById(pid);
+      try
+      {
+        if (client.StartTime.ToUniversalTime().Ticks != ticks || client.HasExited) { client.Dispose(); return; }
+        _observedClient?.Dispose();
+        _observedClient = client;
+        _observedBrowser = browser;
+        client.Exited += ClientExited;
+        client.EnableRaisingEvents = true;
+      }
+      catch
+      {
+        if (_observedClient == client) { _observedClient = null; _observedBrowser = Guid.Empty; }
+        client.Dispose();
+        throw;
+      }
+    }
+  }
+
+  private void ClientExited(object? sender, EventArgs args)
+  {
+    Guid browser;
+    lock (_updateGate)
+    {
+      if (_disposed || sender != _observedClient) return;
+      browser = _observedBrowser;
+      _observedClient?.Dispose();
+      _observedClient = null;
+    }
+    _ = CheckUpdateHandoffAsync(browser);
+  }
+
+  private async Task CheckUpdateHandoffAsync(Guid browser)
+  {
+    try
+    {
+      // Give the primary watcher a head start and let the Store flush its log.
+      await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+      lock (_updateGate)
+        if (_disposed || browser != _observedBrowser) return;
+      // A regular exit has no verified handoff and returns immediately.
+      // Do not terminate a newly started browser when Studio itself exits.
+      await _runner.RunScriptAsync(_runtime.StartScript, ["-RecoverUpdateFrom", browser.ToString("D")],
+        CancellationToken.None, captureOutput: false, timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds)
+        .ConfigureAwait(false);
+    }
+    catch (Exception error) when (error is InvalidOperationException or IOException or TimeoutException or
+      System.ComponentModel.Win32Exception or UnauthorizedAccessException or OperationCanceledException)
+    { /* Manual open is still available. No automatic retries on a user exit. */ }
+  }
+
+  public DreamSkinStatus GetStatus() => ReadStatus(out _, out _);
 
   internal (DreamSkinStatus Status, Dictionary<string, int>? Settings) ReadManagerStatus(bool visible, string? previewIdentity)
   {
-    var status = ReadStatus(out var framing);
-    if (status.CodexRunning && !status.WatcherRunning && CodexClientViewport.SingleWindow() is { } target)
+    var status = ReadStatus(out var framing, out var window);
+    if (!status.WatcherRunning && window is { } target)
       status = BindingFor(target) switch
       {
         WindowBinding.Ordinary => status with { RestartTarget = target },
@@ -1176,7 +1253,7 @@ internal sealed partial class DreamSkinService : IDisposable
     { return WindowBinding.Unknown; }
   }
 
-  private DreamSkinStatus ReadStatus(out WallpaperFraming framing)
+  private DreamSkinStatus ReadStatus(out WallpaperFraming framing, out CodexWindowIdentity? window)
   {
     framing = WallpaperFraming.Default;
     var themePath = Path.Combine(_runtime.StateRoot, "active-theme", "theme.json");
@@ -1242,8 +1319,11 @@ internal sealed partial class DreamSkinService : IDisposable
       // Status rendering stays available even if an external process is replacing state atomically.
     }
 
-    var codexRunning = IsAnyProcessRunning("ChatGPT") ||
-      IsAnyProcessRunning("Codex");
+    // A CLI process named codex.exe is not a desktop window. Reuse the
+    // already-verified watcher identity on the normal, connected path.
+    var client = watcherRunning ? (Running: true, Window: (CodexWindowIdentity?)null) : CodexClientViewport.Inspect();
+    window = client.Window;
+    var codexRunning = client.Running;
     return new DreamSkinStatus(
       watcherRunning,
       codexRunning,
@@ -1278,7 +1358,12 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       return;
     }
-    _disposed = true;
+    lock (_updateGate)
+    {
+      _disposed = true;
+      _observedClient?.Dispose();
+      _observedClient = null;
+    }
     lock (_preloadLock)
     {
       if (_preload is { } pending) DiscardPreload(pending);
@@ -1455,19 +1540,5 @@ internal sealed partial class DreamSkinService : IDisposable
         ? WallpaperKind.Image
         : throw new InvalidOperationException($"主题响应包含未知媒体类型：{mediaType}。");
 
-  private static bool IsAnyProcessRunning(string processName)
-  {
-    var processes = Process.GetProcessesByName(processName);
-    try
-    {
-      return processes.Any(process => !process.HasExited);
-    }
-    finally
-    {
-      foreach (var process in processes)
-      {
-        process.Dispose();
-      }
-    }
-  }
+
 }

@@ -1175,7 +1175,7 @@ function New-DreamSkinUpdaterLogCursor {
   if ($ProcessId -le 0 -or $Family -cnotmatch '^OpenAI\.Codex_[A-Za-z0-9]{13}$' -or
       $Version -cnotmatch '^\d+(?:\.\d+){3}$') { throw 'Invalid updater log identity.' }
   $cursor = @{ Root = $LogRoot; Pid = $ProcessId; Family = $Family; Version = $Version
-    Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HasMore = $false
+    Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HandoffAt = $null; HasMore = $false
     ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null }
   Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
   return $cursor
@@ -1185,11 +1185,11 @@ function Read-DreamSkinUpdaterLog {
   param([Parameter(Mandatory = $true)][hashtable]$Cursor, [switch]$Baseline)
   $now = [DateTimeOffset]::UtcNow
   if ($Cursor.AttemptAt -and ($now - $Cursor.AttemptAt).TotalHours -gt 24) {
-    $Cursor.Attempt = $null; $Cursor.AttemptAt = $null
+    $Cursor.Attempt = $null; $Cursor.AttemptAt = $null; $Cursor.HandoffAt = $null
   }
   $Cursor.HasMore = $false
   foreach ($day in @((Get-Date).Date.AddDays(-1), (Get-Date).Date)) {
-    $directory = Join-Path $Cursor.Root ($day.ToString('yyyy/MM/dd'))
+    $directory = Join-Path $Cursor.Root ($day.ToString('yyyy/MM/dd', [Globalization.CultureInfo]::InvariantCulture))
     try { Assert-DreamSkinNoReparseComponents -Path $directory } catch { continue }
     $files = @(Get-ChildItem -LiteralPath $directory -Filter "codex-desktop-*-$($Cursor.Pid)-t0-*.log" -File -ErrorAction SilentlyContinue |
       Sort-Object LastWriteTimeUtc | Select-Object -Last 32)
@@ -1247,10 +1247,19 @@ function Read-DreamSkinUpdaterLog {
               $accepted -gt $now.AddSeconds(5).ToUnixTimeMilliseconds() -or
               $accepted -lt $now.AddHours(-24).ToUnixTimeMilliseconds()) { continue }
           if ($outcome -in @('failed', 'cancelled', 'canceled', 'aborted')) {
-            if ($Cursor.Attempt -ceq $guid.ToString()) { $Cursor.Attempt = $null; $Cursor.AttemptAt = $null }
+            if ($Cursor.Attempt -ceq $guid.ToString()) { $Cursor.Attempt = $null; $Cursor.AttemptAt = $null; $Cursor.HandoffAt = $null }
+            continue
+          }
+          if ($outcome -ceq 'handoff' -and $Cursor.Attempt -ceq $guid.ToString() -and
+              $Cursor.AttemptAt -and $Cursor.AttemptAt.ToUnixTimeMilliseconds() -eq $accepted -and
+              $line -cmatch ' handoffAtMs=(\d{1,16}) ' -and [long]$Matches[1] -ge $accepted -and
+              [Math]::Abs([long]$Matches[1] - $timestamp.ToUnixTimeMilliseconds()) -le 5000) {
+            $Cursor.HandoffAt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Matches[1])
             continue
           }
           if ($outcome -cne 'accepted') { continue }
+          if ($Cursor.Attempt -cne $guid.ToString() -or !$Cursor.AttemptAt -or
+              $Cursor.AttemptAt.ToUnixTimeMilliseconds() -ne $accepted) { $Cursor.HandoffAt = $null }
           $Cursor.Attempt = $guid.ToString()
           $Cursor.AttemptAt = [DateTimeOffset]::FromUnixTimeMilliseconds($accepted)
         }
@@ -1377,6 +1386,49 @@ function Get-DreamSkinUpdateRestartProcess {
   return $main[0]
 }
 
+# Some Store builds launch a normal browser without forwarding the update GUID.
+# A separate private launch requires a *completed* recent handoff from our old
+# browser. The unmarked browser is never authorized for a close or attachment.
+function Get-DreamSkinRecentHandoff {
+  param([object]$State, [string]$LogRoot)
+  $started = [DateTimeOffset]::MinValue
+  if (!$State -or ![DateTimeOffset]::TryParse("$($State.managedCodexStartedAt)", [ref]$started)) { return }
+  $cursor = New-DreamSkinUpdaterLogCursor -LogRoot $LogRoot -ProcessId $State.managedCodexPid `
+    -Family $State.codexPackageFamilyName -Version $State.codexVersion
+  $cursor.Started = $started
+  foreach ($entry in $cursor.Files.Values) { $entry.Offset = [Math]::Max(0L, $entry.Offset - 2097152L) }
+  for ($i = 0; $i -lt 9; $i++) {
+    $null = Read-DreamSkinUpdaterLog -Cursor $cursor
+    if (!$cursor.HasMore) { break }
+  }
+  if (!$cursor.HasMore -and $cursor.Attempt -and $cursor.HandoffAt -and
+      ([DateTimeOffset]::UtcNow - $cursor.HandoffAt).TotalSeconds -le 240) { return $cursor }
+}
+
+function Test-DreamSkinHandoffClient {
+  param([object[]]$Processes, [object]$Codex, [object]$HandoffAt, [guid]$AttemptId)
+  if (!$HandoffAt -or $HandoffAt -isnot [DateTimeOffset] -or
+      ([DateTimeOffset]::UtcNow - $HandoffAt).TotalSeconds -gt 240 -or
+      $HandoffAt -gt [DateTimeOffset]::UtcNow.AddSeconds(5) -or
+      !(Test-DreamSkinPlainClients -Processes $Processes -Executable $Codex.Executable)) { return $false }
+  $main = @($Processes | Where-Object { $_.CommandLine -notmatch '(?:^|\s)--type=\S+' })
+  if ($main.Count -ne 1 -or !$main[0].CreationDate -or !$main[0].ProcessId) { return $false }
+  if ($main[0].CommandLine.Trim() -notin @($Codex.Executable, ('"' + $Codex.Executable + '"')) -and
+      (!$AttemptId -or !(Get-DreamSkinUpdateRestartProcess -Processes $Processes -AttemptId $AttemptId -Executable $Codex.Executable))) {
+    return $false
+  }
+  $target = Get-Process -Id $main[0].ProcessId -ErrorAction SilentlyContinue
+  if (!$target) { return $false }
+  try {
+    $created = $target.StartTime.ToUniversalTime()
+    return !$target.HasExited -and
+      $target.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and
+      $created -ge $HandoffAt.UtcDateTime.AddSeconds(-1) -and $created -le $HandoffAt.UtcDateTime.AddMinutes(3) -and
+      [Math]::Abs(($created - $main[0].CreationDate.ToUniversalTime()).TotalMilliseconds) -lt 1 -and
+      (Test-DreamSkinPathEqual -Left $target.Path -Right $Codex.Executable)
+  } catch { return $false } finally { $target.Dispose() }
+}
+
 function Test-DreamSkinUpdateSessionCurrent {
   param([string]$Root, [object]$Original)
   if (Test-DreamSkinPaused -StateRoot $Root) { return $false }
@@ -1388,14 +1440,16 @@ function Test-DreamSkinUpdateSessionCurrent {
 }
 
 function Invoke-DreamSkinUpdateReopen {
-  param([object]$State, [string]$Root, [guid]$AttemptId, [DateTimeOffset]$AcceptedAt, [string]$Launcher)
+  param([object]$State, [string]$Root, [guid]$AttemptId, [DateTimeOffset]$AcceptedAt, [string]$Launcher, [object]$HandoffAt, [switch]$ObserveOnly)
   $until = [DateTime]::UtcNow.AddMinutes(3)
   $quietSince = $null
   $hiddenSince = $null
   $closeRequested = $false
   do {
     if (!(Test-DreamSkinUpdateSessionCurrent -Root $root -Original $state)) { break }
-    $installs = @(Get-DreamSkinRegisteredCodexInstalls)
+    # Registration can disappear briefly while the Store swaps packages.
+    try { $installs = @(Get-DreamSkinRegisteredCodexInstalls) }
+    catch { Start-Sleep -Seconds 2; continue }
     $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs $installs
     if ($update.available) {
       $newCodex = $installs | Where-Object { $_.PackageFamilyName -ceq $state.codexPackageFamilyName -and
@@ -1410,7 +1464,12 @@ function Invoke-DreamSkinUpdateReopen {
         } else {
           $quietSince = $null
           $replacement = Get-DreamSkinUpdateRestartProcess -Processes $processes -AttemptId $attemptId -Executable $newCodex.Executable
-          if ($replacement) {
+          if ($HandoffAt -and $HandoffAt -ge $AcceptedAt -and
+              (Test-DreamSkinHandoffClient -Processes $processes -Codex $newCodex -HandoffAt $HandoffAt -AttemptId $attemptId)) {
+            # Both watchers can recover the handoff. The launch lock and saved browser ID
+            # make the second request a no-op. Never close anything from the observer.
+            $ready = $true
+          } elseif ($replacement) {
             $target = Get-Process -Id $replacement.ProcessId -ErrorAction SilentlyContinue
             if ($target) {
               try {
@@ -1423,7 +1482,7 @@ function Invoke-DreamSkinUpdateReopen {
                 if ($target.MainWindowHandle -eq [IntPtr]::Zero) {
                   if (!$hiddenSince) { $hiddenSince = [DateTime]::UtcNow }
                   $ready = $closeRequested -or ([DateTime]::UtcNow - $hiddenSince).TotalSeconds -ge 8
-                } elseif (!$closeRequested) {
+                } elseif (!$closeRequested -and !$ObserveOnly) {
                   # The user already chose Install and restart in the old window.
                   # Respect application vetoes and tray preferences.
                   $hiddenSince = $null
@@ -1435,7 +1494,7 @@ function Invoke-DreamSkinUpdateReopen {
             }
           }
         }
-        if ($ready) {
+        if ($ready -and (Test-DreamSkinUpdateSessionCurrent -Root $root -Original $state)) {
           $arguments = @('-NoProfile','-NonInteractive','-File',$Launcher,'-RequireUnpaused',
             '-OperationLockTimeoutMilliseconds','10000','-UpdateFromBrowser',"$($state.browserId)",
             '-UpdateAttempt',"$attemptId",'-ProfilePath',"$($state.profilePath)")
@@ -1676,6 +1735,36 @@ namespace CodexDreamSkin {
       return GetClassName(window, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1";
     }
 
+    // Package activation without a profile can open an unskinned instance.
+    // Only restore a real main window owned by the verified private browser.
+    public static bool Present(uint process) {
+      IntPtr visible = IntPtr.Zero, hidden = IntPtr.Zero;
+      int hiddenCount = 0;
+      if (!EnumWindows(delegate(IntPtr window, IntPtr ignored) {
+        uint pid;
+        if (GetWindowThreadProcessId(window, out pid) == 0 || pid != process) return true;
+        if (MainWindow(window)) {
+          if (visible == IntPtr.Zero) visible = window;
+        } else if (!IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero &&
+                   (GetWindowLong(window, -20) & 0x80) == 0 && GetWindowTextLengthW(window) > 0) {
+          var name = new System.Text.StringBuilder(64);
+          if (GetClassName(window, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1") {
+            hiddenCount++;
+            hidden = window;
+          }
+        }
+        return true;
+      }, IntPtr.Zero)) return false;
+      IntPtr target = visible != IntPtr.Zero ? visible : (hiddenCount == 1 ? hidden : IntPtr.Zero);
+      uint owner;
+      if (target == IntPtr.Zero || GetWindowThreadProcessId(target, out owner) == 0 || owner != process) return false;
+      if (IsIconic(target)) ShowWindowAsync(target, 9);
+      else if (!IsWindowVisible(target)) ShowWindowAsync(target, 5);
+      SetForegroundWindow(target);
+      return true;
+    }
+    [DllImport("user32.dll", ExactSpelling=true)] private static extern int GetWindowTextLengthW(IntPtr window);
+
     public static bool ReturnToOriginal(uint managed, uint duplicate, IntPtr candidate) {
       if (managed == duplicate || candidate == IntPtr.Zero || !MainWindow(candidate)) return false;
       IntPtr original = IntPtr.Zero;
@@ -1814,6 +1903,23 @@ namespace CodexDreamSkin {
   } finally { $process.Dispose() }
 }
 
+function Invoke-DreamSkinCodexWindowActivation {
+  param([object]$Codex, [int]$ProcessId, [string]$StartedAt)
+  if (!$StartedAt -or $ProcessId -le 0) { return $false }
+  $target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+  if (!$target) { return $false }
+  try {
+    if ($target.StartTime.ToUniversalTime().ToString('o') -cne $StartedAt -or
+        $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+        !(Test-DreamSkinPathEqual -Left $target.Path -Right $Codex.Executable)) { return $false }
+    if (!('CodexDreamSkin.TaskbarWindow' -as [type])) {
+      [void](Set-DreamSkinManagedTaskbarIcon -Codex $Codex -ProcessId $ProcessId -StartedAt $StartedAt)
+    }
+    return !$target.HasExited -and [CodexDreamSkin.TaskbarWindow]::Present([uint32]$ProcessId)
+  } catch { return $false }
+  finally { $target.Dispose() }
+}
+
 function Get-DreamSkinVerifiedExecutionAlias {
   param([Parameter(Mandatory = $true)][object]$Codex)
   Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
@@ -1869,6 +1975,8 @@ function Start-DreamSkinCodexDirect {
   Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
   $argumentLine = ConvertTo-DreamSkinArgumentLine -Arguments $Arguments
   $launchPath = Get-DreamSkinVerifiedExecutionAlias -Codex $Codex
+  # Do this before the first long-lived child, not just before the watchers.
+  try { Clear-DreamSkinStandardHandleInheritance } catch { Write-Verbose 'Standard handles could not be isolated.' }
   if ($launchPath) {
     # Launch through the package's executable alias with CreateProcess. Shell
     # activation can reinterpret Electron arguments as URLs instead.
@@ -2661,6 +2769,51 @@ function Get-DreamSkinAuthorizedReplacement {
   }
 }
 
+# A private launch is not authorization to attach to a running browser. Allow
+# ordinary Store clients to stay alive, including clients hidden in the tray.
+function Test-DreamSkinPlainClients {
+  param([object[]]$Processes, [string]$Executable)
+  $mains = 0
+  foreach ($entry in $Processes) {
+    $line = "$($entry.CommandLine)"
+    if (!$line -or $line.Length -gt 32768 -or !(Test-DreamSkinPathEqual -Left $entry.ExecutablePath -Right $Executable)) { return $false }
+    if ($line -match '(?i)(?:^|[\s"])--type(?:=|\s)') { continue }
+    try { $decoded = [Uri]::UnescapeDataString($line).Replace('"', '') } catch { return $false }
+    if ($decoded -match '(?i)--(?:remote-debugging(?:-port|-pipe|-address)?|inspect(?:-brk|-port)?|user-data-dir)(?:[=\s]|$)') { return $false }
+    $mains++
+  }
+  return ($mains -gt 0)
+}
+
+# Approve only the original HWND. Never use a package-wide Quit after launch:
+# it could also hit the brand new window. A denied close leaves both usable.
+function Complete-DreamSkinWindowSwitch {
+  param([object]$Codex, [int]$ProcessId, [long]$StartedTicks, [IntPtr]$Window,
+    [int]$ManagedId, [string]$ManagedStartedAt)
+  if (!$Window -or $ProcessId -le 0 -or $ManagedId -le 0 -or $ProcessId -eq $ManagedId -or !$ManagedStartedAt) { return $false }
+  $old = $null
+  $new = $null
+  try {
+    $new = Get-Process -Id $ManagedId -ErrorAction Stop
+    $old = Get-Process -Id $ProcessId -ErrorAction Stop
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($new.StartTime.ToUniversalTime().ToString('o') -cne $ManagedStartedAt -or
+        $old.StartTime.ToUniversalTime().Ticks -ne $StartedTicks -or
+        $old.SessionId -ne $session -or $new.SessionId -ne $session -or
+        !(Test-DreamSkinPathEqual -Left $new.Path -Right $Codex.Executable) -or
+        !(Test-DreamSkinPathEqual -Left $old.Path -Right $Codex.Executable) -or
+        $old.MainWindowHandle -ne $Window -or (Test-DreamSkinExternalDebugger $old) -or
+        !(Test-DreamSkinOwnedMainWindow $ProcessId $Window) -or
+        !(Test-DreamSkinOwnedMainWindow $ManagedId $new.MainWindowHandle) -or
+        $old.HasExited -or $new.HasExited) { return $false }
+    return [CodexDreamSkin.TaskbarWindow]::ReturnToOriginal([uint32]$ManagedId, [uint32]$ProcessId, $Window)
+  } catch { return $false }
+  finally {
+    if ($old) { $old.Dispose() }
+    if ($new) { $new.Dispose() }
+  }
+}
+
 function Test-DreamSkinQuitMenuItem {
   param([string]$Name, [string]$Accelerator)
   # Match the app's Quit command, never Close Window, Close Tab or a
@@ -2831,19 +2984,6 @@ function Confirm-DreamSkinRestart {
   param([string]$Message)
   $shell = New-Object -ComObject WScript.Shell
   return $shell.Popup($Message, 0, 'Codex 动态壁纸', 52) -eq 6
-}
-
-function Invoke-DreamSkinCodexWindowActivation {
-  param([Parameter(Mandatory = $true)][object]$Codex)
-  $processes = @(Get-DreamSkinCodexProcesses -Codex $Codex)
-  if ($processes.Count -eq 0) { return $false }
-  $shell = New-Object -ComObject WScript.Shell
-  foreach ($process in $processes) {
-    try {
-      if ($shell.AppActivate([int]$process.ProcessId)) { return $true }
-    } catch {}
-  }
-  return $false
 }
 
 function Test-DreamSkinRemoteSession {

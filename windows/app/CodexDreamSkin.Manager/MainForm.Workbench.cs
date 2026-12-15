@@ -175,9 +175,13 @@ internal sealed partial class MainForm
     _toolTip.SetToolTip(_favoriteCurrent, label + "  F");
   }
 
+  private bool OpenSelectedWithSkin => !_editingCrop && !_hasCropDraft && !_galleryApplying &&
+    IsAppliedSelection && _lastStatus is { SkinActive: false };
+
   private void UpdateActionState()
   {
-    bool applied = IsAppliedSelection && !_hasCropDraft;
+    bool open = OpenSelectedWithSkin;
+    bool applied = IsAppliedSelection && !_hasCropDraft && _lastStatus?.SkinActive == true;
     bool pending = _galleryApplying || _busy;
     bool canQueue = _galleryApplying && !_busy && !_editingCrop && !_localLibraryButton.StudioSelected &&
       _gallerySelection is { CanApply: true, Source: not "saved-theme" } current &&
@@ -189,13 +193,18 @@ internal sealed partial class MainForm
     _previewHeading.Text = _editingCrop ? "调整画面" : _focusPreview ? "大图预览" : "预览";
     _compareButton.Visible = (_editingCrop || _focusPreview) && _preview.HasMedia;
     _previewState.Text = _comparing ? "原图 · 松开恢复" : _editingCrop ? "拖动平移 · 滚轮缩放 · 双击重置"
-      : _hasCropDraft ? "取景未应用" : applied ? "使用中"
+      : _hasCropDraft ? "取景未应用" : open ? (_lastStatus!.Paused ? "已暂停" : "待连接") : applied ? "使用中"
       : _gallerySelection is not null || _localLibraryButton.StudioSelected && _selectedWallpaper is not null ? "未应用" : "";
     _previewState.ForeColor = applied ? Accent : TextMuted;
     _applyButton.Glyph = canQueue ? (waiting ? ActionGlyph.Close : ActionGlyph.Next) :
-      pending ? ActionGlyph.Refresh : applied && !_editingCrop ? ActionGlyph.Apply : ActionGlyph.Window;
+      pending ? ActionGlyph.Refresh : open ? ActionGlyph.Power : applied && !_editingCrop ? ActionGlyph.Apply : ActionGlyph.Window;
     _applyButton.Text = waiting ? "取消等待" : canQueue ? "接着应用这张" : _galleryApplying || _applying ? "正在应用…" :
-      _editingCrop || _hasCropDraft ? "应用取景" : applied ? "已应用到 Codex" : "应用到 Codex";
+      _editingCrop || _hasCropDraft ? "应用取景" : open ? _lastStatus!.LaunchLabel : applied ? "已应用到 Codex" : "应用到 Codex";
+    if (_launchProgress is not null && !_editingCrop)
+    {
+      _previewState.Text = "连接中";
+      _applyButton.Text = _launchProgress;
+    }
     if (waiting) _previewState.Text = "等待应用";
     if (!_editingCrop && !_focusPreview && _previewFooter is not null)
     {
@@ -203,11 +212,11 @@ internal sealed partial class MainForm
       _favoriteCurrent.Visible = heart;
       var width = heart ? LogicalToDeviceUnits(43) : 0;
       if (_previewFooter.ColumnStyles[0].Width != width) _previewFooter.ColumnStyles[0].Width = width;
-      if (!heart && !pending && !applied) _applyButton.Text = "应用主题";
+      if (!heart && !pending && !applied && !open) _applyButton.Text = "应用主题";
     }
     _applyButton.AccessibleDescription = waiting ? "仅取消等待中的壁纸" : canQueue ? "当前切换结束后应用这一张，替换等待中的选择" :
-      applied ? "重新应用此壁纸" : "将预览中的壁纸应用到 Codex";
-    _applyButton.Enabled = canQueue || !pending && (_localLibraryButton.StudioSelected
+      open ? _startButton.AccessibleDescription : applied ? "重新应用此壁纸" : "将预览中的壁纸应用到 Codex";
+    _applyButton.Enabled = canQueue || !pending && open || !pending && (_localLibraryButton.StudioSelected
       ? _selectedWallpaper is not null && (!_editingCrop || _preview.HasMedia)
       : _gallerySelection?.CanApply == true && (!_editingCrop || _preview.HasMedia));
     UpdateFavoriteAction();

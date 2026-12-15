@@ -1106,8 +1106,12 @@ async function reopenSelection(port, browserId, proof) {
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
     process.argv[2] === "resume-selection") {
-  const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
-  console.log(ok ? "selected" : "unavailable");
+  // injector.mjs imports this module too. Finish evaluating the entry point
+  // before importing the injector or the CLI deadlocks on its own top-level await.
+  setImmediate(async () => {
+    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
+    console.log(ok ? "selected" : "unavailable");
+  });
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
     process.argv[2] === "validate-generated-poster") {
   console.log(await validateGeneratedPoster(process.argv[3], process.argv[4]));
