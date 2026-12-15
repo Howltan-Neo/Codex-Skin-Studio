@@ -2357,6 +2357,70 @@ namespace CodexDreamSkin {
         return created;
       } finally { CloseHandle(handle); }
     }
+    // A second Electron invocation can exit within a few milliseconds of
+    // forwarding a toast to the existing tray process. Capture the same live
+    // parent/child proof before journal I/O. This never authorizes navigation.
+    // https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation
+    [DllImport("ntdll.dll", ExactSpelling=true)]
+    private static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, uint size, out uint used);
+
+    private static bool FreshRelay(long created, long shown) {
+      return created > 0 && created <= shown + 16L * TimeSpan.TicksPerMillisecond &&
+             shown - created < 420L * TimeSpan.TicksPerMillisecond;
+    }
+
+    // Only use the documented x64 SYSTEM_BASICPROCESS_INFORMATION layout.
+    // Skip unrelated names and never follow a pointer outside its own entry.
+    private const int BasicRelayBytes = 256 * 1024;
+    private static long ReadBasicRelay(IntPtr data, uint used, uint parent, int client, uint session,
+                                       string path, string name, long before, bool preflight) {
+      const int header = 48;
+      if (data == IntPtr.Zero || used < header || used > BasicRelayBytes) return 0;
+      long latest = 0;
+      for (int offset = 0; offset <= used - header; ) {
+        int next = Marshal.ReadInt32(data, offset);
+        if (next != 0 && (next < header || (next & 7) != 0 || next > used - offset - header)) return 0;
+        if (Marshal.ReadInt64(data, offset + 16) == parent) {
+          long pid = Marshal.ReadInt64(data, offset + 8);
+          if (pid > 0 && pid <= UInt32.MaxValue && (pid == client) == preflight) {
+            int bytes = (ushort)Marshal.ReadInt16(data, offset + 32);
+            if (bytes == name.Length * 2) {
+              if ((ushort)Marshal.ReadInt16(data, offset + 34) < bytes) return 0;
+              long address = Marshal.ReadInt64(data, offset + 40);
+              long start = data.ToInt64() + offset;
+              long end = data.ToInt64() + (next == 0 ? used : offset + (long)next);
+              if ((address & 1) != 0 || address < start + header || address > end - bytes) return 0;
+              if (String.Equals(Marshal.PtrToStringUni(new IntPtr(address), name.Length), name,
+                                StringComparison.OrdinalIgnoreCase)) {
+                long born = LiveCreation((uint)pid, session, path);
+                // A recycled PID opened after this snapshot is not its child.
+                if (born > latest && born <= before) latest = born;
+              }
+            }
+          }
+        }
+        if (next == 0) return latest;
+        offset += next;
+      }
+      return 0;
+    }
+
+    private static long BasicRelay(uint parent, int client, uint session, string path, string name, bool preflight) {
+      if (IntPtr.Size != 8 || parent == 0 || String.IsNullOrEmpty(name) || name.Length > 260) return 0;
+      const int SystemBasicProcessInformation = 252; // Windows 11 build 26100.4770+
+      IntPtr data = IntPtr.Zero;
+      try {
+        data = Marshal.AllocHGlobal(BasicRelayBytes);
+        uint used;
+        long before = DateTime.UtcNow.ToFileTimeUtc();
+        if (NtQuerySystemInformation(SystemBasicProcessInformation, data, BasicRelayBytes, out used) != 0) return 0;
+        return ReadBasicRelay(data, used, parent, client, session, path, name, before, preflight);
+      } catch (Exception) {
+        // Unavailable, incompatible or oversized snapshots use Toolhelp.
+        return 0;
+      } finally { if (data != IntPtr.Zero) Marshal.FreeHGlobal(data); }
+    }
+
     private static long Activation(System.Diagnostics.Process client, uint parent,
         DateTime serviceCreated, DateTimeOffset shown) {
       if (parent == 0 || client == null || client.HasExited) return 0;
@@ -2381,8 +2445,7 @@ namespace CodexDreamSkin {
           if (entry.parent != parent || entry.id == client.Id ||
               !String.Equals(entry.name, name, StringComparison.OrdinalIgnoreCase)) continue;
           var stamp = LiveCreation(entry.id, session, path);
-          if (stamp > latest && stamp <= now + 16L * TimeSpan.TicksPerMillisecond &&
-              now - stamp < 420L * TimeSpan.TicksPerMillisecond) latest = stamp;
+          if (stamp > latest && FreshRelay(stamp, now)) latest = stamp;
         } while (Process32NextW(snap, ref entry));
       } finally { CloseHandle(snap); }
       return latest;
@@ -2572,14 +2635,43 @@ namespace CodexDreamSkin {
         } catch (Exception) { return 0; }
       }
 
+      private string relayPath, relayName;
+      private uint relaySession;
+
+      // One preflight per pinned process pair, never on idle watcher ticks.
+      // Require an exact match for the known tray process before trusting this
+      // OS layout. Older Windows versions keep the original lookup.
+      private void PrepareRelay(System.Diagnostics.Process client, uint service) {
+        relayPath = null;
+        try {
+          if (client == null || client.Id != toast || IntPtr.Size != 8 || service == 0) return;
+          string path = client.MainModule.FileName;
+          string name = System.IO.Path.GetFileName(path);
+          uint session = (uint)client.SessionId;
+          long born = BasicRelay(service, client.Id, session, path, name, true);
+          if (born == 0 || born != client.StartTime.ToFileTimeUtc()) return;
+          relayName = name; relaySession = session; relayPath = path;
+        } catch (Exception) { relayPath = null; }
+      }
+
+      private long CaptureRelay() {
+        if (relayPath == null || (DateTime.UtcNow - lastArm).TotalMilliseconds > 1550) return 0;
+        long born = BasicRelay(serviceId, (int)toast, relaySession, relayPath, relayName, false);
+        if (born <= lastActivation) return 0;
+        long parent = LiveCreation(serviceId, relaySession, null);
+        return parent != 0 && born >= parent && Math.Abs(parent - serviceCreated.ToFileTimeUtc()) < 10 ? born : 0;
+      }
+
       public void Arm(System.Diagnostics.Process managed, System.Diagnostics.Process host,
                       System.Diagnostics.Process client, string root, uint service, DateTime started) {
+        if (client != clientProcess || service != serviceId || serviceCreated != started.ToUniversalTime())
+          PrepareRelay(client, service);
         managedProcess = managed; hostProcess = host; clientProcess = client;
         stateRoot = root; serviceId = service; serviceCreated = started.ToUniversalTime();
         lastArm = DateTime.UtcNow;
       }
       public void Disarm() {
-        serviceId = 0;
+        serviceId = 0; relayPath = null;
         preparedClick = 0;
         preparedHandle = IntPtr.Zero;
         if (pendingShow != null) { pendingShow.Dispose(); pendingShow = null; }
@@ -2653,6 +2745,12 @@ namespace CodexDreamSkin {
           return;
         }
         if (pendingShow != null) return;
+        // Only the first eligible presentation needs a snapshot. Capture it
+        // before crossing into the slower journal and session checks.
+        ProcessPresentation(hwnd, now, lag, existing, existing ? 0 : CaptureRelay());
+      }
+
+      private void ProcessPresentation(IntPtr hwnd, DateTimeOffset now, int lag, bool existing, long earlyRelay) {
         var notice = observed = new NotificationShow(toast, hwnd, now.AddMilliseconds(-lag));
         notice.AlreadyVisible = existing;
         if (!existing) pendingShow = notice;
@@ -2671,7 +2769,9 @@ namespace CodexDreamSkin {
           // Look for a verified, short-lived service relay while it is still
           // alive. Reading the event channels first can lose this process and
           // leave the tray window visible while the journals catch up.
-          var proof = click != 0 ? 0 : Activation(clientProcess, serviceId, serviceCreated, notice.Shown);
+          var proof = click != 0 ? 0 :
+            FreshRelay(earlyRelay, notice.Shown.UtcDateTime.ToFileTimeUtc()) ? earlyRelay :
+            Activation(clientProcess, serviceId, serviceCreated, notice.Shown);
           if ((click != 0 || proof > lastActivation) && !managedProcess.HasExited &&
               !hostProcess.HasExited && !clientProcess.HasExited && notice.InputUnchanged) {
             if (click != 0) {
@@ -3497,7 +3597,14 @@ function Read-DreamSkinState {
   param([Parameter(Mandatory = $true)][string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { return $null }
   try {
-    $state = (Read-DreamSkinUtf8File -Path $Path) | ConvertFrom-Json -ErrorAction Stop
+    # The watcher compares the exact persisted UTC strings, including all
+    # seven fractional digits. Never round an identity through a locale.
+    $json = Read-DreamSkinUtf8File -Path $Path
+    if ($PSVersionTable.PSVersion -ge [version]'7.5') {
+      $state = ConvertFrom-Json -InputObject $json -DateKind String -ErrorAction Stop
+    } else {
+      $state = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    }
     if ($null -eq $state -or $state -is [string] -or $state -is [array]) { throw 'State root must be an object.' }
     $properties = @($state.PSObject.Properties.Name)
     if ($properties -contains 'platform' -and "$($state.platform)" -ine 'windows') {

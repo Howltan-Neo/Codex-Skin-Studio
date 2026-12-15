@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.2
+
+[中文](../docs/releases/v2.3.2.md) · [English](../docs/releases/v2.3.2-en.md)
+
+- 点击通知时，在支持的 Windows 11 上更早识别托盘窗口，减少副窗闪现。系统记录晚到时仍会短暂重试。
+- 修复 PowerShell 7.5 及以上版本读取运行状态时丢失时间精度，导致原窗口可能无法通过身份校验的问题。
+
 ## 2.3.1
 
 [中文](../docs/releases/v2.3.1.md) · [English](../docs/releases/v2.3.1-en.md)
