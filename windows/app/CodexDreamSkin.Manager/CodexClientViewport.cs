@@ -45,8 +45,11 @@ internal static class CodexClientViewport
 
   // Only offer a normal restart when there is exactly one registered app
   // window in our session. The startup script revalidates before closing.
-  internal static CodexWindowIdentity? SingleWindow()
+  internal static CodexWindowIdentity? SingleWindow() => Inspect().Window;
+
+  internal static (bool Running, CodexWindowIdentity? Window) Inspect()
   {
+    var running = false;
     using var current = Process.GetCurrentProcess();
     CodexWindowIdentity? identity = null;
     var candidates = Process.GetProcessesByName("ChatGPT");
@@ -56,15 +59,17 @@ internal static class CodexClientViewport
       {
         try
         {
+          if (candidate.SessionId != current.SessionId || !IsCodexProcess(candidate.Id)) continue;
+          running = true;
           var handle = candidate.MainWindowHandle;
-          if (handle == 0 || candidate.SessionId != current.SessionId || !IsCodexProcess(candidate.Id)) continue;
-          if (identity is not null) return null;
+          if (handle == 0) continue;
+          if (identity is not null) return (true, null);
           identity = new CodexWindowIdentity(candidate.Id, candidate.StartTime.ToUniversalTime().Ticks, handle);
         }
         catch (Exception error) when (error is InvalidOperationException or Win32Exception or NotSupportedException)
         { /* Process exited during enumeration. */ }
       }
-      return identity;
+      return (running, identity);
     }
     finally { foreach (var candidate in candidates) candidate.Dispose(); }
   }

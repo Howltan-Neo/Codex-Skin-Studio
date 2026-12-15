@@ -82,6 +82,7 @@ internal sealed partial class MainForm
       await _service.InspectSceneAsync(item, edge, frame => dispatcher.InvokeAsync(() =>
       {
         if (token.IsCancellationRequested || _disposed || _previewSuspended) return;
+        if (_preview.PickingColor && surface is not null) return;
         bool first = surface is null;
         surface = frame.Present(surface);
         if (!first) return;

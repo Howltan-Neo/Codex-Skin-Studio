@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import fs, { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +10,15 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createStudioLookDeadline } from "../scripts/injector.mjs";
 import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
+
+test("the real resume CLI completes even when Studio cannot reconnect", async () => {
+  // A direct import misses the circular entry-point dependency on injector.mjs.
+  const cli = fileURLToPath(new URL("../scripts/studio-session.mjs", import.meta.url));
+  const { stdout, stderr } = await promisify(execFile)(process.execPath,
+    [cli, "resume-selection", "65534", "unavailable-fixture", "0".repeat(96)], { timeout: 12000 });
+  assert.equal(stdout.trim(), "unavailable");
+  assert.doesNotMatch(stderr, /unsettled top-level await/i);
+});
 
 test("A Windows replacement pair is one click, rapid edits wait for the last value", () => {
   const due = createStudioLookDeadline();

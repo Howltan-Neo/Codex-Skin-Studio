@@ -24,9 +24,24 @@ try {
   if (Read-DreamSkinUpdaterLog -Cursor $cursor) { throw 'Incomplete line was accepted.' }
   [IO.File]::AppendAllText($log, $line.Substring(75))
   if ((Read-DreamSkinUpdaterLog -Cursor $cursor) -ne $new) { throw 'Accepted user update was missed.' }
+  $handoffTime = [DateTimeOffset]::UtcNow
+  $handoffLine = $line.Replace('handoffAtMs=undefined outcome=accepted', "handoffAtMs=$($handoffTime.ToUnixTimeMilliseconds()) outcome=handoff")
+  [IO.File]::AppendAllText($log, $handoffLine.Replace($new, $old))
+  $null = Read-DreamSkinUpdaterLog -Cursor $cursor
+  if ($cursor.HandoffAt) { throw 'Handoff accepted for another attempt.' }
+  [IO.File]::AppendAllText($log, $handoffLine)
+  $null = Read-DreamSkinUpdaterLog -Cursor $cursor
+  if (!$cursor.HandoffAt -or $cursor.HandoffAt.ToUnixTimeMilliseconds() -ne $handoffTime.ToUnixTimeMilliseconds()) {
+    throw 'The completed Store handoff was not paired with its own accepted record.'
+  }
+  $saved = @{ managedCodexStartedAt = $cursor.Started.AddSeconds(-5).ToString('o'); managedCodexPid = 9999
+    codexPackageFamilyName = $family; codexVersion = $version }
+  $recovered = Get-DreamSkinRecentHandoff -State $saved -LogRoot $scratch
+  if (!$recovered -or $recovered.Attempt -cne $new) { throw 'The manager exit fallback missed a flushed handoff.' }
   $failedLine = (Make-Line $new ([DateTimeOffset]::UtcNow)).Replace('outcome=accepted', 'outcome=failed')
   [IO.File]::AppendAllText($log, $failedLine)
   if (Read-DreamSkinUpdaterLog -Cursor $cursor) { throw 'Failed update remained active.' }
+  if ($cursor.HandoffAt -or (Get-DreamSkinRecentHandoff -State $saved -LogRoot $scratch)) { throw 'A canceled handoff was replayed.' }
   $replay = (Make-Line $old ([DateTimeOffset]::UtcNow)) -replace 'acceptedAtMs=\d+', 'acceptedAtMs=1'
   [IO.File]::AppendAllText($log, $replay)
   if (Read-DreamSkinUpdaterLog -Cursor $cursor) { throw 'Replayed historical attempt was accepted.' }

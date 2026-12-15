@@ -149,7 +149,10 @@ internal sealed record DreamSkinStatus(
   internal CodexWindowIdentity? RestartTarget { get; init; }
   internal CodexWindowIdentity? ReconnectTarget { get; init; }
   internal string LaunchLabel => ReconnectTarget is not null ? "重新连接" :
-    RestartTarget is not null ? "重启并应用" : WatcherRunning ? "重新应用" : "启动 Codex";
+    RestartTarget is not null ? "重启并应用" : ResumeWithSkin ? "恢复并应用" :
+    SkinActive ? "重新应用" : CodexRunning ? "带皮肤打开" : "启动 Codex";
+  internal bool ResumeWithSkin => WatcherRunning && CodexRunning && Paused;
+  internal bool SkinActive => WatcherRunning && CodexRunning && !Paused;
   internal string? AppearanceIdentity => WallpaperAppearance.ValidIdentity(FramingIdentity)
     ? FramingIdentity : ActiveThemeId is { Length: > 0 and <= 80 } id ? WallpaperAppearance.ThemeIdentity(id) : null;
 

@@ -9,6 +9,31 @@ internal sealed partial class MainForm
   private long _lookGeneration;
   private string? LookIdentity => _draftKey is null ? _lastStatus?.AppearanceIdentity : _previewIdentity;
 
+  private void ToggleColorPick()
+  {
+    if (_preview.PickingColor) { _preview.CancelColorPick(); return; }
+    if (_previewIdentity is not { } identity || _previewSuspended || _saveSetting is null) return;
+    DismissFeedback();
+    if (!_preview.BeginColorPick(async color =>
+    {
+      if (_disposed) return;
+      _pickColor.StudioSelected = false;
+      _pickColor.AccessibleName = "吸色笔 · 从壁纸取主题色";
+      _pickColor.AccessibleDescription = null;
+      _toolTip.SetToolTip(_pickColor, "吸色笔 · 从壁纸中选取 Codex 主题色");
+      if (color is Color rgb && identity == _previewIdentity && identity == LookIdentity)
+        await _saveSetting("accent-color", rgb.ToArgb() & 0xFFFFFF);
+    }))
+    {
+      ShowMessage("暂时无法取色，请等预览画面载入后再试。", true);
+      return;
+    }
+    _pickColor.StudioSelected = true;
+    _pickColor.AccessibleName = "取消取色";
+    _pickColor.AccessibleDescription = "在预览中点选颜色，方向键微调，回车确认，Esc 取消";
+    _toolTip.SetToolTip(_pickColor, "取消取色  Esc");
+  }
+
   private async Task LoadSelectionLookAsync(CancellationToken token)
   {
     if (_previewIdentity is not { } identity) return;
@@ -355,6 +380,7 @@ internal sealed partial class MainForm
     _saveSetting = SaveAsync;
     _swatches.AccentRequested += async hex =>
     {
+      _preview.CancelColorPick();
       if (_previewIdentity is null) return;
       await SaveAsync("accent-color", hex is null ? -1 : Convert.ToInt32(hex[1..], 16));
     };

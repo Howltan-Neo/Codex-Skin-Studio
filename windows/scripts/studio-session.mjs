@@ -790,6 +790,18 @@ export async function mountControls(session, source, preferences) {
     syncPresentation();
     const view = create({
       ...placement,
+      // The sampler reads only this renderer's wallpaper, inside the page.
+      // Never transfer the live scene canvas used for transitions, or pass
+      // image bytes through the Studio action channel.
+      getWallpaper() {
+        const renderer = window.${rendererKey};
+        if (!renderer || renderer !== lastRenderer || !renderer.installToken) return null;
+        const scene = document.getElementById("codex-skin-studio-scene");
+        const video = document.getElementById("codex-dream-skin-media");
+        const layer = scene instanceof HTMLCanvasElement && !scene.hidden && scene.hasAttribute("data-ready") ? scene :
+          video instanceof HTMLVideoElement && video.readyState >= 2 ? video : null;
+        return { token: renderer.installToken, layer, art: renderer.posterArtUrl || renderer.artUrl };
+      },
       getState: () => ({
         ...selected,
         swatches: window.${rendererKey}?.analysis?.swatches,
@@ -1106,8 +1118,12 @@ async function reopenSelection(port, browserId, proof) {
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
     process.argv[2] === "resume-selection") {
-  const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
-  console.log(ok ? "selected" : "unavailable");
+  // injector.mjs imports this module too. Finish evaluating the entry point
+  // before importing the injector or the CLI deadlocks on its own top-level await.
+  setImmediate(async () => {
+    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
+    console.log(ok ? "selected" : "unavailable");
+  });
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
     process.argv[2] === "validate-generated-poster") {
   console.log(await validateGeneratedPoster(process.argv[3], process.argv[4]));

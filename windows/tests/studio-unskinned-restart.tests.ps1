@@ -157,6 +157,13 @@ if ($end -lt 0) { throw 'Cannot inspect startup authorization.' }
 $entrypoint = [scriptblock]::Create($source.Substring(0, $end) + "`nreturn [bool]`$replacementRequested")
 if (& $entrypoint) { throw 'Ordinary launch unexpectedly authorizes replacement.' }
 foreach ($bad in @(
+  @{ OpenWithSkin = $true; Port = 9335 },
+  @{ OpenWithSkin = $true; ProfilePath = 'C:\fixture' },
+  @{ OpenWithSkin = $true; RestartExisting = $true },
+  @{ OpenWithSkin = $true; ExistingManagedSessionOnly = $true },
+  @{ OpenWithSkin = $true; ReconnectCodexPid = 7; ReconnectCodexStartedTicks = 11 },
+  @{ OpenWithSkin = $true; UpdateAttempt = [guid]::NewGuid() },
+  @{ OpenWithSkin = $true; ResumeSelection = ('A' * 96) },
   @{ ResumeSelection = ('A' * 96) },
   @{ ReplaceCodexPid = 1; ReplaceCodexStartedTicks = 1; ResumeSelection = 'bad' },
   @{ ReplaceCodexPid = 1; ReplaceCodexStartedTicks = 1; ResumeSelection = ('A' * 96); ResumeThreadId = '01234567-89ab-cdef-0123-456789abcdef' },
@@ -223,3 +230,31 @@ if ($launchArguments.Count -ne 4 -or $launchArguments[3] -cne 'codex://threads/0
   throw 'Thread navigation must remain one independent, normalized launch argument.'
 }
 Write-Host 'PASS authorized replacement identity, normal-close veto, timeout, arguments and GUID checks.'
+
+# Exercise the very same launch guards with an explicit one-click request.
+$script:launchCount = 0; $script:closeCount = 0; $script:running = $true
+$script:fake.HasExited = $false; $script:fake.MainWindowHandle = [IntPtr]42
+$script:entry.CommandLine = '"' + $script:install.Executable + '"'
+$script:entries = @($script:entry)
+$OpenWithSkin = $true; $PortExplicit = $false; $replacementRequested = $true
+$ResumeThreadId = $null
+& $guard
+& $ordinary
+$null = & $argumentsBlock
+if ($script:launchCount -ne 2 -or $script:closeCount) { throw 'Private launch closed the original before verification.' }
+$replacementRequested = $false; $script:fake.MainWindowHandle = [IntPtr]::Zero
+& $ordinary
+if ($script:launchCount -ne 3 -or $script:closeCount) { throw 'A tray client blocked the non-destructive open.' }
+foreach ($bad in @(' --remote-debugging-port=9311', ' %2D%2Dinspect=9335', ' --user-data-dir=another')) {
+  $script:entry.CommandLine = '"' + $script:install.Executable + '"' + $bad
+  $denied = $false
+  try { & $ordinary } catch { $denied = $true }
+  if (!$denied -or $script:closeCount) { throw 'An unverifiable separate client allowed a takeover.' }
+}
+$verified = $source.IndexOf('if ($verify.ExitCode -eq 0) { break }')
+$complete = $source.IndexOf('$switched = Complete-DreamSkinWindowSwitch')
+if ($verified -lt 0 -or $complete -le $verified -or $source.IndexOf('throw $startupError') -ge $complete -or
+    !$source.Contains('Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt')) {
+  throw 'The old window may only be asked to close after the pinned browser has passed verification.'
+}
+Write-Host 'PASS open first, scoped activation, tray-only startup and guarded handover.'

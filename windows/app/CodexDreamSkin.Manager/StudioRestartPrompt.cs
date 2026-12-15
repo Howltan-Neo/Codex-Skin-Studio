@@ -6,7 +6,7 @@ internal sealed class StudioRestartPrompt : Form
   private readonly Label _heading = new() { Text = "重新打开 Codex 并应用皮肤？", UseMnemonic = false };
   private readonly Label _message = new()
   {
-    Text = "Studio 会正常关闭当前窗口，再打开带皮肤的 Codex。请先保存草稿，进行中的任务可能中断。", UseMnemonic = false,
+    Text = "Studio 会先打开带皮肤的 Codex，验证成功后再请求关闭原窗口。请先保存草稿，进行中的任务可能中断。", UseMnemonic = false,
   };
   private readonly StudioToggle _resume = new() { Text = "尝试回到当前会话", Checked = true, TabIndex = 1 };
   private readonly Label _explanation = new() { UseMnemonic = false };

@@ -51,6 +51,12 @@ internal static class LayoutTests
     Check((status with { RestartTarget = target }).LaunchLabel == "重启并应用" &&
       (status with { ReconnectTarget = target }).LaunchLabel == "重新连接" &&
       (status with { WatcherRunning = true }).LaunchLabel == "重新应用", "reconnection is distinct from restart");
+    Check(status.LaunchLabel == "带皮肤打开" && !status.SkinActive &&
+      (status with { CodexRunning = false }).LaunchLabel == "启动 Codex" &&
+      (status with { WatcherRunning = true, Paused = true }).LaunchLabel == "恢复并应用" &&
+      !(status with { WatcherRunning = true, Paused = true }).SkinActive &&
+      (status with { WatcherRunning = true }).SkinActive,
+      "tray or ambiguous client offers a private open and offline selections never appear applied");
     using var local = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
     local.Start();
     var port = ((System.Net.IPEndPoint)local.LocalEndpoint).Port;

@@ -1188,13 +1188,14 @@ function Copy-DreamSkinPresetIfChanged {
 function Initialize-DreamSkinThemeStore {
   param(
     [Parameter(Mandatory = $true)][string]$SkillRoot,
-    [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio')
+    [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'),
+    [ValidateRange(0, 10000)][int]$RecoveryTimeoutMilliseconds = 0
   )
   $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   foreach ($directory in @($paths.Root, $paths.Active, $paths.Saved, $paths.Images)) {
     Ensure-DreamSkinManagedDirectory -Path $directory -Root $paths.Root
   }
-  Invoke-DreamSkinThemeReplacementRecovery -Paths $paths
+  Invoke-DreamSkinThemeReplacementRecovery -Paths $paths -WaitMilliseconds $RecoveryTimeoutMilliseconds
   $assetRoot = Join-Path $SkillRoot 'assets'
   $bundledTheme = Read-DreamSkinTheme -ThemeDirectory $assetRoot -SkipImageMetadata
   $assetImage = $bundledTheme.ImagePath
@@ -2993,11 +2994,11 @@ function Repair-DreamSkinThemeReplacementTransactions {
 }
 
 function Invoke-DreamSkinThemeReplacementRecovery {
-  param([Parameter(Mandatory = $true)]$Paths)
+  param([Parameter(Mandatory = $true)]$Paths, [ValidateRange(0, 10000)][int]$WaitMilliseconds = 0)
   $mutex = New-DreamSkinThemeImportMutex
   $acquired = $false
   try {
-    try { $acquired = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+    try { $acquired = $mutex.WaitOne($WaitMilliseconds) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
     if (-not $acquired) { throw 'Another theme import is still running; replacement recovery is deferred.' }
     Repair-DreamSkinThemeReplacementTransactions -Paths $Paths
   } finally {

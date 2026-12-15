@@ -1129,6 +1129,15 @@ try {
       <div id="empty-list" data-sidebar-nav-list style="background:var(--ds-wallpaper-popup)">
         <div class="py-2 text-base text-codex-description opacity-50">No matching projects</div>
       </div>
+      <div data-radix-popper-content-wrapper>
+        <div id="workspace-picker" data-slot="popover-content" role="dialog">
+          <div>
+            <div class="text-codex-description flex min-h-6 items-center truncate px-row-x py-row-y text-sm leading-4">更多设置</div>
+            <label class="text-default">新建工作树</label>
+            <span data-menu-section-label="true" class="text-codex-description">分支</span>
+          </div>
+        </div>
+      </div>
       <div id="rail-popup" data-slot="popover-content" role="dialog">
         <div data-thread-user-message-navigation-tooltip-preview="true">
           <strong>预览标题</strong>
@@ -1313,6 +1322,9 @@ try {
     ['#composer-model-menu [aria-checked="true"]', "#composer-model-menu"],
     ["#rename h2", "#rename"], ["#rename p", "#rename"],
     ["#empty-list > div", "#empty-list"],
+    ["#workspace-picker .text-codex-description", "#workspace-picker"],
+    ["#workspace-picker [data-menu-section-label]", "#workspace-picker"],
+    ["#workspace-picker label", "#workspace-picker"],
     ["#rail-popup strong", "#rail-popup"], ["#rail-popup p", "#rail-popup"],
     ["#rail-popup a", "#rail-popup"], ["#rail-popup td", "#rail-popup"],
     ["#project-name input", "#project-name"], ["#project-name input", "#project-name", "::placeholder"],
@@ -2768,6 +2780,62 @@ try {
   assert.deepEqual(await readControlAction(session, 611),
     { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: -1 } });
   await updateControls(session, { ...lookA, accentColor: null, paletteMode: 1 }, true, null, 611);
+  const pickButton = colorRow + ".querySelector('.sample')";
+  const pickFrame = colorRow + ".querySelector('.pick-frame')";
+  const openPicker = async () => {
+    await evaluate(pickButton + ".click()");
+    const rect = await evaluate(`(async () => {
+      const frame = ${pickFrame};
+      for (let i = 0; i < 100 && !frame.clientWidth; i++) await new Promise(r => setTimeout(r, 20));
+      return frame.getBoundingClientRect().toJSON();
+    })()`);
+    assert.ok(rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <=
+      await evaluate("innerWidth + 1"), "The complete wallpaper frame fits inside the editor");
+    return { x: rect.left + rect.width / 4, y: rect.top + rect.height / 2 };
+  };
+  assert.equal(await evaluate(pickButton + ".textContent"), "取色");
+  const startPick = await openPicker();
+  await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...startPick });
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+  assert.equal(await evaluate(colorRow + ".querySelector('.pick-code').textContent"), "#C46A2A");
+  assert.deepEqual(await readControlAction(session), { action: null }, "Moving the loupe must not save or recolor Codex");
+  await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  assert.equal(await evaluate(pickFrame + ".width"), 0, "Closing releases the frozen frame");
+  assert.equal(await evaluate(settingsRoot + ".querySelector('.settings').hidden"), false, "Escape closes only the picker");
+  assert.deepEqual(await readControlAction(session), { action: null });
+  const artPick = await openPicker();
+  await command("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...artPick });
+  await command("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...artPick });
+  assert.deepEqual(await readControlAction(session, 613),
+    { identity: lookA.wallpaperIdentity, action: { kind: "accent-color", value: 0xc46a2a } });
+  await updateControls(session, { ...lookA, accentColor: "#C46A2A" }, true, null, 613);
+  assert.equal(await evaluate(pickFrame + ".width"), 0);
+  // A scene is a live renderer-owned source. Opening the picker must not
+  // detach it, keep reading it on hover or write to a subsequent wallpaper.
+  await evaluate(`(() => {
+    const scene = document.createElement("canvas");
+    scene.id = "codex-skin-studio-scene";
+    scene.width = 2560; scene.height = 1440;
+    scene.setAttribute("data-ready", "");
+    scene.getContext("2d").fillStyle = "#01a0b9";
+    scene.getContext("2d").fillRect(0, 0, 2560, 1440);
+    document.body.appendChild(scene);
+  })()`);
+  await openPicker();
+  assert.equal(await evaluate(`(() => {
+    const scene = document.getElementById("codex-skin-studio-scene"), frame = ${pickFrame};
+    scene.getContext("2d").clearRect(0, 0, 2560, 1440);
+    frame.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    return scene.isConnected && frame.width * frame.height <= 1048576 &&
+      ${colorRow}.querySelector(".pick-code").textContent === "#01A0B9";
+  })()`), true, "The bounded snapshot is independent of later live frames");
+  await evaluate("document.getElementById('codex-skin-studio-scene').remove()");
+  await updateControls(session, lookB);
+  assert.equal(await evaluate(pickFrame + ".width"), 0);
+  await evaluate(pickFrame + ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter', bubbles:true}))");
+  assert.deepEqual(await readControlAction(session), { action: null }, "A stale frame cannot set another wallpaper's color");
+  await updateControls(session, { ...lookA, accentColor: null, paletteMode: 1 });
   const customInput = colorRow + ".querySelector('.hex-edit input')";
   const sendHex = value => evaluate(customInput + ".value=" + JSON.stringify(value) + ";" +
     customInput + ".dispatchEvent(new KeyboardEvent('keydown',{key:'Enter', bubbles:true}))");
@@ -2841,6 +2909,39 @@ try {
     id: "big-" + index, title: "山与海 [ " + index + " ]", type: "scene", canApply: true, cover: false,
   }));
   await finishStudioWorkspace(session, { current: fixtureScene, items: bigLibrary, lists: [], imported: [], favoritePlaylist: favorites });
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
+  // The same editor is mounted inside the docked wallpaper workspace.
+  // Verify video readback directly against a decoded frame, not its poster.
+  await updateControls(session, { ...lookA, accentColor: null });
+  await evaluate(`(async () => {
+    const movie = document.createElement("video");
+    movie.id = "codex-dream-skin-media";
+    movie.muted = true;
+    movie.src = URL.createObjectURL(new Blob([Uint8Array.from(atob("${video.toString("base64")}"), c => c.charCodeAt(0))],
+      { type: "video/webm" }));
+    document.body.appendChild(movie);
+    await movie.play();
+    movie.pause();
+  })()`);
+  await openPicker();
+  assert.equal(await evaluate(`(() => {
+    const movie = document.getElementById("codex-dream-skin-media"), frame = ${pickFrame};
+    const expected = document.createElement("canvas");
+    expected.width = movie.videoWidth;
+    expected.height = movie.videoHeight;
+    const ctx = expected.getContext("2d");
+    ctx.drawImage(movie, 0, 0);
+    const editor = ${colorRow}.querySelector(".hex-edit");
+    const ok = editor.scrollWidth <= editor.clientWidth + 1 && frame.width === expected.width &&
+      frame.height === expected.height && frame.toDataURL() === expected.toDataURL();
+    URL.revokeObjectURL(movie.src);
+    movie.remove();
+    return ok;
+  })()`), true, "The workspace uses the video frame and keeps its controls inside the dock");
+  await evaluate(`${settingsRoot}.querySelector('#studio-tab-play').click()`);
+  assert.equal(await evaluate(pickFrame + ".width"), 0, "Changing workspace tabs releases the sample");
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await updateControls(session, preferencesNow, true);
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
   const constancy = await evaluate(`(() => {
     const root = ${settingsRoot};

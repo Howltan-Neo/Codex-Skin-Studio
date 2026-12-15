@@ -1,5 +1,13 @@
 # Windows Changelog
 
+## 2.2.0
+
+[中文](../docs/releases/v2.2.0.md) · [English](../docs/releases/v2.2.0-en.md)
+
+- 在 Studio 预览和 Codex 壁纸工作区从壁纸取色，并按壁纸保存主题色。
+- 重开 Codex 时先验证新窗口的皮肤，再尝试关闭原窗口。改善 Microsoft Store 更新后的恢复。
+- 提高工作区菜单分组标题在不同壁纸配色下的可读性。
+
 ## 2.1.0
 
 [中文](../docs/releases/v2.1.0.md) · [English](../docs/releases/v2.1.0-en.md)

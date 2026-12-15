@@ -38,6 +38,10 @@ internal sealed class WallpaperPreview : Panel
   public bool HasMedia => _media?.HasMedia == true || !_suspendedSize.IsEmpty;
   internal BitmapSource? NavigatorSource => _media?.NavigatorSource;
   internal bool Mirrored => _effects.Flip;
+  internal bool PickingColor => _media?.PickingColor == true;
+  internal bool BeginColorPick(Action<Color?> finish) => !_paused && _media?.BeginColorPick(finish) == true;
+  internal void CancelColorPick() => _media?.CancelColorPick();
+  internal bool HandlePickKey(Keys key) => _media?.HandlePickKey(key) == true;
   internal void TransitionSize(bool expanding) => _media?.TransitionSize(expanding);
   public Size SourceSize => _media is { HasMedia: true } view ? view.SourceSize : _suspendedSize;
   public event Action? MediaChanged;
@@ -230,6 +234,7 @@ internal sealed class WallpaperPreview : Panel
   {
     _paused = true;
     _media?.PauseVideo();
+    CancelColorPick();
     if ((_videoPath is not null || _restoreImage is not null) && _media is not null) _releaseTimer.Start();
   }
 
@@ -371,10 +376,11 @@ internal sealed class WallpaperMediaView : ElementHost
       _host = Wpf.PresentationSource.FromVisual(_surface) as System.Windows.Interop.HwndSource;
       _host?.AddHook(HandleWheel);
     };
-    _surface.Unloaded += (_, _) => DetachWindow();
+    _surface.Unloaded += (_, _) => { CancelColorPick(); DetachWindow(); };
     _surface.Clip = _clip;
     _surface.SizeChanged += (_, _) =>
     {
+      CancelColorPick();
       UpdateClip();
       if (_guidesLayer.IsVisible) DrawGuides();
       LayoutMedia();
@@ -412,6 +418,41 @@ internal sealed class WallpaperMediaView : ElementHost
     }
     UpdateCursor();
     LayoutMedia();
+  }
+
+  private WallpaperEyedropper? _picker;
+  internal bool PickingColor => _picker is not null;
+  internal void CancelColorPick() => _picker?.Cancel();
+  internal bool HandlePickKey(Keys key) => _picker?.HandleKey(key) == true;
+
+  internal bool BeginColorPick(Action<Color?> finish)
+  {
+    if (PickingColor || !HasMedia || !_surface.IsVisible || _status.IsVisible) return false;
+    EndDrag();
+    ResetSizeTransition();
+    _gradeLayer.BeginAnimation(Wpf.UIElement.OpacityProperty, null);
+    _surface.UpdateLayout();
+    if (_gradeLayer.ActualWidth < 1 || _gradeLayer.ActualHeight < 1) return false;
+    BitmapSource frame;
+    try { frame = WallpaperEyedropper.Snapshot(_gradeLayer); }
+    catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException
+      or System.Runtime.InteropServices.ExternalException or OutOfMemoryException) { return false; }
+
+    var picker = new WallpaperEyedropper(frame, EndPick);
+    _picker = picker;
+    SyncPlayback();
+    _surface.Children.Add(picker);
+    return true;
+
+    void EndPick(Color? selected)
+    {
+      if (_picker is not { } active) return;
+      _picker = null;
+      if (active.IsMouseCaptured) active.ReleaseMouseCapture();
+      _surface.Children.Remove(active);
+      SyncPlayback();
+      finish(selected);
+    }
   }
 
   private bool _square;
@@ -459,6 +500,7 @@ internal sealed class WallpaperMediaView : ElementHost
 
   internal void BeginLoad(string message, BitmapSource? poster)
   {
+    CancelColorPick();
     StopVideo();
     ResetSizeTransition();
     EndDrag();
@@ -492,6 +534,7 @@ internal sealed class WallpaperMediaView : ElementHost
 
   public void ShowStatus(string message, BitmapSource? placeholder = null)
   {
+    CancelColorPick();
     _loadStarted = 0;
     _placeholder.Stretch = WpfMedia.Stretch.Uniform;
     _placeholder.Opacity = .42;
@@ -515,6 +558,7 @@ internal sealed class WallpaperMediaView : ElementHost
 
   public void ShowVideo(string path, TimeSpan? resumePosition = null, Action? fallback = null)
   {
+    CancelColorPick();
     var uri = new Uri(path, UriKind.Absolute);
     if (_loadStarted == 0) ShowStatus("正在加载视频…");
     else StopVideo();
@@ -563,7 +607,7 @@ internal sealed class WallpaperMediaView : ElementHost
           return;
         }
         video.Position = TimeSpan.Zero;
-        if (!_videoPaused) video.Play();
+        if (!_videoPaused && !PickingColor) video.Play();
       }
     };
     video.MediaFailed += (_, _) =>
@@ -596,7 +640,7 @@ internal sealed class WallpaperMediaView : ElementHost
       await Task.Run(() => decoder.Play(path, frame =>
         dispatcher.Invoke(() =>
         {
-          if (token.IsCancellationRequested || _videoPaused) return;
+          if (token.IsCancellationRequested || _videoPaused || PickingColor) return;
           _image.Source = frame;
           _image.Visibility = Wpf.Visibility.Visible;
           if (_mediaSize.IsEmpty) RevealFrame();
@@ -623,15 +667,21 @@ internal sealed class WallpaperMediaView : ElementHost
   public void PauseVideo()
   {
     _videoPaused = true;
-    _systemDecoder?.Pause(true);
-    _video?.Pause();
+    SyncPlayback();
   }
 
   public void ResumeVideo()
   {
     _videoPaused = false;
-    _systemDecoder?.Pause(false);
-    _video?.Play();
+    SyncPlayback();
+  }
+
+  private void SyncPlayback()
+  {
+    bool pause = _videoPaused || PickingColor;
+    _systemDecoder?.Pause(pause);
+    if (pause) _video?.Pause();
+    else _video?.Play();
   }
 
   public static BitmapSource DecodeImage(string path, int maxEdge = 1920)
@@ -658,6 +708,7 @@ internal sealed class WallpaperMediaView : ElementHost
   {
     if (disposing)
     {
+      CancelColorPick();
       DetachWindow();
       StopVideo();
       _image.Source = _placeholder.Source = null;
@@ -861,7 +912,7 @@ internal sealed class WallpaperMediaView : ElementHost
     FramingDragged?.Invoke(next);
   }
 
-  private bool CanDrag() => _editing && HasMedia && _framing.Mode == "cover";
+  private bool CanDrag() => !PickingColor && _editing && HasMedia && _framing.Mode == "cover";
 
   private void UpdateCursor() => _surface.Cursor = CanDrag() ? WpfInput.Cursors.SizeAll : WpfInput.Cursors.Arrow;
 

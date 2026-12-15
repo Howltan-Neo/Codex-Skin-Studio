@@ -2462,8 +2462,16 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] {
 
 /* Portaled menus and dialogs must pair their descriptions with their glass. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  :is([role="menu"], [role="listbox"], [role="menu"] [data-model-picker-view], .codex-dialog[role="dialog"]) {
+  :is([role="menu"], [role="listbox"], [role="menu"] [data-model-picker-view], .codex-dialog[role="dialog"],
+      [data-slot="popover-content"], [data-radix-popper-content-wrapper] [role="dialog"]) {
   --color-codex-description: var(--color-text-secondary, var(--ds-wallpaper-ink));
+}
+
+/* Workspace pickers use Menu.Title inside a popover, without a menu role. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is([data-slot="popover-content"], [data-radix-popper-content-wrapper] [role="dialog"])
+  :is(.text-codex-description, [data-menu-section-label]) {
+  color: var(--ds-auto-muted, var(--ds-wallpaper-ink));
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [role="menu"] {
