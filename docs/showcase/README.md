@@ -1,10 +1,10 @@
 # Codex Skin Studio · 高清图册
 
-[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.2/CodexSkinStudio-Setup-v2.3.2.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.2/SHA256SUMS.txt)
+[项目首页](../../README.md) · [English](README.en.md) · [⬇ Windows 版 EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.3/CodexSkinStudio-Setup-v2.3.3.exe) · [⬇ Mac 版 DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.3/SHA256SUMS.txt)
 
 跟着「日落山谷4K」看一张 Wallpaper Engine 壁纸如何适配 Codex 窗口。[在本机图库选中它](#library) → [查看完整场景、重新取景并对照实机效果](#frame) → [用已有播单轮播](#order)。
 
-图册展示 Windows 版，组件示意图使用示例数据。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.3.2 更新日志](../releases/v2.3.2.md)
+图册展示 Windows 版，组件示意图使用示例数据。安装与使用请看 [Windows 指南](../install-windows.md) 或 [Mac 菜单栏指南](../../macos/README.md)。[2.3.3 更新日志](../releases/v2.3.3.md)
 
 [实时场景](#workspace-230) · [单张壁纸设置](#looks) · [回复表格](#tables) · [窗口效果](#windows) · [图库](#library) · [取景](#frame) · [播单](#order) · [壁纸工作区](#workspace) · [分区玻璃](#regions) · [外观菜单](#appearance) · [启动与恢复](#restart)
 
@@ -52,6 +52,16 @@
 [![使用示例数据的工作区组件图，展示壁纸色板与自定义输入](codex-swatches.png)](codex-swatches.png)
 
 此图为使用示例数据的工作区组件图。
+
+<a id="studio-theme-233"></a>
+
+## Studio 的浅色与深色
+
+下面两行是 Windows 2.3.3 的原生控件在隔离配置下切换主题后的画面，使用示例状态。看右上角的三个窗口按钮和「壁纸库」标题。跟随系统时，Studio 也会在这两种外观之间切换。
+
+[![Studio 从深色切到浅色、从浅色切回深色后的标题栏和壁纸库](studio-theme-233.png)](studio-theme-233.png)
+
+其余图片沿用对应功能的实拍或组件示例。
 
 <a id="library"></a>
 
@@ -171,4 +181,4 @@
 
 **截图说明**　两张壁纸的参数对照和 Studio 外观全窗图来自 Windows 2.0.3 管理器的独立演示播单。分区玻璃、个性化设置特写及示例表格由 2.0.3 组件在隔离的 Chromium 窗口中以两倍像素渲染，使用示例数据。除本页的 2.3.0 组件图外，其他早期界面沿用 2.0.2 的截图，其中 Codex 全窗图来自真实的空白新聊天窗口，风景图使用本地场景的完整静帧。壁纸版权归各自作者，安装包仅附带内置主题。
 
-[下载 Windows 2.3.2](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.2) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)
+[下载 Windows 2.3.3](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.3) · [查看使用限制](../install-windows.md) · [回到项目首页](../../README.md)

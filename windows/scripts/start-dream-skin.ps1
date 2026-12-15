@@ -110,16 +110,28 @@ if ($TaskbarWatcherFor) {
         # shortcut checks, or the shell's taskbar property sweep.
         $enabled = $codex -and !(Test-DreamSkinPaused -StateRoot $root)
         $urgent = $enabled -and $updateLogCursor.Signals -and $updateLogCursor.Signals.HasShow
-        $rotate = $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
+        # Identify a new client before a scheduled package or shortcut check
+        # can block its first SHOW. Still read updater transitions as usual.
+        $attaching = $false
+        if ($enabled -and !$urgent -and $updateLogCursor.Signals) {
+          $launchedPid = $updateLogCursor.Signals.TakeNewProcess()
+          if ($launchedPid) {
+            try {
+              Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex -NewId $launchedPid
+              $attaching = $updateLogCursor.ToastProcess -and $updateLogCursor.ToastProcess.Id -eq $launchedPid
+            } catch { Write-Verbose 'New notification client could not be confirmed.' }
+          }
+        }
+        $rotate = !$urgent -and $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
         if (!$urgent -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead -or
             ($enabled -and $updateLogCursor.Signals -and (Test-DreamSkinNewToastOffer $updateLogCursor)))) {
           $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
-          if ([DateTime]::UtcNow -ge $nextLogRead) {
+          if (!$attaching -and [DateTime]::UtcNow -ge $nextLogRead) {
             Sync-DreamSkinNotificationShortcut -Cache $shortcutCache
             $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
           }
         }
-        if (!$urgent -and [DateTime]::UtcNow -ge $nextUpdateCheck) {
+        if (!$urgent -and !$attaching -and [DateTime]::UtcNow -ge $nextUpdateCheck) {
           $nextUpdateCheck = [DateTime]::UtcNow.AddMinutes(1)
           try {
             $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs @(Get-DreamSkinRegisteredCodexInstalls)
@@ -131,13 +143,6 @@ if ($TaskbarWatcherFor) {
           } catch { Write-Verbose 'Unable to write Codex update status.' }
         }
         if ($enabled) {
-          if (!$urgent -and $updateLogCursor.Signals) {
-            $launchedPid = $updateLogCursor.Signals.TakeNewProcess()
-            if ($launchedPid) {
-              try { Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex -NewId $launchedPid }
-              catch { Write-Verbose 'New notification client could not be confirmed.' }
-            }
-          }
           if ($urgent) {
             [CodexDreamSkin.TaskbarWindow]::ResetToastCandidate()
           } elseif ('CodexDreamSkin.TaskbarWindow' -as [type]) {

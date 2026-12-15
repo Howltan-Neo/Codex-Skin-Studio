@@ -10,8 +10,53 @@ internal static class ThemeSwitchTests
     {
       WindowsFormsSynchronizationContext.AutoInstall = false;
       CheckSelector();
+      CheckThemeTransitions();
     }
     finally { WindowsFormsSynchronizationContext.AutoInstall = autoInstall; }
+  }
+
+  private static void CheckThemeTransitions()
+  {
+    var previous = StudioTheme.Resolve(1);
+    using var window = new Panel { BackColor = previous.Canvas, ForeColor = previous.Ink };
+    var caption = new Panel();
+    var close = new Button { FlatStyle = FlatStyle.Flat };
+    var gallery = new Panel { BackColor = previous.Surface, ForeColor = previous.Ink };
+    var heading = new Label();
+    var summary = new Label { ForeColor = previous.Muted };
+    var apply = new ActionButton(ActionGlyph.Apply);
+    previous.StyleButton(apply, "Apply", primary: true);
+    var custom = new Panel { BackColor = Color.MediumOrchid, ForeColor = Color.Olive };
+    window.Controls.AddRange([caption, gallery]);
+    caption.Controls.Add(close);
+    gallery.Controls.AddRange([heading, summary, apply, custom]);
+
+    void Step(int frame)
+    {
+      var next = StudioTheme.At(frame / 255f);
+      next.Restyle(window, previous, updateNativeMode: false);
+      if (window.ForeColor != next.Ink || caption.ForeColor != next.Ink || close.ForeColor != next.Ink ||
+          heading.ForeColor != next.Ink || summary.ForeColor != next.Muted)
+        throw new InvalidOperationException($"A caption or gallery color was mapped twice at frame {frame}.");
+      if (window.BackColor != next.Canvas || caption.BackColor != next.Canvas ||
+          gallery.BackColor != next.Surface || heading.BackColor != next.Surface ||
+          apply.BackColor != next.Primary || apply.ForeColor != next.OnPrimary ||
+          apply.StudioFocusColor != next.OnPrimary || custom.BackColor != Color.MediumOrchid ||
+          custom.ForeColor != Color.Olive)
+        throw new InvalidOperationException($"A surface, button or custom color changed roles at frame {frame}.");
+      previous = next;
+    }
+
+    // Skipped frames and quick reversals. At 182 -> 95 the new inherited
+    // text color is identical to the previous palette's border.
+    foreach (var step in new[] { 255, 182, 95, 0, 19, 244, 255, 0 }) Step(step);
+    for (int i = 1; i <= 255; i++) Step(i);
+    for (int i = 254; i >= 0; i--) Step(i);
+    window.ForeColor = gallery.ForeColor = Color.Teal;
+    window.BackColor = gallery.BackColor = Color.Beige;
+    if (close.ForeColor != Color.Teal || heading.ForeColor != Color.Teal ||
+        caption.BackColor != Color.Beige || heading.BackColor != Color.Beige)
+      throw new InvalidOperationException("Theme changes must preserve inherited colors.");
   }
 
   private static void CheckSelector()

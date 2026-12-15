@@ -1221,7 +1221,8 @@ function New-DreamSkinUpdaterLogCursor {
     Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HandoffAt = $null; HasMore = $false
     NewOffers = 0; OfferProof = $null; ToastTags = $null; ToastTargets = @{}; ToastInvocation = $null
     OfferedTicks = 0L; ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null
-    LastReturned = $null; MainLog = $null; Signals = $null; ToastProcess = $null; ToastServiceId = 0; ToastServiceCreated = $null }
+    LastReturned = $null; MainLog = $null; Signals = $null; ToastProcess = $null
+    ToastServiceHint = $null; ToastServiceId = 0; ToastServiceCreated = $null }
   Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
   return $cursor
 }
@@ -1511,6 +1512,14 @@ function Invoke-DreamSkinToastSelection {
 # Windows can launch the Store executable with a bare notification argument
 # even though the running, isolated profile already handled that same click.
 # We never replay notification data or take ownership of a regular Codex.
+function Test-DreamSkinToastService {
+  param([object]$Parent, [int]$Session)
+  $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
+  return $Parent -and $Parent.ProcessId -and $Parent.CreationDate -and $Parent.SessionId -eq $Session -and
+    $Parent.ExecutablePath -ieq $service -and
+    $Parent.CommandLine -match ('\A"?' + [regex]::Escape($service) + '"? -k UnistackSvcGroup(?: -p)? -s WpnUserService(?:_[0-9a-f]+)?\z')
+}
+
 function Test-DreamSkinToastLaunch {
   param([object]$Child, [object]$Parent, [string]$Executable, [int]$Session, [int]$ManagedPid)
   if (!$Child -or !$Parent -or !$Executable -or !$Child.ProcessId -or !$Parent.ProcessId -or
@@ -1519,9 +1528,7 @@ function Test-DreamSkinToastLaunch {
       $Child.ParentProcessId -ne $Parent.ProcessId -or !$Parent.CreationDate -or
       !$Child.CreationDate -or $Parent.CreationDate -gt $Child.CreationDate -or
       $Child.ExecutablePath -ine $Executable) { return $false }
-  $service = Join-Path ([Environment]::SystemDirectory) 'svchost.exe'
-  if ($Parent.ExecutablePath -ine $service -or
-      $Parent.CommandLine -notmatch ('\A"?' + [regex]::Escape($service) + '"? -k UnistackSvcGroup(?: -p)? -s WpnUserService(?:_[0-9a-f]+)?\z')) { return $false }
+  if (!(Test-DreamSkinToastService $Parent $Session)) { return $false }
   return $Child.CommandLine -cmatch ('\A"' + [regex]::Escape($Executable) + '" type=click&tag=[0-9]{1,20}\z')
 }
 
@@ -1564,6 +1571,84 @@ function Test-DreamSkinToastEndpoint {
   return $true
 }
 
+function ConvertFrom-DreamSkinToastProcess {
+  param([object]$Row)
+  if (!$Row['ProcessId'] -or !$Row['CreationDate']) { return }
+  # The .NET Framework converter returns local time with Unspecified kind.
+  # Stamp it explicitly before comparing it with a native UTC FILETIME.
+  $created = [System.Management.ManagementDateTimeConverter]::ToDateTime($Row['CreationDate'])
+  if ($created.Kind -eq [DateTimeKind]::Unspecified) { $created = [DateTime]::SpecifyKind($created, [DateTimeKind]::Local) }
+  [pscustomobject]@{
+    Name = $Row['Name']
+    ProcessId = $Row['ProcessId']
+    ParentProcessId = $Row['ParentProcessId']
+    SessionId = $Row['SessionId']
+    CreationDate = $created
+    ExecutablePath = $Row['ExecutablePath']
+    CommandLine = $Row['CommandLine']
+  }
+}
+
+# Reuse the same local provider for the initial session check and the first
+# click. Materialize the small result before releasing every provider handle.
+function Get-DreamSkinToastProcessSnapshot {
+  param([string]$Filter)
+  $fields = 'Name','ProcessId','ParentProcessId','SessionId','CreationDate','ExecutablePath','CommandLine'
+  $query = $results = $null
+  try {
+    $query = [System.Management.ManagementObjectSearcher]::new("SELECT $($fields -join ',') FROM Win32_Process WHERE $Filter")
+    $results = $query.Get()
+    $records = foreach ($row in $results) {
+      try { ConvertFrom-DreamSkinToastProcess $row } finally { $row.Dispose() }
+    }
+    return $records
+  } catch {
+    Get-CimInstance Win32_Process -Filter $Filter -Property $fields -ErrorAction Stop
+  } finally {
+    if ($null -ne $results) { $results.Dispose() }
+    if ($null -ne $query) { $query.Dispose() }
+  }
+}
+
+# A newly created journal already identifies a candidate PID. Bind directly
+# to that local Win32_Process key instead of running two process queries as
+# the window opens. Accessing the first property loads the instance once.
+# The caller must still pin the client and validate the full launch pair.
+function Get-DreamSkinToastProcessRecord {
+  param([int]$ProcessId, [string]$ImageName)
+  if ($ProcessId -le 0 -or !$ImageName) { return }
+  $row = $null
+  try {
+    $row = [System.Management.ManagementObject]::new("Win32_Process.Handle='$ProcessId'")
+    if ($row['ProcessId'] -ne $ProcessId -or $row['Name'] -ine $ImageName) { return }
+    return ConvertFrom-DreamSkinToastProcess $row
+  } catch {
+    # Retain the CIM path for hosts without the management assembly.
+    $fields = 'Name','ProcessId','ParentProcessId','SessionId','CreationDate','ExecutablePath','CommandLine'
+    $record = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -Property $fields -ErrorAction Stop
+    if ($record -and $record.ProcessId -eq $ProcessId -and $record.Name -ieq $ImageName) { return $record }
+  } finally { if ($null -ne $row) { $row.Dispose() } }
+}
+
+function Test-DreamSkinToastServiceIdentity {
+  param([object]$Known)
+  return [CodexDreamSkin.TaskbarWindow]::MatchesProcess(
+    $Known.ProcessId, $Known.SessionId, $Known.ExecutablePath, $Known.CreationDate)
+}
+
+# A service record can save a second provider round-trip, but a PID alone
+# is never a cache key.
+function Get-DreamSkinToastParent {
+  param([hashtable]$Cursor, [int]$ProcessId, [int]$Session)
+  $known = $Cursor.ToastServiceHint
+  if ($known -and $known.ProcessId -eq $ProcessId -and (Test-DreamSkinToastService $known $Session)) {
+    if (Test-DreamSkinToastServiceIdentity $known) { return $known }
+    $Cursor.ToastServiceHint = $null
+  }
+  $parent = Get-DreamSkinToastProcessRecord $ProcessId 'svchost.exe'
+  if (Test-DreamSkinToastService $parent $Session) { $Cursor.ToastServiceHint = $parent; return $parent }
+}
+
 # Cache only a proven, still-live WPN process. No click is inferred from a
 # filename, a PID, a new window, or the fact that a second client is running.
 function Watch-DreamSkinToastProcess {
@@ -1579,13 +1664,17 @@ function Watch-DreamSkinToastProcess {
   if ($exeName -notin @('ChatGPT.exe','Codex.exe')) { return }
   if ($NewId) {
     if ($NewId -le 0 -or $NewId -eq $Browser.Id) { return }
-    $filter = "ProcessId=$NewId AND Name='$exeName'"
+    $candidates = Get-DreamSkinToastProcessRecord $NewId $exeName
   } else {
-    # Once when attaching. Reconnects can inherit a notification client in the tray.
-    $filter = "Name='$exeName'"
+    # Use the existing one-time attach query to also identify this session's
+    # push service. Never poll for it or keep a handle across service restarts.
+    $service = "Name='svchost.exe' AND CommandLine LIKE '% -s WpnUserService%'"
+    $rows = Get-DreamSkinToastProcessSnapshot "SessionId=$([int]$Browser.SessionId) AND (Name='$exeName' OR ($service))"
+    $hosts = @($rows | Where-Object { $_.Name -ieq 'svchost.exe' -and (Test-DreamSkinToastService $_ $Browser.SessionId) })
+    if ($hosts.Count -eq 1) { $Cursor.ToastServiceHint = $hosts[0] }
+    $candidates = $rows | Where-Object { $_.Name -ieq $exeName }
   }
-  $fields = 'ProcessId','ParentProcessId','SessionId','CreationDate','ExecutablePath','CommandLine'
-  foreach ($child in Get-CimInstance Win32_Process -Filter $filter -Property $fields -ErrorAction Stop) {
+  foreach ($child in $candidates) {
     if (!$child.ParentProcessId -or $child.SessionId -ne $Browser.SessionId -or
         $child.ProcessId -eq $Browser.Id -or $child.ExecutablePath -ine $Codex.Executable -or
         $child.CommandLine -cnotmatch '" type=click&tag=[0-9]{1,20}\z') { continue }
@@ -1595,7 +1684,7 @@ function Watch-DreamSkinToastProcess {
       $null = $other.Handle
       if ($other.HasExited -or $other.Path -ine $Codex.Executable -or !$child.CreationDate -or
           [Math]::Abs(($other.StartTime - $child.CreationDate).TotalMilliseconds) -ge 1) { continue }
-      $parent = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $child.ParentProcessId) -Property $fields -ErrorAction Stop
+      $parent = Get-DreamSkinToastParent $Cursor $child.ParentProcessId $Browser.SessionId
       if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id) -or
           $other.HasExited -or $Browser.HasExited) { continue }
       $Cursor.Signals.WatchToast([uint32]$other.Id)
@@ -1660,10 +1749,10 @@ function Resolve-DreamSkinToastWindow {
         $other.Path -ine $Codex.Executable) { return }
     $created = [DateTimeOffset]$other.StartTime
     if (!$pending.Verified -and !$pinned) {
-      $child = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $other.Id) -ErrorAction Stop
+      $child = Get-DreamSkinToastProcessRecord $other.Id ([IO.Path]::GetFileName($Codex.Executable))
       if (!$child -or !$child.ParentProcessId -or $other.HasExited -or !$child.CreationDate -or
           [Math]::Abs(($other.StartTime - $child.CreationDate).TotalMilliseconds) -ge 1) { return }
-      $parent = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $child.ParentProcessId) -ErrorAction Stop
+      $parent = Get-DreamSkinToastParent $Cursor $child.ParentProcessId $Browser.SessionId
       if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id) -or
           $other.HasExited -or $other.MainWindowHandle -ne $pending.Handle) { return }
       # If file creation was missed, keep the same verified process for the
@@ -2207,6 +2296,7 @@ namespace CodexDreamSkin {
       // has actually become foreground. Do not chase focus across user input.
       internal long ShellTicks;
       internal bool AlreadyVisible;
+      internal bool FirstSweep;
       private IntPtr priorFocus;
       private uint inputAtShow;
       private bool requested, restoring, waitingForOffer;
@@ -2299,10 +2389,11 @@ namespace CodexDreamSkin {
           if (ShowWindowAsync(Handle, 0)) redisplays++;
         }
       }
-      internal void Defer(uint managed, bool serviceLaunch = false) {
+      internal void Defer(uint managed, bool serviceLaunch = false, bool uniqueOriginal = false) {
         lock (gate) {
           IntPtr original;
-          if (finished || delayed || AlreadyVisible || !FindPair(managed, ProcessId, Handle, false, out original, WindowsActivation)) return;
+          if (finished || delayed || AlreadyVisible || !FindPair(managed, ProcessId, Handle, false, out original, WindowsActivation || uniqueOriginal)) return;
+          if (uniqueOriginal && !InputUnchanged) return;
           // The app may be busy with an update or a profile handover. Never
           // depend on PowerShell, a successful endpoint probe, or a close to undo this.
           waitingForOffer = serviceLaunch;
@@ -2387,6 +2478,12 @@ namespace CodexDreamSkin {
         return created;
       } finally { CloseHandle(handle); }
     }
+    public static bool MatchesProcess(uint pid, uint session, string path, DateTime expected) {
+      if (pid == 0 || String.IsNullOrEmpty(path)) return false;
+      long current = LiveCreation(pid, session, path);
+      // WMI rounds creation time to microseconds. The live handle is in 100ns.
+      return current != 0 && Math.Abs(current - expected.ToFileTimeUtc()) < 10;
+    }
     // A second Electron invocation can exit within a few milliseconds of
     // forwarding a toast to the existing tray process. Capture the same live
     // parent/child proof before journal I/O. This never authorizes navigation.
@@ -2451,6 +2548,7 @@ namespace CodexDreamSkin {
       } finally { if (data != IntPtr.Zero) Marshal.FreeHGlobal(data); }
     }
 
+    private const int ColdLaunchMs = 2200;
     private static long Activation(System.Diagnostics.Process client, uint parent,
         DateTime serviceCreated, DateTimeOffset shown) {
       if (parent == 0 || client == null || client.HasExited) return 0;
@@ -2461,7 +2559,7 @@ namespace CodexDreamSkin {
       long now = shown.UtcDateTime.ToFileTimeUtc();
       long born = client.StartTime.ToFileTimeUtc();
       // Cold launch: the exact type=click command has already been checked.
-      if (born <= now && now - born < 2200L * TimeSpan.TicksPerMillisecond) return born;
+      if (born <= now && now - born < ColdLaunchMs * TimeSpan.TicksPerMillisecond) return born;
       // Warm launch: a notification client can survive in the tray. The
       // original command line alone never authorizes a later presentation delay.
       string path = client.MainModule.FileName, name = System.IO.Path.GetFileName(path);
@@ -2585,7 +2683,13 @@ namespace CodexDreamSkin {
       private IntPtr focusHook, showHook, resumeHook;
       private uint toast;
       private bool wake, entered, wasActive;
-      private int newPid, rotated;
+      private int rotated;
+      private sealed class Discovery {
+        internal int Pid;
+        internal uint Input;
+        internal DateTimeOffset At;
+      }
+      private Discovery nextDiscovery, discovery;
 
       private System.Diagnostics.Process managedProcess, hostProcess, clientProcess;
       private string stateRoot;
@@ -2713,7 +2817,7 @@ namespace CodexDreamSkin {
       public NotificationShow CaptureSweep(uint pid, IntPtr hwnd, DateTimeOffset at) {
         if (pid == 0 || pid == browser || hwnd == IntPtr.Zero ||
             NewToastCandidate != pid || NewToastHandle != hwnd) return null;
-        return observed = new NotificationShow(pid, hwnd, at);
+        return observed = new NotificationShow(pid, hwnd, at) { FirstSweep = true };
       }
 
       private bool Armed() {
@@ -2743,11 +2847,37 @@ namespace CodexDreamSkin {
         } catch (Exception) { preparedHandle = IntPtr.Zero; }
       }
 
+      // The client can present between journal creation and hook installation.
+      // A sweep alone is never enough. Require the same fresh, fully verified
+      // type=click launch as SHOW, an earlier offer and unchanged input from
+      // discovery. This permits only a reversible hold, never a focus change.
+      private void HoldMissedShow(NotificationShow item) {
+        if (!item.FirstSweep) return;
+        item.FirstSweep = false;
+        var hint = discovery;
+        if (hint == null || hint.Pid != toast || item.WindowsActivation ||
+            hint.Input == 0 || hint.Input != InputStamp() || !item.InputUnchanged) return;
+        discovery = null;
+        var now = DateTimeOffset.UtcNow;
+        var born = new DateTimeOffset(clientProcess.StartTime);
+        long stamp = born.UtcDateTime.ToFileTimeUtc();
+        // The normal taskbar sweep can win the race even after the hook was
+        // installed. Apply the same cold-launch bound on either path.
+        if (born > hint.At || hint.At > item.Shown || item.Shown > now ||
+            (now - item.Shown).TotalMilliseconds > 90 || (now - born).TotalMilliseconds >= ColdLaunchMs ||
+            stamp <= lastActivation ||
+            offered > born.UtcTicks || born.UtcTicks - offered > TimeSpan.TicksPerHour ||
+            Activation(clientProcess, serviceId, serviceCreated, item.Shown) != stamp) return;
+        lastActivation = stamp;
+        item.Defer(browser, true, true);
+      }
+
       public void RefreshActivation(NotificationShow item, long lastOffer) {
         try {
           if (!ArmedFor(item)) return;
           offered = Math.Max(offered, lastOffer);
           if (offered <= baseline) return;
+          HoldMissedShow(item);
           item.NoteOffer(offered);
           if (!item.CanReadShell()) return;
           long shell = ReadShell(item.Shown);
@@ -2853,12 +2983,18 @@ namespace CodexDreamSkin {
         // A rotated main journal (including the midnight change) requires a
         // fresh, path-checked cursor, not a new notification process lookup.
         if ((uint)pid == browser) System.Threading.Interlocked.Exchange(ref rotated, 1);
-        else System.Threading.Interlocked.Exchange(ref newPid, pid);
+        else System.Threading.Interlocked.Exchange(ref nextDiscovery,
+          new Discovery { Pid = pid, Input = InputStamp(), At = DateTimeOffset.UtcNow });
         try { launched.Set(); } catch (ObjectDisposedException) {}
       }
 
       public bool TakeRotation() { return System.Threading.Interlocked.Exchange(ref rotated, 0) != 0; }
-      public int TakeNewProcess() { return System.Threading.Interlocked.Exchange(ref newPid, 0); }
+      public int TakeNewProcess() {
+        var hint = System.Threading.Interlocked.Exchange(ref nextDiscovery, null);
+        if (hint == null) return 0;
+        discovery = hint;
+        return hint.Pid;
+      }
 
       public void WatchToast(uint pid) {
         if (toast == pid && showHook != IntPtr.Zero) return;
