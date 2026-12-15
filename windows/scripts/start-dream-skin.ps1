@@ -111,7 +111,8 @@ if ($TaskbarWatcherFor) {
         $enabled = $codex -and !(Test-DreamSkinPaused -StateRoot $root)
         $urgent = $enabled -and $updateLogCursor.Signals -and $updateLogCursor.Signals.HasShow
         $rotate = $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
-        if (!$urgent -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead)) {
+        if (!$urgent -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead -or
+            ($enabled -and $updateLogCursor.Signals -and (Test-DreamSkinNewToastOffer $updateLogCursor)))) {
           $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
           if ([DateTime]::UtcNow -ge $nextLogRead) {
             Sync-DreamSkinNotificationShortcut -Cache $shortcutCache
@@ -192,7 +193,11 @@ if ($TaskbarWatcherFor) {
         $waitMs = 750
         if ($updateLogCursor.PendingWindow) {
           $age = ([DateTimeOffset]::UtcNow - $updateLogCursor.PendingWindow.At).TotalMilliseconds
-          if ($age -lt 120) { $waitMs = 12 } elseif ($age -lt 500) { $waitMs = 80 }
+          $notice = $updateLogCursor.PendingWindow.Notice
+          if ($age -lt 120) { $waitMs = 12 }
+          elseif ($notice -and ($notice.CanReturn -or ($updateLogCursor.OfferedTicks -and $notice.AwaitingShell))) {
+            $waitMs = if ($notice.CanReturn) { 16 } else { 65 }
+          } elseif ($age -lt 500) { $waitMs = 80 }
         }
         if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
         elseif ($updateLogCursor.Signals) { $updateLogCursor.Signals.Wait($waitMs) }
