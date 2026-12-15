@@ -790,6 +790,18 @@ export async function mountControls(session, source, preferences) {
     syncPresentation();
     const view = create({
       ...placement,
+      // The sampler reads only this renderer's wallpaper, inside the page.
+      // Never transfer the live scene canvas used for transitions, or pass
+      // image bytes through the Studio action channel.
+      getWallpaper() {
+        const renderer = window.${rendererKey};
+        if (!renderer || renderer !== lastRenderer || !renderer.installToken) return null;
+        const scene = document.getElementById("codex-skin-studio-scene");
+        const video = document.getElementById("codex-dream-skin-media");
+        const layer = scene instanceof HTMLCanvasElement && !scene.hidden && scene.hasAttribute("data-ready") ? scene :
+          video instanceof HTMLVideoElement && video.readyState >= 2 ? video : null;
+        return { token: renderer.installToken, layer, art: renderer.posterArtUrl || renderer.artUrl };
+      },
       getState: () => ({
         ...selected,
         swatches: window.${rendererKey}?.analysis?.swatches,

@@ -40,6 +40,7 @@ internal sealed partial class MainForm : Form
   private bool _pictureSelected;
   private bool _hasCropDraft;
   private readonly StudioSwatches _swatches = new();
+  private readonly ActionButton _pickColor = new(ActionGlyph.Eyedropper);
 
   private readonly StudioTextField _searchBox = new();
   private readonly Label _librarySummary = new();
@@ -190,6 +191,7 @@ internal sealed partial class MainForm : Form
     Deactivate += (_, _) =>
     {
       if (_disposed) return;
+      _preview.CancelColorPick();
       CompareOriginal(false);
       _statusTimer.Interval = 18000;
       _usageTimer.Interval = 12000;
@@ -333,6 +335,11 @@ internal sealed partial class MainForm : Form
 
   protected override bool ProcessCmdKey(ref Message message, Keys keyData)
   {
+    if (_preview.PickingColor)
+    {
+      if (_preview.HandlePickKey(keyData)) return true;
+      if (keyData is not (Keys.ShiftKey | Keys.Shift)) _preview.CancelColorPick();
+    }
     if (Control.FromHandle(message.HWnd) is TextBox { Parent: StudioReadout })
       return base.ProcessCmdKey(ref message, keyData);
     if (keyData == Keys.Escape && _editingCrop && !_busy && !_cropMode.DroppedDown)
@@ -990,10 +997,27 @@ internal sealed partial class MainForm : Form
     _selectionTitle.TextChanged += (_, _) => _toolTip.SetToolTip(_selectionTitle, _selectionTitle.Text);
 
     var metadata = new Panel { Dock = DockStyle.Top, BackColor = Surface, Height = 24 };
+    ConfigureButton(_pickColor, "从壁纸取色", false);
+    _pickColor.AccessibleName = "吸色笔 · 从壁纸取主题色";
+    _pickColor.StudioIconOnly = true;
+    _pickColor.BackColor = SurfaceRaised;
+    _pickColor.ForeColor = Accent;
+    _pickColor.Width = 29;
+    _pickColor.Dock = DockStyle.Right;
+    _pickColor.Visible = false;
+    _toolTip.SetToolTip(_pickColor, "吸色笔 · 从壁纸中选取 Codex 主题色");
+    _pickColor.Click += (_, _) => ToggleColorPick();
+    _pickColor.Leave += (_, _) =>
+    {
+      if (_preview.PickingColor && !_disposed) BeginInvoke((Action)(() =>
+      {
+        if (!_disposed && !_preview.ContainsFocus && !_pickColor.Focused) _preview.CancelColorPick();
+      }));
+    };
     _swatches.Dock = DockStyle.Right;
-    _swatches.Width = 103;
+    _swatches.Width = 105;
     _selectionMeta.Dock = DockStyle.Fill;
-    metadata.Controls.AddRange([_selectionMeta, _swatches]);
+    metadata.Controls.AddRange([_selectionMeta, _pickColor, _swatches]);
     _selectionMeta.Height = 24;
     _selectionMeta.ForeColor = TextMuted;
     _selectionMeta.AutoEllipsis = true;
@@ -1686,6 +1710,7 @@ internal sealed partial class MainForm : Form
 
   private void CancelSelectionPreview()
   {
+    _preview.CancelColorPick();
     ParkFraming();
     _showOutput = false;
     CompareOriginal(false);

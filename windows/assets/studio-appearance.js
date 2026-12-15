@@ -151,7 +151,7 @@
     };
   }
 
-  function createStudioAppearance({ anchor, before = null, inMenubar = false, getState, onAction, onPreview, onWorkspace, onCovers, onHint, subscribe }) {
+  function createStudioAppearance({ anchor, before = null, inMenubar = false, getState, getWallpaper, onAction, onPreview, onWorkspace, onCovers, onHint, subscribe }) {
     if (!anchor || typeof anchor.appendChild !== "function" || !anchor.ownerDocument) {
       throw new TypeError("A host-provided anchor element is required");
     }
@@ -284,19 +284,17 @@
       .setting:focus-within { background: var(--field); }
       .setting-caption { display: inline-flex; gap: .3em; min-width: 0; align-items: center; }
       .setting-caption label { min-width: 0; overflow-wrap: anywhere; }
-      .setting.look-color { display: flex; align-items: center; gap: .45em .7em; flex-wrap: wrap; }
+      .setting.look-color { container: picker / inline-size; display: flex; align-items: center; gap: .5em .55em; flex-wrap: wrap; }
       .look-color > span:first-child { margin-inline-end: auto; }
       .look-color [aria-disabled=true] { opacity: .5; cursor: default; }
       .look-color .hex-edit .item { margin: 0; min-height: 0; }
-      .look-color .hex-edit .item:last-child { width: 1.9em; padding: .2em; }
-      .surface:not([data-studio-docked]) .look-swatches {
-        order: 1; flex-basis: 100%; justify-content: space-evenly;
-      }
-      @container workspace (max-width: 34em) {
-        .look-color:has(.hex-edit:not([hidden])) .look-swatches { order: 1; flex-basis: 100%; justify-content: space-evenly; }
-      }
-      @container workspace (max-width: 31em) {
+      .look-color .hex-edit .item:last-child { width: 2.1em; padding: .2em; }
+      @container picker (max-width: 29em) {
         .look-swatches { order: 1; flex-basis: 100%; justify-content: space-evenly; }
+      }
+      @container picker (max-width: 17em) {
+        .look-color > span:first-child { font-size: .9em; }
+        .look-color .sample { min-width: 0; padding-inline: .4em; }
       }
       .look-swatches { display: flex; gap: .14em; flex-wrap: wrap; }
       .look-swatch { position: relative; width: 2em; height: 2.2em; border-radius: .5em; }
@@ -309,17 +307,48 @@
       .look-swatch[aria-pressed=true]::after { content: ""; position: absolute;
         left: 41%; top: 30%; width: .29em; height: .58em; transform: rotate(45deg);
         border: solid var(--tick); border-width: 0 2px 2px 0; }
-      .look-color .hex-edit { display: flex; gap: .25em; align-items: center; }
+      .look-color .hex-edit {
+        order: 2; flex: 0 0 100%; display: grid; min-width: 0; align-items: center; gap: .55em .38em;
+        grid-template-columns: minmax(0, 1fr) auto auto auto;
+        padding: .54em; background: var(--field); border-radius: .8em;
+      }
+      .pick-stage { position: relative; justify-self: center; grid-column: 1 / -1;
+        width: min(100%, calc(min(19em, 32vh) * var(--art-ratio))); }
+      .pick-frame { display: block; width: 100%; height: auto; border-radius: .55em; cursor: crosshair;
+        touch-action: none; background: #10131a; }
+      .pick-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .pick-frame:focus:not(:focus-visible) { outline: none; }
+      .pick-probe, .pick-lens { position: absolute; pointer-events: none; inset: 0 auto auto 0; }
+      .pick-probe { width: 12px; height: 12px; margin: -6px; border: 1.5px solid #fff; border-radius: 50%;
+        box-shadow: 0 0 0 1px #000b, inset 0 0 0 1px #000a; }
+      .pick-lens { display: flex; align-items: center; border-radius: 30px; height: 50px;
+        width: 136px; padding: 4px; gap: 7px; background: #161a24f2; color: #fff;
+        border: 1px solid #ffffff70; box-shadow: 0 3px 12px #0002; font: 13px/1 Consolas, monospace; }
+      .pick-lens canvas { width: 40px; height: 40px; border-radius: 50%; image-rendering: pixelated;
+        outline: 1px solid #ffffff70; background: #161a24; }
+      .pick-lens::after { content:""; position: absolute; width: 5px; height: 5px; left: 21.5px; top: 21.5px;
+        border: 1px solid #fff; box-shadow: 0 0 0 1px #000c; }
+      .pick-lens[data-small] { width: 90px; height: 28px; justify-content: center; }
+      .pick-lens[data-small] canvas, .pick-lens[data-small]::after { display: none; }
+      .pick-code { display: flex; gap: 6px; align-items: center; }
+      .pick-code::before, .sample[data-color]::before { content: ""; flex: none; width: .96em; height: .96em;
+        border-radius: 50%; background: var(--sample); box-shadow: inset 0 0 0 1px #8887; }
+      .pick-hint { color: var(--muted); font-size: .88em; line-height: 1.35; overflow-wrap: anywhere; }
       .look-color .hex-edit input { width: 7.4em; text-align: center; font-size: .93em; }
+      @container picker (max-width: 26em) {
+        .pick-hint { grid-column: 1 / -1; text-align: center; }
+        .look-color .hex-edit { grid-template-columns: minmax(0,1fr) auto auto; }
+        .look-color .hex-edit input { width: 100%; min-width: 0; }
+      }
       .look-color .hex-edit input[aria-invalid=true] { border-color: var(--error, #d44); }
       .look-color .hex-edit button { color: var(--accent); padding: .4em; border-radius: .45em; }
       .look-color .hex-edit button:hover { background: var(--wash); }
-      .look-color .sample { display: inline-flex; align-items: center; gap: .45em; border-radius: .5em;
-        padding: .5em .55em; background: var(--field); min-width: 7.3em; justify-content: center;
-        font-size: .92em; color: var(--muted); font-variant-numeric: tabular-nums; }
-      .look-color .sample::before { content: ""; width: 1em; height: 1em; border-radius: 50%;
-        background: var(--sample); box-shadow: inset 0 0 0 1px var(--line); }
-      .look-color .sample:hover { background: var(--wash); color: var(--accent); }
+      .look-color .sample { display: inline-flex; align-items: center; gap: .4em; border-radius: .5em;
+        padding: .5em .55em; min-width: min(7.2em, 35cqi); justify-content: center;
+        font-size: .92em; white-space: nowrap; font-variant-numeric: tabular-nums;
+        color: var(--accent); background: var(--wash); transition: background-color .12s; }
+      .look-color .sample:hover, .look-color .sample[aria-expanded=true] { background: var(--hover); }
+      .look-color .sample svg { width: 1.25em; height: 1.25em; }
       .surface .look-color .item { padding: .35em .55em;
         background: var(--field); color: var(--accent); font-size: .9em; white-space: nowrap; }
       .look-color[hidden] { display: none; }
@@ -699,12 +728,6 @@
         .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 2; grid-row: 1; }
         .studio-controls-group[data-wide] .setting .value { grid-column: 3; justify-self: end; }
       }
-      @container workspace (min-width: 46em) {
-        #studio-page-look { display: grid; align-items: start; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .9em; }
-        .studio-controls-group[data-wide] .setting:has([type=range]) { grid-template-columns: minmax(0,1fr) auto; gap: .15em; }
-        .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 1 / -1; grid-row: 2; }
-        .studio-controls-group[data-wide] .setting .value { grid-column: 2; }
-      }
       @container workspace (max-width: 30em) {
         .dock-content { padding-inline: .84em; }
         .studio-bar { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: .42em; padding: .65em; }
@@ -888,6 +911,7 @@
       scene: "M5 3.5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2v-10q0-2 2-2ZM7 13l3.4-3.6 2.5 2.4 4.2-4.3M12 17.5V21m-4.5 0h9",
       video: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM10 8l6 4-6 4z",
       palette: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+      dropper: "m14 5 2.2-2.2a3.5 3.5 0 0 1 5 5L17 12m-7-5 7 7m-5.5-5.5L4 16l-.3 2.5L2.5 21.6 5.6 20.4 8 20l7.5-7.5M12 9l4-4",
       crop: "M6 3v13q0 2 2 2h13M3 6h13q2 0 2 2v13",
       sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.3 1.3m11.4 11.4L19 19M5 19l1.3-1.3M17.7 6.3 19 5",
     };
@@ -1248,35 +1272,235 @@
       chip.hidden = true;
       return chip;
     });
-    const colorChip = button(colorRow, "自定义", () => {
-      editingColor = state.wallpaperIdentity;
-      colorChip.hidden = true;
+    const colorChip = button(colorRow, "取色", () => {
+      if (editingColor) { closeHex(); return; }
+      const source = getWallpaper?.();
+      const session = { identity: state.wallpaperIdentity, token: source?.token };
+      editingColor = session;
+      colorChip.setAttribute("aria-expanded", "true");
       hexEdit.hidden = false;
-      hexInput.value = hexPattern.test(colorChip.textContent) ? colorChip.textContent : "";
+      hexInput.value = colorChip.getAttribute("data-color") ?? "";
       hexInput.setAttribute("aria-invalid", "false");
-      hexInput.focus();
-      hexInput.select();
-    });
+      pickHint.textContent = "正在读取壁纸…";
+      void openFrame(session, source);
+    }, "dropper");
     colorChip.className = "sample";
-    colorChip.title = "自定义主题色 · 输入六位十六进制色值";
+    colorChip.setAttribute("aria-expanded", "false");
     const hexEdit = document.createElement("div");
     hexEdit.className = "hex-edit";
     hexEdit.hidden = true;
     colorRow.appendChild(hexEdit);
-    const hexInput = document.createElement("input");
+    function pickerPart(container, tag, name) {
+      const part = document.createElement(tag);
+      part.className = name;
+      return container.appendChild(part);
+    }
+    const stage = pickerPart(hexEdit, "div", "pick-stage");
+    stage.hidden = true;
+    const frame = pickerPart(stage, "canvas", "pick-frame");
+    frame.width = frame.height = 0;
+    frame.tabIndex = 0;
+    frame.setAttribute("role", "button");
+    frame.setAttribute("aria-label", "点击壁纸取色，方向键微调，回车确认，Esc 取消");
+    const probe = pickerPart(stage, "span", "pick-probe");
+    const lens = pickerPart(stage, "div", "pick-lens");
+    lens.setAttribute("aria-hidden", "true");
+    const magnifier = pickerPart(lens, "canvas", "");
+    magnifier.width = magnifier.height = 9;
+    const code = pickerPart(lens, "span", "pick-code");
+    const pickHint = pickerPart(hexEdit, "span", "pick-hint");
+    const hexInput = pickerPart(hexEdit, "input", "");
     hexInput.type = "text";
     hexInput.autocomplete = "off";
     hexInput.spellcheck = false;
     hexInput.placeholder = "#RRGGBB";
     hexInput.setAttribute("aria-label", "自定义主题色，输入六位十六进制色值");
-    hexEdit.appendChild(hexInput);
+    let sampleFrame = 0;
     function closeHex() {
+      const session = editingColor;
+      if (!session) return;
       editingColor = null;
-      hexEdit.hidden = true;
-      colorChip.hidden = false;
+      if (sampleFrame) ownerWindow.cancelAnimationFrame(sampleFrame);
+      sampleFrame = 0;
+      session.image?.removeAttribute("src");
+      if (session.pointer != null && frame.hasPointerCapture(session.pointer)) frame.releasePointerCapture(session.pointer);
+      frame.width = frame.height = 0;
+      stage.hidden = hexEdit.hidden = probe.hidden = lens.hidden = true;
+      colorChip.setAttribute("aria-expanded", "false");
     }
+    function currentPick(session) {
+      return session && session === editingColor && !destroyed &&
+        session.identity === state.wallpaperIdentity && session.token === getWallpaper?.()?.token;
+    }
+
+    // Read a bounded copy once. A video or offscreen scene keeps playing in
+    // Codex while the user aims at this stable frame. No desktop capture.
+    async function openFrame(session, source) {
+      function draw(image) {
+        const w = image.videoWidth || image.naturalWidth || image.width;
+        const h = image.videoHeight || image.naturalHeight || image.height;
+        if (!(w && h)) return false;
+        const scale = Math.min(1, 1280 / w, 864 / h, Math.sqrt(1048576 / (w * h)));
+        frame.width = Math.max(1, Math.round(w * scale));
+        frame.height = Math.max(1, Math.round(h * scale));
+        const ctx = frame.getContext("2d", { willReadFrequently: true });
+        const { brightness = 100, contrast = 100, saturation = 100, dim = 0, blur = 0, flip = 0 } = state.effects ?? {};
+        if (brightness !== 100 || contrast !== 100 || saturation !== 100 || dim || blur) {
+          ctx.filter = "brightness(" + brightness / 100 * (1 - dim / 100) + ") contrast(" + contrast +
+            "%) saturate(" + saturation + "%) blur(" + blur + "px)";
+        }
+        if (flip) ctx.setTransform(-1, 0, 0, 1, frame.width, 0);
+        ctx.drawImage(image, 0, 0, frame.width, frame.height);
+        // Verify readback before showing the canvas. Cross-origin streams and
+        // a scene without its first frame can still have valid dimensions.
+        const alpha = ctx.getImageData(frame.width >> 1, frame.height >> 1, 1, 1).data[3];
+        if (!alpha && image.localName === "canvas") {
+          // Do not reject a transparent center in an otherwise visible scene.
+          const pixels = ctx.getImageData(0, 0, frame.width, frame.height).data;
+          let i = 3;
+          while (i < pixels.length && !pixels[i]) i += 4;
+          if (i >= pixels.length) return false;
+        }
+        session.ctx = ctx;
+        return true;
+      }
+      let ready = false;
+      if (source?.layer) {
+        try { ready = draw(source.layer); } catch { /* Try this wallpaper's own still below. */ }
+      }
+      if (!ready && /^(blob:|data:image\/jpeg;base64,)/.test(source?.art)) {
+        const image = session.image = new ownerWindow.Image();
+        try {
+          image.src = source.art;
+          await image.decode();
+          if (!currentPick(session)) { if (editingColor === session) closeHex(); return; }
+          ready = draw(image);
+        } catch { /* Manual entry remains available if the still is unreadable. */ }
+        finally { session.image = null; }
+      }
+      if (!currentPick(session)) {
+        if (editingColor === session) closeHex();
+        return;
+      }
+      if (ready) {
+        stage.style.setProperty("--art-ratio", String(frame.width / frame.height));
+        stage.hidden = false;
+        lens.hidden = probe.hidden = true;
+        pickHint.textContent = "点选画面取色，或输入色值";
+        if (root.activeElement !== hexInput) frame.focus({ preventScroll: true });
+      } else {
+        frame.width = frame.height = 0;
+        pickHint.textContent = "画面暂不可用，请输入色值";
+        hexInput.focus({ preventScroll: true });
+        hexInput.select();
+      }
+      scheduleSurfacePosition();
+      hexEdit.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+
+    function sampleAt(session, x, y, commit) {
+      if (!session?.ctx || session !== editingColor) return;
+      if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) {
+        session.point = null;
+        probe.hidden = lens.hidden = true;
+        return;
+      }
+      const region = session.ctx.getImageData(x - 4, y - 4, 9, 9);
+      const i = 4 * 40;
+      if (!region.data[i + 3]) {
+        session.point = null;
+        probe.hidden = lens.hidden = true;
+        return;
+      }
+      const rgb = (region.data[i] << 16) | (region.data[i + 1] << 8) | region.data[i + 2];
+      const hex = "#" + rgb.toString(16).padStart(6, "0").toUpperCase();
+      session.point = { x, y };
+      if (commit) {
+        if (!currentPick(session)) return closeHex();
+        chooseAccent(hex);
+        colorChip.focus({ preventScroll: true });
+        return;
+      }
+      const w = frame.clientWidth, h = frame.clientHeight;
+      const px = (x + .5) * w / frame.width, py = (y + .5) * h / frame.height;
+      probe.style.transform = "translate(" + px + "px," + py + "px)";
+      probe.hidden = false;
+      // A compact readout leaves the target clear even in a narrow dock.
+      const small = w < 136 || h < 124;
+      const width = small ? 90 : 136, height = small ? 28 : 50;
+      let left = Math.max(0, Math.min(w - width, px - width / 2));
+      let top = py >= height + 12 ? py - height - 12 : py + 12;
+      if (top + height > h) {
+        top = Math.max(0, Math.min(py - height / 2, h - height));
+        left = px >= width + 12 ? px - width - 12 : px + 12;
+      }
+      lens.hidden = left + width > w || top + height > h;
+      if (!lens.hidden) {
+        lens.toggleAttribute("data-small", small);
+        if (!small) magnifier.getContext("2d").putImageData(region, 0, 0);
+        code.textContent = hex;
+        code.style.setProperty("--sample", hex);
+        lens.style.transform = "translate(" + left + "px," + top + "px)";
+      }
+    }
+    function samplePointer(event, commit) {
+      const box = frame.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      sampleAt(editingColor, Math.floor((event.clientX - box.left) * frame.width / box.width),
+        Math.floor((event.clientY - box.top) * frame.height / box.height), commit);
+    }
+    frame.addEventListener("pointermove", event => {
+      const session = editingColor;
+      if (!session || (session.pointer != null && event.pointerId !== session.pointer)) return;
+      session.move = event;
+      if (!sampleFrame) sampleFrame = ownerWindow.requestAnimationFrame(() => {
+        sampleFrame = 0;
+        if (session === editingColor && session.move) samplePointer(session.move, false);
+      });
+    });
+    frame.addEventListener("pointerdown", event => {
+      if (event.button || !editingColor || !event.isPrimary) return;
+      event.preventDefault();
+      frame.focus({ preventScroll: true });
+      editingColor.move = null;
+      editingColor.pointer = event.pointerId;
+      frame.setPointerCapture(event.pointerId);
+      samplePointer(event, false);
+    });
+    frame.addEventListener("pointerup", event => {
+      if (editingColor?.pointer !== event.pointerId || event.button) return;
+      editingColor.pointer = null;
+      editingColor.move = null;
+      samplePointer(event, true);
+    });
+    frame.addEventListener("lostpointercapture", event => {
+      if (editingColor?.pointer === event.pointerId) closeHex();
+    });
+    frame.addEventListener("pointerleave", () => {
+      if (editingColor) {
+        editingColor.move = null;
+        editingColor.point = null;
+      }
+      probe.hidden = lens.hidden = true;
+    });
+    frame.addEventListener("contextmenu", event => { event.preventDefault(); closeHex(); colorChip.focus({ preventScroll: true }); });
+    frame.addEventListener("keydown", event => {
+      const session = editingColor;
+      if (!session?.ctx || !["Enter", " ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      session.move = null;
+      let { x, y } = session.point ?? { x: frame.width >> 1, y: frame.height >> 1 };
+      const step = event.shiftKey ? 10 : 1;
+      if (event.key === "ArrowLeft") x -= step;
+      if (event.key === "ArrowRight") x += step;
+      if (event.key === "ArrowUp") y -= step;
+      if (event.key === "ArrowDown") y += step;
+      sampleAt(session, Math.max(0, Math.min(frame.width - 1, x)), Math.max(0, Math.min(frame.height - 1, y)),
+        session.point && (event.key === "Enter" || event.key === " "));
+    });
     function commitHex() {
-      if (!editingColor || editingColor !== state.wallpaperIdentity) return closeHex();
+      if (!currentPick(editingColor)) return closeHex();
       const hex = "#" + hexInput.value.trim().replace(/^#/, "").toUpperCase();
       if (!hexPattern.test(hex)) {
         hexInput.setAttribute("aria-invalid", "true");
@@ -2685,6 +2909,7 @@
       }
       function setTab(key) {
         if (activeTab === key) return;
+        closeHex();
         const showGallery = key === "library" || key === "favorites";
         if (!gallery.hidden && activeTab) {
           galleryViews.set(activeTab, { query: search.value, type: type.value, rating: rating.value,
@@ -3022,8 +3247,8 @@
 
     let floatingWorkspace = false;
     function setView(view) {
-      if (view === "closed") closeHex();
-      else refreshColor();
+      closeHex();
+      if (view !== "closed") refreshColor();
       if (livePreviews.size) {
         for (const control of panel.querySelectorAll?.('input[type="range"]') ?? []) control.editing = false;
         livePreviews.clear();
@@ -3070,7 +3295,7 @@
 
     function paintAccent(actions) {
       colorRow.hidden = !actions.includes("accent-color") || !state.wallpaperIdentity;
-      if (editingColor && (colorRow.hidden || state.wallpaperIdentity !== editingColor)) closeHex();
+      if (editingColor && (colorRow.hidden || !currentPick(editingColor))) closeHex();
       if (colorRow.hidden) return;
       const pending = pendingSettings.get("accent-color")?.value;
       const mode = pendingSettings.get("palette-mode")?.value ?? state.paletteMode;
@@ -3094,10 +3319,14 @@
         chip.title = hex + (picked ? " · 再次点击恢复自动配色" : " · 设为此壁纸的主题色");
         chip.setAttribute("aria-label", chip.title);
       });
-      const label = selected ?? "自定义";
-      if (colorChip.textContent !== label) colorChip.textContent = label;
-      colorChip.style.setProperty("--sample", selected ?? "conic-gradient(#fa8b88,#efce67,#67bf99,#7496f0,#bd83d9,#fa8b88)");
-      colorChip.setAttribute("aria-label", selected ? "编辑主题色 " + selected : "自定义主题色");
+      const label = selected ?? "取色";
+      decorate(colorChip, label, "dropper");
+      if (selected) {
+        colorChip.setAttribute("data-color", selected);
+        colorChip.style.setProperty("--sample", selected);
+      } else colorChip.removeAttribute("data-color");
+      colorChip.title = "从壁纸取色或输入色值" + (selected ? " · 当前主题色 " + selected : "");
+      colorChip.setAttribute("aria-label", colorChip.title);
       resetAccent.setAttribute("aria-disabled", String(!selected));
       resetAccent.tabIndex = selected ? 0 : -1;
     }
@@ -3218,6 +3447,12 @@
     function onKeyDown(event) {
       if (event.key === "Escape" && (!menu.hidden || !panel.hidden)) {
         event.stopPropagation();
+        if (editingColor) {
+          event.preventDefault();
+          closeHex();
+          colorChip.focus({ preventScroll: true });
+          return;
+        }
         const origin = dockMode && dockTrigger ? dockTrigger : trigger;
         setView("closed");
         origin?.focus();
@@ -3257,6 +3492,7 @@
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        closeHex();
         writes.clear();
         pendingSettings.clear();
         livePreviews.clear();

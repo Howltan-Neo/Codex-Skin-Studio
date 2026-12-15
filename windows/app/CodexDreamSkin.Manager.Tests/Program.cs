@@ -213,6 +213,7 @@ finally
 CoverTests.Run(CreateDirectoryLink);
 LayoutTests.Run();
 ThemeSwitchTests.Run();
+WallpaperEyedropperTests.Run();
 SceneStreamResolutionTests.Run();
 CheckWebmPreview();
 ScenePreviewTests.Run();

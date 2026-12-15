@@ -56,14 +56,18 @@ internal sealed class StudioSwatches : Control
 
   private void UpdateColors()
   {
-    _colors = _sampled;
-    if (_accent is Color selected && !_colors.Any(c => SameRgb(c, selected)))
-    {
-      if (_colors.Length >= 5) _colors = [.. _sampled.AsSpan(0, 4), selected];
-      else _colors = [.. _colors, selected];
-    }
+    _colors = Palette(_sampled, _accent);
+    Width = LogicalToDeviceUnits(Math.Max(1, _colors.Length) * 21);
     _focus = Math.Clamp(_focus, 0, Math.Max(0, _colors.Length - 1));
     Visible = _colors.Length > 0;
+  }
+
+  internal static Color[] Palette(Color[] sampled, Color? accent)
+  {
+    // A picked color belongs beside the palette. Never drop a suggestion or
+    // duplicate the selected color when a sharper still finishes loading.
+    return accent is Color selected && !sampled.Any(c => SameRgb(c, selected))
+      ? [selected, .. sampled] : sampled;
   }
 
   internal void Clear()
@@ -136,7 +140,7 @@ internal sealed class StudioSwatches : Control
     return chosen.OrderBy(c => c.R * 3 + c.G * 6 + c.B).ToArray();
   }
 
-  private int Cell => Math.Min(Width / 5, LogicalToDeviceUnits(21));
+  private int Cell => Math.Min(Width / Math.Max(1, _colors.Length), LogicalToDeviceUnits(21));
   private int At(Point point)
   {
     if (Cell <= 0 || !ClientRectangle.Contains(point)) return -1;

@@ -183,6 +183,9 @@ internal sealed partial class MainForm
     bool open = OpenSelectedWithSkin;
     bool applied = IsAppliedSelection && !_hasCropDraft && _lastStatus?.SkinActive == true;
     bool pending = _galleryApplying || _busy;
+    _pickColor.Visible = _previewIdentity is not null && _preview.HasMedia;
+    _pickColor.Enabled = !pending && !_comparing;
+    if (!_pickColor.Enabled || !_pickColor.Visible) _preview.CancelColorPick();
     bool canQueue = _galleryApplying && !_busy && !_editingCrop && !_localLibraryButton.StudioSelected &&
       _gallerySelection is { CanApply: true, Source: not "saved-theme" } current &&
       _embeddedGallery is { ApplyingId: { } now } && now != current.Id;

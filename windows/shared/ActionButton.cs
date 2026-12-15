@@ -42,6 +42,7 @@ internal enum ActionGlyph
   Compare,
   Tune,
   Link,
+  Eyedropper,
 }
 
 internal sealed class ActionButton : Button
@@ -407,6 +408,14 @@ internal sealed class ActionButton : Button
         Line(new(11, 2.5f), new(15.5f, 2.5f), new(15.5f, 7));
         Line(new(7, 15.5f), new(2.5f, 15.5f), new(2.5f, 11));
         Line(new(11, 15.5f), new(15.5f, 15.5f), new(15.5f, 11));
+        break;
+      case ActionGlyph.Eyedropper:
+        // Keep the glass tube open, with a solid rubber bulb above the stop.
+        Line(new(8.4f, 6.5f), new(2.9f, 12), new(2.8f, 13.9f), new(1.9f, 15.9f),
+          new(4, 15.2f), new(5.8f, 15.2f), new(11.5f, 9.5f));
+        Line(new(7, 5.1f), new(12.9f, 11));
+        graphics.FillEllipse(solid, 11.1f, 1.4f, 5.4f, 5.4f);
+        graphics.FillPolygon(solid, [new PointF(8.5f, 6.5f), new(12, 2.1f), new(15.9f, 6), new(11.5f, 9.5f)]);
         break;
       case ActionGlyph.Compare:
         Line(new(6.2f, 3.5f), new(2, 3.5f), new(2, 14.5f), new(6.2f, 14.5f));
