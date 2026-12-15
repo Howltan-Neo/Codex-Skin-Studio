@@ -15,6 +15,67 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
   private bool _ownsDirectory, _published;
   private Task? _retirement;
   private readonly Lifetime _lifetime;
+  private readonly object _input = new();
+  private string? _widgetIdentity;
+  private bool _audioEnabled, _mediaEnabled, _inspecting;
+  private readonly SemaphoreSlim _stillGate = new(1, 1);
+  private bool _widgetsChanged, _stillPipeUnavailable;
+  private int _stillWidth, _stillHeight;
+  private long _checkActivity;
+  private volatile bool _playing;
+
+  private bool SendWidgetMessage(string message)
+  {
+    // Never hold the lifetime lock during pipe I/O. A closing inspector
+    // can retire independently while the current wallpaper stays active.
+    lock (_input)
+    {
+      try
+      {
+        if (_process is not { HasExited: false } process) return false;
+        process.StandardInput.WriteLine(message);
+        return true;
+      }
+      catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
+      return false;
+    }
+  }
+
+  // Only the published host uses this channel after the initial ready line.
+  // Drain the reply even if Studio changes selection mid-read. A late JPEG
+  // must never be interpreted as the next request's response.
+  internal async Task<System.Windows.Media.Imaging.BitmapSource?> ReadWidgetStillAsync(CancellationToken token)
+  {
+    await _stillGate.WaitAsync(token).ConfigureAwait(false);
+    try
+    {
+      token.ThrowIfCancellationRequested();
+      if (_stillPipeUnavailable || _process is not { HasExited: false } process ||
+          !SendWidgetMessage("{\"still\":true}")) return null;
+      var frame = new ScenePreviewFrame(_stillWidth, _stillHeight);
+      await frame.ReadAsync(process.StandardOutput.BaseStream, CancellationToken.None)
+        .WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+      token.ThrowIfCancellationRequested();
+      return frame.FrozenImage();
+    }
+    catch (TimeoutException) { _stillPipeUnavailable = true; return null; }
+    catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException
+      or NotSupportedException or System.ComponentModel.Win32Exception) { return null; }
+    finally { _stillGate.Release(); }
+  }
+
+  private bool IsPlaying()
+  {
+    if (_inspecting) return true;
+    long now = Environment.TickCount64;
+    if (now >= _checkActivity)
+    {
+      _checkActivity = now + 700;
+      try { _playing = File.GetLastWriteTimeUtc(Path.Combine(_directory, "playing")) > DateTime.UtcNow.AddSeconds(-3); }
+      catch (Exception error) when (error is IOException or UnauthorizedAccessException) { _playing = false; }
+    }
+    return _playing;
+  }
 
   // Include inspection, not-yet-published and preheated scenes in shutdown.
   // Waiting only for hosts already being cleaned misses a session in Launch.
@@ -23,6 +84,102 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     internal readonly HashSet<Task> Retiring = [];
     internal readonly HashSet<StudioSceneHost> Live = [];
     internal bool Closed, RecoveryStarted;
+    private bool _meterRunning, _mediaRunning;
+
+    internal StudioSceneHost? WidgetPreview(string? identity)
+    {
+      lock (this)
+        return Closed || identity is null ? null : Live.FirstOrDefault(host =>
+          host._published && host._widgetsChanged && host._widgetIdentity == identity);
+    }
+
+    internal void SetWidgets(string identity, Dictionary<string, bool> settings)
+    {
+      StudioSceneHost[] targets;
+      lock (this)
+      {
+        if (Closed) return;
+        targets = Live.Where(host => host._widgetIdentity == identity).ToArray();
+        foreach (var host in targets)
+        {
+          host._widgetsChanged = true;
+          host._audioEnabled = settings.GetValueOrDefault("audio");
+          host._mediaEnabled = settings.GetValueOrDefault("media");
+        }
+        EnsureWidgetWorkers();
+      }
+      var message = JsonSerializer.Serialize(new { settings });
+      foreach (var host in targets) host.SendWidgetMessage(message);
+      lock (this) Monitor.PulseAll(this);
+    }
+
+    private static bool WantsTrack(StudioSceneHost host) => host._mediaEnabled && (host._published || host._inspecting);
+    private static bool WantsMeter(StudioSceneHost host) => host._audioEnabled && (host._published || host._inspecting);
+
+    // One MTA worker for the entire app, only while a visible consumer
+    // explicitly requests the meter. Warm, unpublished scenes never start it.
+    internal void EnsureWidgetWorkers()
+    {
+      if (!_mediaRunning && !Closed && Live.Any(WantsTrack))
+      {
+        _mediaRunning = true;
+        new Thread(ReadTracks) { IsBackground = true, Name = "Studio media title" }.Start();
+      }
+      if (_meterRunning || Closed || !Live.Any(WantsMeter)) return;
+      _meterRunning = true;
+      new Thread(ReadLevels) { IsBackground = true, Name = "Studio output level" }.Start();
+    }
+
+    private void ReadTracks()
+    {
+      using var reader = new NowPlayingReader();
+      while (true)
+      {
+        StudioSceneHost[] targets;
+        lock (this)
+        {
+          targets = Live.Where(WantsTrack).ToArray();
+          if (Closed || targets.Length == 0) { _mediaRunning = false; return; }
+        }
+        if (targets.Any(host => host.IsPlaying()))
+        {
+          var (title, artist) = reader.Read();
+          string track = title.Length == 0 ? "" : artist.Length == 0 ? title : title + " · " + artist;
+          var message = JsonSerializer.Serialize(new { track });
+          foreach (var host in targets)
+          {
+            lock (this) { if (Closed || !Live.Contains(host) || !WantsTrack(host)) continue; }
+            if (host.IsPlaying()) host.SendWidgetMessage(message);
+          }
+        }
+        lock (this) { if (!Closed && Live.Any(WantsTrack)) Monitor.Wait(this, 1800); }
+      }
+    }
+
+    private void ReadLevels()
+    {
+      using var meter = new OutputPeakMeter();
+      int last = -1, count = 0;
+      while (true)
+      {
+        StudioSceneHost[] targets;
+        lock (this)
+        {
+          targets = Live.Where(WantsMeter).ToArray();
+          if (Closed || targets.Length == 0) { _meterRunning = false; return; }
+        }
+        if (!targets.Any(host => host.IsPlaying())) { Thread.Sleep(440); continue; }
+        int peak = meter.ReadPercent();
+        if (peak != 0 || last != peak || ++count >= 16)
+        {
+          string message = JsonSerializer.Serialize(new { peak });
+          foreach (var host in targets) if (host.IsPlaying()) host.SendWidgetMessage(message);
+          last = peak;
+          count = 0;
+        }
+        Thread.Sleep(60);
+      }
+    }
 
     internal StudioUsageRoot[] Snapshot()
     {
@@ -96,10 +253,30 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
       WorkingDirectory = _runtime.StudioSceneRoot,
     };
     launch.Environment["CODEX_SKIN_STUDIO_PARENT_PIPE"] = "1";
+    launch.StandardInputEncoding = new System.Text.UTF8Encoding(false);
+    _widgetIdentity = WallpaperAppearance.Identity(source);
+    try
+    {
+      if (_widgetIdentity is not null)
+      {
+        var settings = SceneWidgetStore.Read(_runtime.StateRoot, _widgetIdentity);
+        launch.Environment["STUDIO_SCENE_WIDGETS"] = JsonSerializer.Serialize(settings);
+        _widgetsChanged = settings.Count > 0;
+        _audioEnabled = settings.GetValueOrDefault("audio");
+        _mediaEnabled = settings.GetValueOrDefault("media");
+      }
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+    { /* Unreadable optional settings must not prevent playback. */ }
+    // The live stream creates many short-lived packet strings. Keep V8's
+    // young generation small without limiting the size of a loaded scene.
+    if (previewEdge <= 0) launch.ArgumentList.Add("--max-semi-space-size=4");
     launch.ArgumentList.Add(Path.Combine(_runtime.StudioSceneRoot, "live-host.mjs"));
     launch.ArgumentList.Add(source);
     launch.ArgumentList.Add(_directory);
     var (width, height) = resolution;
+    _stillWidth = Math.Max(2, width / 2);
+    _stillHeight = Math.Max(2, height / 2);
     if (previewEdge > 0)
     {
       var scale = Math.Min(Math.Clamp(previewEdge, 480, 1280) / (double)Math.Max(width, height),
@@ -138,6 +315,10 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
   {
     token.ThrowIfCancellationRequested();
     var (width, height) = Launch(source, previewEdge);
+    if (!firstOnly)
+    {
+      lock (_lifetime) { _inspecting = true; _lifetime.EnsureWidgetWorkers(); }
+    }
     var stream = _process!.StandardOutput.BaseStream;
     var reader = new ScenePreviewFrame(width, height);
     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -169,7 +350,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     {
       File.WriteAllText(temporary, JsonSerializer.Serialize(new { id = _id, sha256 }));
       File.Move(temporary, Ticket, overwrite: existingPoster is null);
-      _published = true;
+      lock (_lifetime) { _published = true; _lifetime.EnsureWidgetWorkers(); }
     }
     finally { File.Delete(temporary); }
   }
@@ -184,6 +365,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
       if (_retirement is not null) return _retirement;
       if (!_ownsDirectory) return _retirement = Task.CompletedTask;
       _lifetime.Live.Remove(this);
+      if (_mediaEnabled) Monitor.PulseAll(_lifetime);
       // Retire our own publication before returning. A delayed cleanup must
       // never remove the ticket of a later wallpaper.
       if (_published)

@@ -23,7 +23,7 @@ internal static class WallpaperAppearance
   internal static bool ValidIdentity(string? key) =>
     key is { Length: 64 } && key.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
 
-  internal static bool IsGlobal(string key) => key is "set-panel-scale" or "scene-fps" or "paused" or "focused";
+  internal static bool IsGlobal(string key) => key is "set-panel-scale" or "scene-fps" or "scene-performance" or "paused" or "focused";
   private static bool Regional(string key, int value, bool allowReset)
   {
     if (!key.StartsWith("region-", StringComparison.Ordinal) || key.Length > 36) return false;

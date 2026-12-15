@@ -94,29 +94,92 @@ test("mid-stream joins and a stalled decoder share fresh references without repl
     };
   }
   const a = viewer(), b = viewer();
-  let stopping = false, relay;
+  let stopping = false, relay, scenePerformance;
   try {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
     await publish(100, 1);
     relay = relayStudioScene(path.join(root, "pause"), () => ({
-      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30,
+      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30, scenePerformance,
     }), () => stopping);
     await until(async () => await heartbeat() === "30:100");
     assert.deepEqual([a.seen, b.seen], [[], []]);
     await publish(101, 101);
     await until(() => a.batch === 101 && b.batch === 101);
     await until(async () => await heartbeat() === "30");
+    scenePerformance = 3;
+    await until(async () => await heartbeat() === "30@3");
     b.stalled = true;
     for (let i = 102; i <= 108; i++) {
       await publish(i, 101);
       await until(() => a.batch === i && b.seen.includes(i));
     }
-    await until(async () => await heartbeat() === "30:108");
+    await until(async () => await heartbeat() === "30:108@3");
     await publish(109, 109);
     await until(() => a.batch === 109 && b.batch === 109);
     assert.deepEqual(a.seen, [101, 102, 103, 104, 105, 106, 107, 108, 109]);
     assert.equal(b.seen[0], 101);
+    scenePerformance = 1;
+    await until(async () => await heartbeat() === "30@1");
+    scenePerformance = 2;
+    await until(async () => await heartbeat() === "30@2");
+    scenePerformance = 99;
+    await until(async () => await heartbeat() === "30");
+  } finally {
+    stopping = true;
+    await relay;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a pause does not age the shown scene, but a vanished stream still times out after wake", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-scene-resume-"));
+  const id = "1".repeat(32), sha256 = "2".repeat(64);
+  const dir = path.join(root, "scene-live", id);
+  let paused = false, sampledPause = false, stopping = false, batch = 0, clears = 0;
+  let skew = 0;
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + skew);
+  async function until(predicate) {
+    const deadline = performance.now() + 3000;
+    while (!await predicate()) {
+      assert.ok(performance.now() < deadline, "Timed out waiting for the scene relay");
+      await delay(10);
+    }
+  }
+  const viewer = {
+    async evaluate(expression) {
+      if (expression.includes("clearStudioSceneFrame")) { clears++; return true; }
+      const marker = "setStudioScenePacket?.(...";
+      if (!expression.includes(marker)) return batch;
+      batch = JSON.parse(expression.split(marker)[1].slice(0, -1))[1];
+      return true;
+    },
+  };
+  let relay;
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
+    await fs.writeFile(path.join(dir, "packet-1.json"), JSON.stringify({
+      n: 1, config: {}, frames: [[1, 1, "AA=="]],
+    }));
+    await fs.writeFile(path.join(dir, "packet-index.json"), JSON.stringify({ n: 1, keyPacket: 1 }));
+    relay = relayStudioScene(path.join(root, "pause"), () => {
+      if (paused) sampledPause = true;
+      return { payload: { mediaRevision: sha256, revision: "test" }, sessions: [viewer], paused,
+        scenePerformance: sampledPause ? 3 : 0, sceneFps: 60 };
+    }, () => stopping);
+    await until(() => batch === 1);
+    paused = true;
+    await until(() => sampledPause);
+    skew = 8000;
+    paused = false;
+    await until(async () => await fs.readFile(path.join(dir, "playing"), "utf8").catch(() => "") === "60@3");
+    await delay(80);
+    assert.equal(clears, 0, "Keep the last canvas while the encoder restarts");
+    skew += 5000;
+    await until(() => clears > 0);
+    assert.equal(clears, 1, "A host that never responds still loses its stale canvas");
   } finally {
     stopping = true;
     await relay;

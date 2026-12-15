@@ -43,7 +43,8 @@ internal sealed partial class MainForm
     _rotation.ListsChanged += _libraryGrid.Invalidate;
     _rotation.WallpaperChanged += OnApplied;
     _rotation.ConnectionFailed += OnGalleryConnectionFailed;
-    _embeddedGallery!.InitializeView(_settings.GalleryDensity, _settings.ApplyOnClick, _settings.GalleryView);
+    _embeddedGallery!.LocateRequested += LocateActive;
+    _embeddedGallery.InitializeView(_settings.GalleryDensity, _settings.ApplyOnClick, _settings.GalleryView);
     _embeddedGallery.CanFollow = () => (_wallpaperEngineButton.StudioSelected || _favoritesButton.StudioSelected) &&
       !_editingCrop && !_hasCropDraft && !_focusPreview;
     _embeddedGallery.ViewPreferenceChanged += (density, direct, mode) =>
@@ -80,12 +81,28 @@ internal sealed partial class MainForm
     UpdateActionState();
   }
 
-  private void LocateActive()
+  private async void LocateActive()
   {
     if (_editingCrop) return;
+    if (_activeItem is not { } item) { ShowMessage("当前壁纸未收录到图库。", false); return; }
+    if (item.Source == "manager-local")
+    {
+      _localLibraryButton.PerformClick();
+      _searchBox.Clear();
+      _searchTimer.Stop();
+      await ReloadLibraryAsync();
+      if (_disposed) return;
+      if (_libraryGrid.ContainsId(item.Id))
+      {
+        _libraryGrid.SelectId(item.Id, reveal: true, notify: true);
+        _libraryGrid.HighlightId(item.Id);
+        _libraryGrid.Focus();
+      }
+      else ShowMessage("当前壁纸未收录到本地壁纸库。", false);
+      return;
+    }
     ShowWallpaperEngine();
-    if (_activeItem is { } item) _embeddedGallery?.Locate(item);
-    else ShowMessage("当前壁纸未收录到图库。", false);
+    _embeddedGallery?.Locate(item);
   }
 
   private void ToggleLargePreview()

@@ -21,6 +21,9 @@ internal sealed class WallpaperEngineDialog : Form
   internal event Action<bool>? ApplyProgress;
   internal event Action? PreviewRequested;
   internal event Action? ExpandRequested;
+  internal event Action? LocateRequested;
+  private string? _locateId;
+  private bool _locatePending;
   internal Func<WallpaperEngineGalleryItem, WallpaperFraming?>? DraftFor { get; set; }
   internal event Action<WallpaperEngineGalleryItem, WallpaperFraming>? FramingApplied;
   internal string? ApplyingId => _view.ApplyingId;
@@ -71,11 +74,9 @@ internal sealed class WallpaperEngineDialog : Form
   internal void Locate(WallpaperEngineGalleryItem item)
   {
     ResetFilters();
+    _locateId = item.Id;
+    _locatePending = true;
     RenderItems();
-    if (_view.ContainsId(item.Id)) _view.SelectId(item.Id, true);
-    else _status.Text = "当前壁纸不在此列表中。";
-    PublishPreview(item, true);
-    _view.Focus();
   }
   internal void InitializeView(int density, bool direct, int mode)
   {
@@ -244,7 +245,7 @@ internal sealed class WallpaperEngineDialog : Form
       RowCount = 1,
       Margin = new Padding(0, 0, 0, 6)
     };
-    foreach (var i in Enumerable.Range(0, 6))
+    foreach (var i in Enumerable.Range(0, heading.ColumnCount))
       heading.ColumnStyles.Add(i == 1 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
     heading.RowStyles.Add(new RowStyle(SizeType.AutoSize));
     var galleryOptions = new ActionButton(ActionGlyph.MoreSettings) { AccessibleName = "图库选项" };
@@ -256,7 +257,7 @@ internal sealed class WallpaperEngineDialog : Form
       (null,"全部分级"), ("everyone","全年龄"), ("pg13","PG-13"), ("mature","成人级"), ("unknown","未标注") })
     {
       var option = new ToolStripMenuItem(label) { Tag = value };
-      option.Click += (_, _) => { _rating = value; RenderItems(); };
+      option.Click += (_, _) => { _locateId = null; _rating = value; RenderItems(); };
       ratings.DropDownItems.Add(option);
     }
     var stack = new ToolStripMenuItem("叠放预览");
@@ -317,6 +318,12 @@ internal sealed class WallpaperEngineDialog : Form
     StyleToolbarButton(_refresh, "刷新", 33);
     StyleToolbarButton(_viewMode, "列表", 33);
     StyleToolbarButton(_sortButton, "排序", 33);
+    _view.AddLocator(() =>
+    {
+      if (_embedded) LocateRequested?.Invoke();
+      else if (_rotation.ResolveCurrent(_service.GetStatus()) is { } current) Locate(current);
+      else _status.Text = "当前壁纸未收录到图库。";
+    });
     _sortButton.AccessibleRole = AccessibleRole.ButtonDropDown;
     foreach (var (mode, label) in new[] {
       (GallerySort.AddedNewest, "入库时间 · 最新"),
@@ -389,7 +396,7 @@ internal sealed class WallpaperEngineDialog : Form
     _search.Hint = "搜索壁纸";
     _search.AccessibleName = "搜索 Wallpaper Engine 壁纸";
     _hints.SetToolTip(_search, "搜索壁纸名称或编号  Ctrl+F");
-    _search.TextChanged += (_, _) => { if (!_resettingFilters) RenderItems(reset: true); };
+    _search.TextChanged += (_, _) => { if (!_resettingFilters) { _locateId = null; RenderItems(reset: true); } };
     _search.KeyDown += (_, e) =>
     {
       if (e.KeyCode == Keys.Escape) { if (_search.TextLength > 0) _search.Clear(); else _view.Focus(); }
@@ -402,7 +409,7 @@ internal sealed class WallpaperEngineDialog : Form
     _filter.Width = 113; _filter.Height = 33;
     _filter.Options = ["全部类型", "视频", "场景", "图片", "网页", "幻灯片", "应用程序"];
     _filter.SelectedIndex = 0;
-    _filter.SelectedIndexChanged += (_, _) => { if (!_resettingFilters) RenderItems(reset: true); };
+    _filter.SelectedIndexChanged += (_, _) => { if (!_resettingFilters) { _locateId = null; RenderItems(reset: true); } };
     _filter.Margin = Padding.Empty;
     _filter.AccessibleName = "按壁纸类型筛选";
     tools.Controls.Add(search, 0, 0); tools.Controls.Add(_filter, 1, 0);
@@ -734,6 +741,7 @@ internal sealed class WallpaperEngineDialog : Form
   internal void SetFavoritesView(bool enabled)
   {
     if (_favoritesOnly == enabled) return;
+    _locateId = null;
     if (_editingId is not null) CloseEditor();
     var previous = new ViewState(_search.Text, _filter.SelectedIndex, _rating, _view.Selected?.Id, _view.ScrollOffset);
     if (_favoritesOnly) _favoriteState = previous; else _allState = previous;
@@ -983,7 +991,7 @@ internal sealed class WallpaperEngineDialog : Form
     if (_sortingSource is not null && _sortingMode != mode) _sortCancellation?.Cancel();
     foreach (var item in display)
     {
-      if (order is not null && !order.ContainsKey(item.Id)) continue;
+      if (order is not null && !order.ContainsKey(item.Id) && !string.Equals(item.Id, _locateId, StringComparison.OrdinalIgnoreCase)) continue;
       if (_rating is not null && !StringComparer.OrdinalIgnoreCase.Equals(_rating,
           string.IsNullOrWhiteSpace(item.Rating) ? "unknown" : item.Rating)) continue;
       if (filter > 0 && item.TypeLabel != _filter.Options[filter]) continue;
@@ -992,13 +1000,24 @@ internal sealed class WallpaperEngineDialog : Form
       rows.Add(item);
     }
     // Original restores the saved membership order without rewriting the list.
-    if (order is not null && mode == GallerySort.Original) rows.Sort((left, right) => order[left.Id].CompareTo(order[right.Id]));
+    if (order is not null && mode == GallerySort.Original) rows.Sort((left, right) => order.GetValueOrDefault(left.Id, int.MaxValue).CompareTo(order.GetValueOrDefault(right.Id, int.MaxValue)));
     _resultCount.Text = $"{rows.Count} 张";
     _hints.SetToolTip(_resultCount, $"{rows.Count(x => x.CanApply)} 张可应用");
     bool filtered = query.Length > 0 || filter > 0 || _rating is not null;
     _view.SetEmpty(filtered ? "没有匹配的壁纸" : _favoritesOnly ? "点按壁纸上的心形图标，收藏会显示在这里。" :
       order is not null ? "此列表没有可用的壁纸" : "请先在 Wallpaper Engine 下载壁纸，或添加本地文件。", filtered);
     _view.SetItems(rows, reset, refresh);
+    if (_locatePending)
+    {
+      _locatePending = false;
+      if (_locateId is { } id && _view.ContainsId(id))
+      {
+        _view.SelectId(id, reveal: true, notify: true);
+        _view.HighlightId(id);
+        _view.Focus();
+      }
+      else _status.Text = "当前壁纸未收录到图库。";
+    }
     if (_view.Selected is null && _previewedItem is { } previous && _view.ContainsId(previous.Id))
       _view.SelectId(previous.Id);
     if (_editingId is not null) _status.Text = $"已选 {_draft.Count} 张 · 单击卡片加入或移出";

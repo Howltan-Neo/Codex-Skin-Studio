@@ -19,6 +19,18 @@ internal static class GalleryLayoutTests
               Check(layout.Columns >= 1 && layout.Stride > layout.Gap && layout.MediaHeight > 0,
                 $"valid geometry: {scenario}");
               Check(mode == GalleryMode.Grid || layout.Columns == 1, $"single list column: {scenario}");
+              var floating = GalleryLayout.Create(viewport, count, dpi, mode, density, withLocator: true);
+              var corner = floating.Locator;
+              Check(layout.Locator.IsEmpty && corner.Width == Px(40) && corner.Height == corner.Width &&
+                corner.Right == viewport.Width - layout.Bar - Px(10) && corner.Bottom == viewport.Height - Px(10),
+                $"locator stays inside viewport and clear of scrollbar: {scenario}");
+              if (count > 0)
+              {
+                int offsetAtEnd = floating.Reveal(count - 1, 0);
+                Check(floating.Bounds(count - 1, floating.MaxOffset).Bottom < corner.Top &&
+                  floating.Bounds(count - 1, offsetAtEnd).Bottom < corner.Top,
+                  $"last tile clears locator on scroll and reveal: {scenario}");
+              }
               Check(layout.MaxOffset >= 0, $"nonnegative scroll range: {scenario}");
               if (count == 0)
               {

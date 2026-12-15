@@ -29,7 +29,7 @@ async function buildGallery(catalog) {
     const videoPath = await usableFile(item.type === 'video' ? local.main : local.embeddedVideo,
       videoFormats, (workshopVideo ? 256 : 128) * 1024 * 1024);
     const scenePath = item.type === 'scene'
-      ? await usableFile(local.main, sceneFormats, 128 * 1024 * 1024) : null;
+      ? await usableFile(local.main, sceneFormats, (item.source === 'workshop' ? 192 : 128) * 1024 * 1024) : null;
     // A large local movie can still supply a shell thumbnail. For a large
     // package the manager reads only small texture mip levels by offset.
     // Neither path is an input to playback, theme import or live rendering.

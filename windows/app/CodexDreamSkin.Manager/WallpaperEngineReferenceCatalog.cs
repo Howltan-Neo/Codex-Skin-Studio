@@ -4,6 +4,9 @@ namespace CodexDreamSkin.Manager;
 
 internal static class WallpaperEngineReferenceCatalog
 {
+  internal const int MaxWorkshopSceneBytes = 192 * 1024 * 1024;
+  internal static int SceneLimit(WallpaperEngineGalleryItem item) =>
+    item.Source == "workshop" ? MaxWorkshopSceneBytes : 128 * 1024 * 1024;
   internal const int MaxWorkshopVideoBytes = 256 * 1024 * 1024;
   private static readonly string WorkshopContentSuffix = Path.DirectorySeparatorChar + Path.Combine(
     "steamapps", "workshop", "content", "431960");

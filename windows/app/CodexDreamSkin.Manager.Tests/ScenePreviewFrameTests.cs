@@ -68,10 +68,16 @@ internal static class ScenePreviewFrameTests
     await reader.ReadAsync(valid, default);
     if (!reader.CopyJpeg().AsSpan().SequenceEqual(frame.ToArray()))
       throw new InvalidOperationException("Only the received bytes belong to the JPEG.");
+    var frozen = reader.FrozenImage();
+    if (!frozen.IsFrozen || frozen.PixelWidth != 80 || frozen.PixelHeight != 40)
+      throw new InvalidOperationException("A widget snapshot must be safe to return from the preview worker.");
     using (var larger = Packet(310_000, new byte[310_000]))
       await RejectAsync<InvalidDataException>(() => reader.ReadAsync(larger, default));
     try { reader.CopyJpeg(); throw new InvalidDataException("Corrupt frame reused the old JPEG."); }
     catch (InvalidOperationException) { }
+    try { reader.FrozenImage(); throw new InvalidDataException("Corrupt response reused a prior widget snapshot."); }
+    catch (InvalidOperationException) { }
+    Console.WriteLine("PASS stale widget snapshots are rejected and decoded stills can cross threads");
     valid.Position = 0;
     await reader.ReadAsync(valid, default);
     if (!reader.CopyJpeg().AsSpan().SequenceEqual(frame.ToArray()))

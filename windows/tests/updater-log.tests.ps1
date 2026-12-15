@@ -97,6 +97,16 @@ try {
   if ($events.ClickAt) { throw 'Historical, partial or wrong-process click was accepted' }
   [IO.File]::AppendAllText($clickLog, "`n")
   if ((Read-DreamSkinUpdaterLog -Cursor $events) -or $events.ClickAt -ne $click) { throw 'Click was missed or treated as an update' }
+  $offer = ' info [desktop-notifications] show notification actionCount=0'
+  [IO.File]::AppendAllText($otherProcess, $click.ToString('o') + $offer + "`n")
+  [IO.File]::AppendAllText($clickLog, $now.AddMinutes(-1).ToString('o') + $offer + "`n" +
+    $click.AddMinutes(1).ToString('o') + $offer + "`n" + $click.ToString('o') + $offer + "X`n" +
+    $click.ToString('o') + $offer)
+  $null = Read-DreamSkinUpdaterLog -Cursor $events
+  if ($events.OfferedTicks) { throw 'An unrelated, malformed, future or incomplete offer was accepted' }
+  [IO.File]::AppendAllText($clickLog, "`n")
+  $null = Read-DreamSkinUpdaterLog -Cursor $events
+  if ($events.OfferedTicks -ne $click.UtcTicks -or $events.ClickAt -ne $click) { throw 'Offer was not tracked independently of click' }
   $launch = $click.AddMilliseconds(-32)
   $shown = $click.AddSeconds(6)
   if (!(Test-DreamSkinToastPair $events $shown $launch $shown)) { throw 'Cold toast launch was missed' }
@@ -104,6 +114,14 @@ try {
   if ((Test-DreamSkinToastPair $events $shown $launch $shown.AddSeconds(4)) -or
       (Test-DreamSkinToastPair $events $shown $click.AddHours(-1) $shown) -or
       (Test-DreamSkinToastPair $events $shown $click.AddSeconds(4) $shown)) { throw 'Unrelated window was paired' }
+  $events.LastReturned = @{ Id=42; Created=$launch; Click=$click }
+  $events.ClickAt = $click.AddSeconds(4)
+  $again = $click.AddMilliseconds(4100)
+  if (!(Test-DreamSkinToastPair $events $again $launch $again 42) -or
+      (Test-DreamSkinToastPair $events $again $launch $again 43) -or
+      (Test-DreamSkinToastPair $events $again $launch.AddMilliseconds(1) $again 42)) {
+    throw 'Rapid tray reactivation must match an acknowledged PID and creation time'
+  }
   $events.ClickAt = $null
   [IO.File]::AppendAllText($clickLog, $record + "`n")
   $null = Read-DreamSkinUpdaterLog -Cursor $events

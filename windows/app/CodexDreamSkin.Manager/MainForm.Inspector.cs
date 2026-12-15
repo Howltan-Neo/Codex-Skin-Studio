@@ -441,6 +441,17 @@ internal sealed partial class MainForm
         Dock = DockStyle.Fill,
         Margin = new Padding(0, 1, 0, 4),
       };
+      var hint = key switch
+      {
+        "scene-performance" => "智能模式按设备能力和负载自动调整，画质优先保留原始清晰度。\n均衡最高 1080p、30 FPS，节能最高 720p、15 FPS。\n适用于所有实时场景，帧率不超过下方设置。",
+        "scene-fps" => "所有实时场景的帧率上限。实际帧率还取决于性能模式和设备负载。",
+        _ => null,
+      };
+      if (hint is not null)
+      {
+        select.SelectedIndexChanged += (_, _) => select.AccessibleDescription = $"{select.Text}。{hint}";
+        _toolTip.SetToolTip(select, hint);
+      }
       readers.Add(values =>
       {
         if (select.DroppedDown) return;
@@ -585,7 +596,7 @@ internal sealed partial class MainForm
       var region = glassMap.SelectedKey;
       var key = RegionKey(region, "enabled");
       regionToggle.Enabled = values.GetValueOrDefault("glass-enabled", 1) == 1;
-      regionToggle.Checked = values.GetValueOrDefault(key, RegionFallback(region, "enabled", values)) == 1;
+      regionToggle.Checked = regionToggle.Enabled && values.GetValueOrDefault(key, RegionFallback(region, "enabled", values)) == 1;
       regionToggle.AccessibleDescription = values.ContainsKey(key) ? "当前区域使用单独设置" : "当前区域跟随默认开关";
     });
     regionToggle.Click += async (_, _) => await SaveAsync(RegionKey(glassMap.SelectedKey, "enabled"), regionToggle.Checked ? 1 : 0);
@@ -693,6 +704,7 @@ internal sealed partial class MainForm
     AddSelect("外观弹窗缩放", "set-panel-scale", ["85%", "100%", "115%", "130%", "150%"], [85, 100, 115, 130, 150], 100);
 
     groups = playback;
+    groups.Controls.Add(BuildSceneWidgetControls());
     var transport = new TableLayoutPanel
     {
       Height = 56,
@@ -752,7 +764,8 @@ internal sealed partial class MainForm
       finally { if (!_disposed) { focus.Enabled = true; RefreshStatus(); } }
     };
     groups.Controls.Add(focus);
-    AddSelect("场景帧率", "scene-fps", ["15 FPS", "30 FPS", "60 FPS"], [15, 30, 60], 60);
+    AddSelect("性能模式", "scene-performance", ["智能模式", "画质优先", "均衡模式", "节能模式"], [0, 1, 2, 3], 0);
+    AddSelect("场景帧率上限", "scene-fps", ["15 FPS", "30 FPS", "60 FPS"], [15, 30, 60], 60);
     _inspectPlaylist.Dock = DockStyle.Top;
     _inspectPlaylist.Height = 53;
     _inspectPlaylist.Margin = new Padding(0, 10, 0, 6);

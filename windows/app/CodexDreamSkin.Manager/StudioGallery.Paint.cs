@@ -182,6 +182,14 @@ internal sealed partial class StudioGallery
       g.DrawPath(pen, line);
     }
 
+    if (string.Equals(item.Id, _locatedId, StringComparison.OrdinalIgnoreCase))
+    {
+      var outline = Rectangle.Inflate(detailed ? r : thumb, Px(2), Px(2));
+      using var line = ActionButton.Round(outline, (radius + Px(2)) * 2);
+      using var pen = new Pen(t.Accent, 3.5f * DeviceDpi / 96f);
+      g.DrawPath(pen, line);
+    }
+
     if (active || _applying == item.Id || !item.CanApply)
     {
       string flag = _applying == item.Id ? "应用中" : active ? "使用中" : "不可用";

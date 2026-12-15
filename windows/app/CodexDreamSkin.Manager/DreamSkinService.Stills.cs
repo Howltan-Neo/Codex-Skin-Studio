@@ -7,10 +7,19 @@ internal sealed partial class DreamSkinService
   // Only composed scenes go into this cache. Plain layers already have
   // thumbnail levels in the package. Keep encoded bytes, never live decoders,
   // GPU surfaces or a scene host for a still preview.
-  private readonly record struct StillKey(string Path, long Length, DateTime Written);
+  private readonly record struct StillKey(string Path, long Length, DateTime Written, long WidgetRevision);
   private readonly LinkedList<(StillKey Key, byte[] Jpeg)> _stills = [];
   private int _stillBytes;
   private const int StillBudget = 8 * 1024 * 1024;
+
+  // The applied background file is an immutable first frame. After a toggle
+  // it can differ from both the running scene and its saved widget profile.
+  internal (bool Compose, StudioSceneHost? Live) WidgetStill(WallpaperEngineGalleryItem item)
+  {
+    if (item.ScenePath is not { } source) return (false, null);
+    var live = _sceneLifetime.WidgetPreview(WallpaperAppearance.Identity(source));
+    return (live is not null || SceneWidgetStore.Revision(_runtime.StateRoot, source) != 0, live);
+  }
 
   private void RememberFrame(StillKey key, byte[] jpeg)
   {
@@ -68,10 +77,11 @@ internal sealed partial class DreamSkinService
   {
     try
     {
-      var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024);
+      var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item));
       if (path is null) return null;
       var file = new FileInfo(path);
-      return ScenePosterCache.Read(_runtime.StateRoot, ScenePosterCache.FileKey(path, file.Length, file.LastWriteTimeUtc));
+      return ScenePosterCache.Read(_runtime.StateRoot, ScenePosterCache.FileKey(path, file.Length, file.LastWriteTimeUtc,
+        SceneWidgetStore.Revision(_runtime.StateRoot, path)));
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
   }
@@ -92,10 +102,10 @@ internal sealed partial class DreamSkinService
         }
         return await Task.Run(async () =>
         {
-          var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024)
+          var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item))
             ?? throw new InvalidDataException("无法读取场景素材。");
           var file = new FileInfo(path);
-          var key = new StillKey(path, file.Length, file.LastWriteTimeUtc);
+          var key = new StillKey(path, file.Length, file.LastWriteTimeUtc, SceneWidgetStore.Revision(_runtime.StateRoot, path));
           foreach (var entry in _stills)
             if (entry.Key == key) return DecodeFrame(entry.Jpeg, edge);
           for (var node = _posters.First; node is not null; node = node.Next)
@@ -105,7 +115,7 @@ internal sealed partial class DreamSkinService
             _posters.AddFirst(node);
             return DecodeFrame(node.Value.Jpeg, edge);
           }
-          string diskKey = ScenePosterCache.FileKey(key.Path, key.Length, key.Written);
+          string diskKey = ScenePosterCache.FileKey(key.Path, key.Length, key.Written, key.WidgetRevision);
           if (ScenePosterCache.Read(_runtime.StateRoot, diskKey) is { } cached) return cached;
           using var timeout = CancellationTokenSource.CreateLinkedTokenSource(job.Token);
           timeout.CancelAfter(TimeSpan.FromSeconds(12));
@@ -160,10 +170,10 @@ internal sealed partial class DreamSkinService
     {
       return await Task.Run(async () =>
       {
-        var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024)
+        var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item))
           ?? throw new InvalidDataException("无法读取场景素材。");
         var file = new FileInfo(path);
-        var key = new StillKey(path, file.Length, file.LastWriteTimeUtc);
+        var key = new StillKey(path, file.Length, file.LastWriteTimeUtc, SceneWidgetStore.Revision(_runtime.StateRoot, path));
         for (var node = _stills.First; node is not null; node = node.Next)
         {
           if (node.Value.Key != key) continue;

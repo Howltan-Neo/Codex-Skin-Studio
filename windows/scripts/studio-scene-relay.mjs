@@ -29,14 +29,20 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
   let refreshAfter = 0;
   let lastRefresh = -Infinity;
   let activeSessions = [];
-  let activeTicket;
-  let observedRevision;
+  let activeTicket, suspendedTicket;
+  let observedRevision, observedFps, observedPerformance;
   let switchingUntil = 0;
   while (!isStopping()) {
     let interval = 350;
     try {
       const now = Date.now();
-      const { payload, sessions, paused, sceneFps } = snapshot();
+      const { payload, sessions, paused, sceneFps, scenePerformance } = snapshot();
+      if (paused) suspendedTicket = activeTicket;
+      if (sceneFps !== observedFps || scenePerformance !== observedPerformance) {
+        observedFps = sceneFps;
+        observedPerformance = scenePerformance;
+        activityCheck = 0;
+      }
       if (observedRevision !== payload?.mediaRevision) {
         observedRevision = payload?.mediaRevision;
         switchingUntil = now + 1500;
@@ -67,10 +73,22 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
           activeTicket = ticket.id;
         }
         const { id: ticketId, directory } = ticket;
+        // A paused host retires its encoder. Its stale packet index is expected
+        // on wake. Allow one normal timeout for a new keyframe before clearing
+        // the visible canvas, only when resuming that same scene.
+        if (suspendedTicket === ticketId) {
+          activityCheck = 0;
+          if (lastTime) lastTime = now;
+        }
+        suspendedTicket = undefined;
         const revision = JSON.stringify(payload.revision);
         const heartbeat = () => {
           const rate = [15, 30, 60].includes(sceneFps) ? sceneFps : 60;
-          return fs.writeFile(path.join(directory, "playing"), refreshAfter ? rate + ":" + refreshAfter : String(rate)).catch(() => {});
+          // Preserve the original heartbeat for automatic playback. The optional
+          // suffix travels with keyframe requests, never in a wallpaper profile.
+          const suffix = [1, 2, 3].includes(scenePerformance) ? "@" + scenePerformance : "";
+          const signal = (refreshAfter ? rate + ":" + refreshAfter : String(rate)) + suffix;
+          return fs.writeFile(path.join(directory, "playing"), signal).catch(() => {});
         };
         if (now >= activityCheck && !checkingActivity) {
           activityCheck = now + (switching && !activeSessions.length ? 70 : 550);
@@ -79,7 +97,7 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
               typeof VideoDecoder === "function" && window.__CODEX_DREAM_SKIN_STATE__.isStudioSceneActive?.() &&
               (window.__CODEX_DREAM_SKIN_STATE__.getStudioSceneStats?.()?.batch ?? 0)`
           ).catch(() => false))).then(async (visible) => {
-            if (isStopping() || activeTicket !== ticketId) return;
+            if (isStopping() || activeTicket !== ticketId || suspendedTicket === ticketId) return;
             activeSessions = sessions.filter((session, idx) => {
               const batch = visible[idx];
               if (batch !== true && !(Number.isSafeInteger(batch) && batch >= 0)) {

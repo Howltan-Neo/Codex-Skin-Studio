@@ -23,7 +23,9 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Setup already compresses the installed manager. Let .NET map its
+         assemblies from disk instead of retaining decompressed private copies. -->
+    <EnableCompressionInSingleFile Condition="'$(StudioInstalled)' != 'true'">true</EnableCompressionInSingleFile>
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType>embedded</DebugType>
     <!-- Release packages do not need local source paths or embedded debugging symbols. -->

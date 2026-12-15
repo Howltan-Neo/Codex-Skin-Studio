@@ -13,13 +13,19 @@ internal sealed partial class StudioGallery
       if (owner.HasEmptyAction && owner.Enabled) owner.EmptyAction?.Invoke();
       else base.DoDefaultAction();
     }
-    public override int GetChildCount() => owner._items.Count;
+    private LocateOverlay? Locator => owner._locate is { Visible: true } button ? button : null;
+    public override int GetChildCount() => owner._items.Count + (Locator is null ? 0 : 1);
     public override AccessibleObject? GetChild(int index) => owner.Item(index) is { } item
-      ? new ItemAccessibility(owner, item.Id, this) : null;
+      ? new ItemAccessibility(owner, item.Id, this) : index == owner._items.Count ? Locator?.AccessibilityObject : null;
     public override AccessibleObject? GetSelected() => GetChild(owner._selection);
-    public override AccessibleObject? GetFocused() => owner.Focused ? GetSelected() : null;
+    public override AccessibleObject? GetFocused() => owner.Focused ? GetSelected() : Locator is { Focused: true } button ? button.AccessibilityObject : null;
     public override AccessibleObject? HitTest(int x, int y)
-      => GetChild(owner.ItemAt(owner.PointToClient(new Point(x, y)))) ?? base.HitTest(x, y);
+    {
+      var point = new Point(x, y);
+      if (Locator is { } button && button.Region?.IsVisible(button.PointToClient(point)) == true)
+        return button.AccessibilityObject;
+      return GetChild(owner.ItemAt(owner.PointToClient(point))) ?? base.HitTest(x, y);
+    }
   }
 
   private sealed class ItemAccessibility(StudioGallery owner, string id, AccessibleObject parent) : AccessibleObject

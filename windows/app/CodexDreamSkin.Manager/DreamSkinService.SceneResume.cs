@@ -34,7 +34,7 @@ internal sealed partial class DreamSkinService
           !File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js")) ||
           File.Exists(Path.Combine(_runtime.StateRoot, "studio-scene-active.json"))) return false;
       if (GetPlaybackPreferences() != (false, false)) return null;
-      var source = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024);
+      var source = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item));
       var poster = GetActivePreviewImage(expected);
       if (source is null || poster is null || !source.Equals(item.ScenePath, StringComparison.OrdinalIgnoreCase))
         return false;
@@ -57,7 +57,7 @@ internal sealed partial class DreamSkinService
             !current.MatchesScenePoster(item) || GetActivePreviewImage(current) != poster ||
             File.GetLastWriteTimeUtc(poster) != committed || !snapshot.Exists ||
             snapshot.Length != size || snapshot.LastWriteTimeUtc != modified || !candidate.IsReady ||
-            WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024) != source)
+            WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item)) != source)
           return Task.FromResult<bool?>(false);
         if (GetPlaybackPreferences() != (false, false)) return Task.FromResult<bool?>(null);
         candidate.Publish(poster);

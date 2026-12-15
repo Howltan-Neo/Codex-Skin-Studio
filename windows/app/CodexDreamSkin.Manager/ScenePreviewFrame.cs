@@ -89,6 +89,14 @@ internal sealed class ScenePreviewFrame
   internal byte[] CopyJpeg() => _jpegLength > 0 ? _encoded.AsSpan(0, _jpegLength).ToArray()
     : throw new InvalidOperationException("尚未收到完整场景帧。");
 
+  internal BitmapSource FrozenImage()
+  {
+    if (_jpegLength == 0) throw new InvalidOperationException("尚未收到完整场景帧。");
+    var still = BitmapSource.Create(_width, _height, 96, 96, WpfMedia.PixelFormats.Bgr32, null, _pixels, _width * 4);
+    still.Freeze();
+    return still;
+  }
+
   internal WriteableBitmap Present(WriteableBitmap? target)
   {
     target ??= new WriteableBitmap(_width, _height, 96, 96, WpfMedia.PixelFormats.Bgr32, null);

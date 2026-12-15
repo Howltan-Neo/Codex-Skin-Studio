@@ -88,6 +88,8 @@ chinesesimplified.UninstallOtherInstance=另一位置的 Codex Skin Studio 正�
 
 english.InstallBusy=Exit Codex Skin Studio from the system tray, then run Setup again. Codex can stay open.
 chinesesimplified.InstallBusy=请从系统托盘退出 Codex Skin Studio，再运行安装程序。Codex 可以继续打开。
+english.RuntimeBusy=Studio could not replace its runtime. Close tools using the Studio files and retry. You can leave Codex open.
+chinesesimplified.RuntimeBusy=Studio 的运行文件被占用或无法访问。请关闭正在使用这些文件的工具后重试，Codex 可以保持打开。
 english.InstallOtherInstance=Another Codex Skin Studio installation is using this runtime. Exit that Studio from the tray, then run Setup again.
 chinesesimplified.InstallOtherInstance=另一位置的 Codex Skin Studio 正在使用此运行时。请从托盘退出该 Studio，再运行安装程序。
 
@@ -188,6 +190,8 @@ begin
     RaiseException(CustomMessage('InstallBusy'));
   if ExitCode = 4 then
     RaiseException(CustomMessage('InstallOtherInstance'));
+  if ExitCode = 5 then
+    RaiseException(CustomMessage('RuntimeBusy'));
   if ExitCode <> 0 then
     RaiseException(InstallInitializationFailureMessage(ExitCode));
 end;

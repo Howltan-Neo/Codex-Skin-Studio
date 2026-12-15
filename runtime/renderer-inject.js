@@ -130,6 +130,18 @@
     "--ds-theme-density-scale", "--ds-theme-motion-level",
   ];
   const selectorByKey = new Map(SELECTOR_CONTRACT.selectors.map((entry) => [entry.key, entry]));
+  // The legacy hashed main class is already resolved by refreshParts().
+  // Use that result in the built-in wallpaper stylesheet. A [class*=...]
+  // ancestor above other class attributes otherwise makes Chromium rematch
+  // the entire sidebar whenever Codex toggles its resize cursor.
+  const shellMain = selectorByKey.get("shell-main")?.selector;
+  const legacyMain = '[class*="MainContentSurface"]';
+  if (UI_MODE === "wallpaper-only" && shellMain?.includes(legacyMain)) {
+    const scopedMain = shellMain.replace(legacyMain, ':is([data-ds-part="main"], [data-ds-part="home"])');
+    const start = cssText.indexOf("@layer dreamskin-community {");
+    const end = start < 0 ? cssText.length : start;
+    cssText = cssText.slice(0, end).replaceAll(shellMain, () => scopedMain) + cssText.slice(end);
+  }
   const stableTestidSelector = (testid) => SELECTOR_CONTRACT.stableTestids?.includes(testid)
     ? `[data-testid="${testid}"]` : null;
   const installToken = {};
@@ -798,15 +810,14 @@
   let studioSelectedInk = false;
   let titlebarGlass = null;
 
-  const clearTitlebarGlass = () => {
+  const clearTitlebarGlass = (keepLayer = null) => {
     if (!titlebarGlass) return;
-    const { frame, observer, zoomObserver } = titlebarGlass;
+    const { frame, layer, observer, zoomObserver } = titlebarGlass;
     observer.disconnect();
     zoomObserver?.disconnect();
-    frame.removeAttribute("data-dream-titlebar-pane");
-    for (const name of ["--ds-titlebar-pane-top", "--ds-titlebar-pane-height", "--ds-titlebar-pane-clip", "--ds-titlebar-pane-base-clip",
-      "--ds-titlebar-menu-height", "--ds-titlebar-split-clip"]) {
-      frame.style.removeProperty(name);
+    if (layer !== keepLayer) {
+      frame.removeAttribute("data-dream-titlebar-pane");
+      layer.remove();
     }
     titlebarGlass = null;
   };
@@ -819,11 +830,24 @@
     const headers = [...(workspace?.querySelectorAll('[data-app-shell-titlebar="true"]') ?? [])];
     const sidebar = workspace?.querySelector("aside.app-shell-left-panel");
     if (!menu || !headers.length) return clearTitlebarGlass();
-    if (titlebarGlass?.frame === frame && titlebarGlass.menu === menu && titlebarGlass.workspace === workspace &&
+    // A native sidebar or header remount only needs new observers.
+    const retained = titlebarGlass?.frame === frame && titlebarGlass.layer.parentElement === frame
+      ? titlebarGlass.layer : null;
+    if (retained && titlebarGlass.menu === menu && titlebarGlass.workspace === workspace &&
         titlebarGlass.sidebar === sidebar && titlebarGlass.headers.length === headers.length &&
         headers.every((header, i) => header === titlebarGlass.headers[i])) return;
-    clearTitlebarGlass();
+    clearTitlebarGlass(retained);
 
+    // Clipping a pseudo-element on the application frame invalidates the
+    // accessibility tree for the whole transcript during a native resize.
+    // Keep the moving geometry on one non-interactive decorative child.
+    const layer = retained ?? document.createElement("div");
+    if (!retained) {
+      layer.setAttribute("data-dream-titlebar-layer", "");
+      layer.setAttribute("aria-hidden", "true");
+      frame.prepend(layer);
+    }
+    let lastSidebarWidth = 0;
     const paint = () => {
       const frameRect = frame.getBoundingClientRect();
       const menuRect = menu.getBoundingClientRect();
@@ -840,26 +864,52 @@
       const headerZoom = header.currentCSSZoom || 1;
       const frameZoom = frame.currentCSSZoom || 1;
       const cssLength = (length) => `${length / frameZoom}px`;
+      // Fractional DPI can expose an exact half pixel as e.g. 58.499999.
+      // Stay well below Chromium's layout unit when resolving those ties.
+      const nearestPixel = edge => Math.round(edge * scale + 1e-4);
       const snapEnd = (edge) => Math.ceil((edge * scale) - 1e-4) / scale;
       const leftEdge = rect.left - (parseFloat(style.marginLeft) || 0) * headerZoom;
       const rightEdge = rect.right + (parseFloat(style.marginRight) || 0) * headerZoom;
-      const leftOffset = Math.max(0, Math.floor(leftEdge * scale) / scale - frameRect.left);
+      const docked = frame.getAttribute("data-app-shell-responsive-sidebar") === "false" &&
+        frame.getAttribute("data-app-shell-docking-peek") !== "true";
+      // The shell can remount the sidebar before the deferred route scan.
+      let panel = sidebar;
+      if (docked && !panel?.isConnected && frame.getAttribute("data-app-shell-sidebar-open") === "true") {
+        panel = workspace.querySelector("aside.app-shell-left-panel");
+      }
+      const sidebarRect = docked && panel?.getBoundingClientRect();
+      const width = sidebarRect?.width || 0;
+      if (width && lastSidebarWidth && width !== lastSidebarWidth && titlebarGlass?.frame === frame &&
+          frame.getAttribute("data-app-shell-sidebar-open") === "true") {
+        titlebarGlass.sidebarQuietAt = now() + 100;
+      }
+      lastSidebarWidth = width;
+      // The sidebar paints to its nearest device pixel. Flooring the adjoining
+      // clip instead doubles the glass over one column as the handle moves.
+      const sharedEdge = sidebarRect?.width && sidebarRect.height && Math.abs(sidebarRect.right - leftEdge) * scale <= 1;
+      const leftPixel = sharedEdge ? nearestPixel(sidebarRect.right) : Math.floor(leftEdge * scale);
+      const leftOffset = Math.max(0, leftPixel / scale - frameRect.left);
       const rightOffset = Math.min(frameRect.width, Math.ceil(rightEdge * scale) / scale - frameRect.left);
       const left = cssLength(leftOffset);
       const right = cssLength(rightOffset);
       // Feature routes can use a short drag-only header above the sidebar.
       // Keep the menu pane full width until its neighboring glass starts.
-      const docked = frame.getAttribute("data-app-shell-responsive-sidebar") === "false" &&
-        frame.getAttribute("data-app-shell-docking-peek") === "false";
-      const sidebarRect = docked && sidebar?.getBoundingClientRect();
       const join = sidebarRect?.height ? Math.max(rect.top, sidebarRect.top) : rect.top;
-      const seam = cssLength(snapEnd(Math.min(join, rect.bottom)) - menuRect.top);
-      setStyleProperty(frame, "--ds-titlebar-menu-height", seam);
-      setStyleProperty(frame, "--ds-titlebar-split-clip", `inset(${seam} ${cssLength(frameRect.width - rightOffset)} 0 ${left})`);
-      setStyleProperty(frame, "--ds-titlebar-pane-top", cssLength(menuRect.top - frameRect.top));
-      setStyleProperty(frame, "--ds-titlebar-pane-height", cssLength(snapEnd(rect.bottom) - menuRect.top));
-      setStyleProperty(frame, "--ds-titlebar-pane-base-clip", `inset(${cssLength(menuRect.height)} ${cssLength(frameRect.width - rightOffset)} 0 ${left})`);
-      setStyleProperty(frame, "--ds-titlebar-pane-clip", `polygon(0 0,100% 0,100% ${seam},${right} ${seam},${right} 100%,${left} 100%,${left} ${seam},0 ${seam})`);
+      // A shared edge must use the panel’s rounded physical pixel on both axes.
+      // Rounding outward here would paint the first sidebar row twice.
+      const joinEdge = sharedEdge && sidebarRect.top >= menuRect.bottom - 1 && sidebarRect.top <= rect.bottom
+        ? nearestPixel(sidebarRect.top) / scale : snapEnd(Math.min(join, rect.bottom));
+      const seam = cssLength(joinEdge - menuRect.top);
+      setStyleProperty(layer, "--ds-titlebar-menu-height", seam);
+      setStyleProperty(layer, "--ds-titlebar-split-clip", `inset(${seam} ${cssLength(frameRect.width - rightOffset)} 0 ${left})`);
+      setStyleProperty(layer, "--ds-titlebar-pane-top", cssLength(menuRect.top - frameRect.top));
+      setStyleProperty(layer, "--ds-titlebar-pane-height", cssLength(snapEnd(rect.bottom) - menuRect.top));
+      // Flat chrome covers the menu as well. Its sidebar includes the native
+      // top inset, so meet it at the menu edge, not at the glass join.
+      const flat = cssLength(nearestPixel(menuRect.bottom) / scale - menuRect.top);
+      const outline = edge => `polygon(0 0,100% 0,100% ${edge},${right} ${edge},${right} 100%,${left} 100%,${left} ${edge},0 ${edge})`;
+      setStyleProperty(layer, "--ds-titlebar-pane-base-clip", outline(flat));
+      setStyleProperty(layer, "--ds-titlebar-pane-clip", outline(seam));
       setAttribute(frame, "data-dream-titlebar-pane", "");
     };
     const observer = new ResizeObserver(paint);
@@ -879,7 +929,7 @@
       "style", "data-app-shell-responsive-sidebar", "data-app-shell-docking-peek",
     ] });
     zoomObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
-    titlebarGlass = { frame, menu, workspace, headers, sidebar, observer, zoomObserver, paint };
+    titlebarGlass = { frame, layer, menu, workspace, headers, sidebar, observer, zoomObserver, paint, sidebarQuietAt: 0 };
     for (const element of [frame, menu, workspace, ...headers]) observer.observe(element);
     if (sidebar) observer.observe(sidebar);
     paint();
@@ -935,28 +985,45 @@
     return areaRules;
   }
   function paintStudioAreas(root, glass, sample = null) {
-    const areas = glass.enabled && UI_MODE === "wallpaper-only" ? glass.regions : {};
-    const split = Boolean(areas.menu || areas.titlebar);
+    if (!glass.enabled || UI_MODE !== "wallpaper-only") {
+      root.removeAttribute("data-dream-studio-areas");
+      return;
+    }
+    // Inherited values and explicit defaults must produce the same material.
+    // Split only when the resolved paints differ, ignoring dormant settings.
+    const areas = glass.regions;
+    const { menu, titlebar: title } = areas;
+    const topEnabled = row => row?.enabled ?? glass.titlebar;
+    const split = topEnabled(menu) !== topEnabled(title) || (topEnabled(title) && (
+      (menu?.blur ?? glass.blur) !== (title?.blur ?? glass.blur) ||
+      (menu?.gloss ?? glass.gloss) !== (title?.gloss ?? glass.gloss) ||
+      menu?.transparency !== title?.transparency));
+    const chrome = sample?.chrome ?? "var(--ds-wallpaper-chrome-opacity)";
+    const frosted = `calc(1 - (1 - ${chrome}) * var(--ds-chrome-transmission, 1))`;
     const active = [];
     for (const area of studioAreas) {
       const row = areas[area];
       const top = area === "menu" || area === "titlebar";
-      if (!row && !(top && split)) continue;
       const on = row?.enabled ?? (area === "sidebar" ? glass.sidebar : top ? glass.titlebar : area === "composer" || area === "assistant");
-      if (!on && (area === "user" || (area === "sidebar" && row?.enabled !== false))) continue;
+      // Flat chrome already has a shared CSS backing. A mixed pair still
+      // needs two shapes, with the inactive one using that exact same tint.
+      if (top ? !split && (area === "menu" || !on)
+        : area === "sidebar" || area === "user" ? !on : !row) continue;
       active.push(area);
       const blur = on ? row?.blur ?? glass.blur : 0;
       const gloss = on ? row?.gloss ?? glass.gloss : 0;
-      // Unedited opacity follows palette, focus and the global panel setting.
       const editor = sample?.editor ?? "var(--ds-wallpaper-editor-opacity)";
       const base = area === "composer" ? (on ? editor : "1")
         : area === "assistant" ? "var(--ds-wallpaper-reading-opacity)"
-        : area === "user" ? editor : sample?.chrome ?? "var(--ds-wallpaper-chrome-opacity)";
+        : area === "user" ? editor : on ? frosted : chrome;
       const opacity = !on || row?.transparency === undefined || studioFocused
         ? base : String((100 - row.transparency) / 100);
+      const filter = blur ? `blur(${blur}px) saturate(1.12)` : "none";
       for (const style of glassRules().get(area) ?? []) {
         setStylePropertyIfChanged(style, "--ds-area-opacity", opacity);
-        setStylePropertyIfChanged(style, "--ds-area-filter", blur ? `blur(${blur}px) saturate(1.12)` : "none");
+        setStylePropertyIfChanged(style, "--ds-area-filter", filter);
+        if (top || area === "sidebar") setStylePropertyIfChanged(style, "--ds-area-hint", blur ? "backdrop-filter" : "auto");
+        if (area === "sidebar") setStylePropertyIfChanged(style, "--ds-sidebar-hover-filter", row?.blur === undefined ? "" : filter);
         setStylePropertyIfChanged(style, "--ds-area-shine", `rgb(255 255 255 / ${gloss / 500})`);
       }
     }
@@ -996,15 +1063,15 @@
       if (opacity) write(style, "--ds-scrub-opacity", sample[base]);
       if (shine) write(style, "--ds-scrub-shine", highlight);
       if (filter) {
-        const limit = base === "reading" ? 8 : base === "editing" || base === "chrome" ? 12 : 24;
-        const tint = base === "editor" || base === "sidebar" ? " saturate(1.18)" :
+        const limit = base === "reading" ? 8 : base === "editing" ? 12 : 24;
+        const tint = base === "editor" ? " saturate(1.18)" :
           base === "chrome" || base === "sheet" ? " saturate(1.12)" : "";
         write(style, "--ds-scrub-filter", blur === undefined ? null : !blur ? "none" :
           `blur(${Math.min(limit, blur)}px)${tint}`);
       }
     }
     samplingGlass = value !== null;
-    if (studioGlass && Object.keys(studioGlass.regions).length) {
+    if (studioGlass) {
       paintStudioAreas(root, { ...studioGlass, gloss: gloss ?? studioGlass.gloss, blur: blur ?? studioGlass.blur }, sample);
     }
     return true;
@@ -1018,7 +1085,7 @@
     paintStudioAreas(root, studioGlass);
     if (enabled && (areas.sidebar?.enabled ?? sidebar)) setAttribute(root, "data-dream-studio-sidebar-glass", "");
     else root.removeAttribute("data-dream-studio-sidebar-glass");
-    if (enabled && (areas.titlebar || areas.menu || titlebar)) setAttribute(root, "data-dream-studio-titlebar-glass", "");
+    if (enabled && ((areas.titlebar?.enabled ?? titlebar) || (areas.menu?.enabled ?? titlebar))) setAttribute(root, "data-dream-studio-titlebar-glass", "");
     else root.removeAttribute("data-dream-studio-titlebar-glass");
     setStyleProperty(root, "--ds-glass-blur", `${blur}px`);
     setStyleProperty(root, "--ds-glass-gloss", String(gloss / 500));
@@ -2340,6 +2407,7 @@
 
   // Runs in both the document and the scene worker. Keep it self-contained.
   function createScenePlayer(decode, paint, isVisible, leadTime, capacity, prepareImage = null) {
+    const discontinuityMs = 150;
     let current;
     const stats = () => current && { width: current.width, height: current.height,
       rendered: current.rendered, dropped: current.dropped, batch: current.n,
@@ -2371,7 +2439,7 @@
         : now;
       // A resumed source can have advanced by seconds while this clock was
       // stopped. Wake promptly instead of waiting on an obsolete timeline.
-      if (due > now + lead(stream) + 150) stream.rebase = true;
+      if (due > now + lead(stream) + discontinuityMs) stream.rebase = true;
       return setTimeout(() => renderSceneBatch(stream, performance.now()), stream.rebase ? 0 : Math.min(250, Math.max(0, Math.ceil(due - now))));
     }
 
@@ -2396,7 +2464,7 @@
         stream.start = { at: now, timestamp: stream.frames[0].timestamp };
       } else if (!stream.start) {
         stream.start = { at: now + (stream.resuming ? 0 : lead(stream)), timestamp: next };
-      } else if (now > stream.start.at + (next - stream.start.timestamp) / 1000 + 150) {
+      } else if (now > stream.start.at + (next - stream.start.timestamp) / 1000 + discontinuityMs) {
         // After a blocked animation frame, present the freshest decoded image
         // now. Rebuffering the old queue would extend the visible stall.
         while (stream.frames.length > 1) {
@@ -2405,7 +2473,9 @@
         }
         stream.start = { at: now, timestamp: stream.frames[0].timestamp };
       }
-      const due = stream.start.timestamp + (now - stream.start.at) * 1000;
+      // Media timestamps are integer microseconds. A sub-microsecond rounding
+      // error at a deadline must not keep scheduling the same zero-delay task.
+      const due = stream.start.timestamp + Math.round((now - stream.start.at) * 1000);
       if (stream.frames[0].timestamp <= due) {
         while (stream.frames.length > 1 && stream.frames[1].timestamp <= due) {
           stream.frames.shift().image.close();
@@ -2457,6 +2527,16 @@
               }
               const timestamp = frame.timestamp;
               const image = prepareImage ? prepareImage(frame, width, height) : frame;
+              // Once the queue drains, a burst arriving just past its deadline
+              // can lose the first frame of every packet indefinitely. Let a
+              // late frame show immediately, then rebuild a small safety margin
+              // over several packets without growing the decoded frame budget.
+              if (prepareImage && !next.frames.length && next.start && !next.rebase) {
+                const slack = next.start.at + (timestamp - next.start.timestamp) / 1000 - performance.now();
+                const margin = Math.min(36, lead(next) / 2);
+                if (slack < 0 && slack >= -discontinuityMs) next.start.at += Math.min(-slack, margin);
+                else if (slack >= 0 && slack < margin) next.start.at += Math.min(5, margin - slack);
+              }
               next.frames.push({ image, timestamp });
               if (!next.raf) next.raf = scheduleFrame(next);
             },
@@ -2759,6 +2839,17 @@
   const flushScheduledEnsure = () => {
     if (scheduler.timeout) clearTimeout(scheduler.timeout);
     scheduler.timeout = null;
+    // Streaming can request a full transcript scan on every move. Keep
+    // geometry and root preferences live, then process the latest DOM once.
+    const remaining = scheduler.parts && titlebarGlass ? titlebarGlass.sidebarQuietAt - now() : 0;
+    if (remaining > 0 && titlebarGlass.sidebar?.isConnected && titlebarGlass.headers.some(node => node.isConnected)) {
+      scheduler.timeout = setTimeout(flushScheduledEnsure, Math.ceil(remaining));
+      if (scheduler.root) {
+        scheduler.root = false;
+        ensure({ root: true });
+      }
+      return;
+    }
     const pending = { root: scheduler.root, scope: scheduler.scope, parts: scheduler.parts };
     scheduler.root = false;
     scheduler.scope = false;
@@ -2819,6 +2910,7 @@
     partObserver = new MutationObserver((records) => {
       const changed = records.some((record) => {
         if (record.type !== "attributes") return !messageContentOnly(record);
+        if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
         const current = record.target.getAttribute(record.attributeName);
         if (record.oldValue === current) return false;
         if (record.attributeName !== "class") return true;
@@ -3016,7 +3108,7 @@
       attributeFilter: [
         "class", "role", "data-testid", "data-app-shell-main-surface",
         "data-app-shell-active-page", "data-codex-composer-root", "type",
-        "data-mention-list-scroll-area",
+        "data-mention-list-scroll-area", "data-ready",
       ],
     });
   };

@@ -189,6 +189,9 @@ internal sealed partial class DreamSkinService : IDisposable
       Read(root, "focused", "focused");
       Read(root, "paletteMode", "palette-mode");
       Read(root, "sceneFps", "scene-fps");
+      if (root.TryGetProperty("scenePerformance", out var mode) && mode.ValueKind == JsonValueKind.Number &&
+          mode.TryGetInt32(out var performance) && performance is >= 0 and <= 3)
+        values["scene-performance"] = performance;
       Read(root, "panelScale", "set-panel-scale");
       if (root.TryGetProperty("glass", out var glass) && glass.ValueKind == JsonValueKind.Object)
       {
@@ -347,7 +350,8 @@ internal sealed partial class DreamSkinService : IDisposable
     var scene = item.ScenePath is not null &&
       File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js"));
     var maxBytes = item.ApplyMode == "reference" ? WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes
-      : scene || item.ApplyMode == "video" ? 128 * 1024 * 1024 : 10 * 1024 * 1024;
+      : scene ? WallpaperEngineReferenceCatalog.SceneLimit(item)
+      : item.ApplyMode == "video" ? 128 * 1024 * 1024 : 10 * 1024 * 1024;
     // A poster is only a fallback for the original scene. Never preload a
     // poster under its own identity when the live renderer is unavailable.
     var path = item.ScenePath is not null && !scene ? null :
@@ -511,7 +515,7 @@ internal sealed partial class DreamSkinService : IDisposable
     Task.Run<WallpaperFraming?>(() =>
     {
       if (!item.CanApply) return null;
-      var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024);
+      var path = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item));
       path ??= WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, GalleryMediaLimit(item));
       return path is null ? null : ReadMediaFraming(item.ScenePath ?? path, token);
     }, token);
@@ -522,7 +526,7 @@ internal sealed partial class DreamSkinService : IDisposable
     // Preparation depends on the source, not the crop. Send the final crop only
     // after the prepared media is matched and revalidated at commit.
     var scenePath = item.ScenePath is null ? null : await Task.Run(() =>
-      WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024), cancellationToken);
+      WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item)), cancellationToken);
     if (scenePath is not null && File.Exists(Path.Combine(_runtime.StudioSceneRoot, "webwallgl.global.min.js")))
     {
       var applied = await RunWallpaperChangeAsync(async () =>
@@ -715,7 +719,7 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       await Task.Run(async () =>
       {
-        var source = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, 128 * 1024 * 1024)
+        var source = WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item))
           ?? throw new InvalidDataException("无法读取场景素材。");
         await using var host = new StudioSceneHost(_runtime, _sceneLifetime);
         await host.InspectAsync(source, Math.Clamp(edge, 480, 1280), present, token).ConfigureAwait(false);

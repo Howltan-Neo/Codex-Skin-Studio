@@ -612,7 +612,15 @@ export async function runRendererRuntimeTest(assetRoot) {
     // The composer has a separate material and inherits the native corner radius.
     /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+(?:\[class\*="ComposerLayoutBody"\])+\s*\{\s*--ds-material-base: editor;\s*background-color: rgb\(from var\(--ds-wallpaper-paper\) r g b \/ var\(--ds-scrub-opacity, var\(--ds-wallpaper-editor-opacity\)\)\) !important;/,
     /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutBody"\] \{\s*border-radius: var\(--composer-surface-border-radius, var\(--composer-border-radius, 22px\)\) !important;/,
-    /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutRoot"\]\[class\*="ComposerSurface"\] > \[class\*="ComposerLayoutBody"\] \{\s*border-radius: inherit !important;/,
+    // The Windows parent signals radius ownership without a [class] ->
+    // [class] chain. Non-inheritance preserves the direct-child boundary.
+    ...(path.basename(path.dirname(assetRoot)) === "windows" ? [
+      /@property --ds-composer-owns-radius \{\s*syntax: "\*";\s*inherits: false;\s*\}/,
+      /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutRoot"\]\[class\*="ComposerSurface"\] \{\s*--ds-composer-owns-radius: yes;\s*\}/,
+      /@container style\(--ds-composer-owns-radius: yes\) \{\s*html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutBody"\] \{\s*border-radius: inherit !important;/,
+    ] : [
+      /html\[data-dream-skin="active"\]\[data-dream-ui="wallpaper-only"\]\s+\[class\*="ComposerLayoutRoot"\]\[class\*="ComposerSurface"\] > \[class\*="ComposerLayoutBody"\] \{\s*border-radius: inherit !important;/,
+    ]),
     // Codex 26.1117's floating conversation dock paints an opaque native pane
     // through bg-[var(--app-shell-panel-background,...)] — no bg-surface token
     // and no module name — so neither the token-family rules nor the catch-all

@@ -17,9 +17,9 @@ internal static class ScenePosterCache
   private const string Extension = ".poster";
   private static readonly object Gate = new();
 
-  internal static string FileKey(string path, long length, DateTime stamp)
+  internal static string FileKey(string path, long length, DateTime stamp, long widgetRevision = 0)
   {
-    string input = FormattableString.Invariant($"poster-v1|{path.ToUpperInvariant()}|{length}|{stamp.Ticks}");
+    string input = FormattableString.Invariant($"poster-v2|{path.ToUpperInvariant()}|{length}|{stamp.Ticks}|{widgetRevision}");
     return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))) + Extension;
   }
 

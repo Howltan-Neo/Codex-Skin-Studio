@@ -9,6 +9,8 @@ $Root = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'theme-manager-maintenance.tests.ps1')
 & (Join-Path $PSScriptRoot 'codex-home.tests.ps1')
 & (Join-Path $PSScriptRoot 'notification-shortcut.tests.ps1')
+& (Join-Path $PSScriptRoot 'notification-window.tests.ps1')
+& (Join-Path $PSScriptRoot 'runtime-rename.tests.ps1')
 
 # A fresh listener snapshot is required on both sides of every session check.
 $loopbacks = @([Net.IPAddress]::Loopback)

@@ -10,6 +10,8 @@ internal sealed partial class StudioGallery : Control
 {
   private readonly System.Windows.Forms.Timer _motion = new() { Interval = 12 };
   private readonly System.Windows.Forms.Timer _release = new() { Interval = 1250 };
+  private readonly System.Windows.Forms.Timer _locateHighlight = new() { Interval = 1800 };
+  private string? _locatedId;
   private readonly ToolTip _tips = new() { InitialDelay = 580, ReshowDelay = 220, AutoPopDelay = 5500 };
   private GalleryLayout _grid;
   private IReadOnlyList<WallpaperEngineGalleryItem> _items = [];
@@ -28,6 +30,7 @@ internal sealed partial class StudioGallery : Control
   private bool HasEmptyAction => _items.Count == 0 && _emptyAction && Height >= Px(96);
   private readonly Dictionary<(ActionGlyph, int, int), Bitmap> _icons = new();
   private StudioTheme? _iconTheme;
+  private LocateOverlay? _locate;
 
   internal StudioGallery()
   {
@@ -39,6 +42,7 @@ internal sealed partial class StudioGallery : Control
     AccessibleRole = AccessibleRole.List;
     AccessibleDescription = "单击预览，双击或按 Enter 应用。方向键浏览，F 收藏，Ctrl 加滚轮调整卡片大小。";
     _motion.Tick += (_, _) => Advance();
+    _locateHighlight.Tick += (_, _) => { _locateHighlight.Stop(); var old = _locatedId; _locatedId = null; Redraw(Index(old)); };
     _release.Tick += (_, _) =>
     {
       _release.Stop();
@@ -105,7 +109,7 @@ internal sealed partial class StudioGallery : Control
     _byId.Clear();
     for (int i = 0; i < items.Count; i++) _byId.TryAdd(items[i].Id, i);
     _selection = Index(selection);
-    _grid = GalleryLayout.Create(ClientSize, items.Count, DeviceDpi, _mode, _density);
+    _grid = GalleryLayout.Create(ClientSize, items.Count, DeviceDpi, _mode, _density, _locate is not null);
     int anchored = Index(anchor);
     Jump(resetScroll ? 0 : anchored < 0 ? _offset : _grid.Bounds(anchored, 0).Top - top);
     if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
@@ -129,6 +133,15 @@ internal sealed partial class StudioGallery : Control
     SelectIndex(i, reveal, notify);
   }
 
+  internal void HighlightId(string id)
+  {
+    Redraw(Index(_locatedId));
+    _locatedId = id;
+    Redraw(Index(id));
+    _locateHighlight.Stop();
+    _locateHighlight.Start();
+  }
+
   internal void RestoreOffset(int offset) => Jump(offset);
 
   private void SelectIndex(int i, bool reveal, bool notify)
@@ -145,13 +158,22 @@ internal sealed partial class StudioGallery : Control
       var y = _grid.Reveal(i, _offset);
       if (y != _offset && _mode == GalleryMode.Grid)
       {
-        int rows = Math.Max(1, (Height + _grid.Gap - _grid.Padding * 2) / _grid.Stride);
+        int rows = Math.Max(1, (_grid.UsableHeight + _grid.Gap - _grid.Padding * 2) / _grid.Stride);
         int first = Math.Max(0, i / _grid.Columns - (y > _offset ? rows - 1 : 0));
         y = Math.Clamp(first * _grid.Stride, 0, _grid.MaxOffset);
       }
       Jump(y);
     }
     if (notify && Item(i) is { } item) SelectionChanged?.Invoke(item);
+  }
+
+  internal void AddLocator(Action locate)
+  {
+    _locate = new LocateOverlay();
+    _tips.SetToolTip(_locate, _locate.AccessibleName);
+    _locate.Click += (_, _) => locate();
+    Controls.Add(_locate);
+    Reflow(false);
   }
 
   protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Reflow(false); }
@@ -170,7 +192,12 @@ internal sealed partial class StudioGallery : Control
     bool keep = _grid.Stride > 0 && _selection >= 0 &&
       _grid.Bounds(_selection, _offset).IntersectsWith(new Rectangle(0, 0, _grid.Width, _grid.Height));
     var previous = _grid;
-    _grid = GalleryLayout.Create(ClientSize, _items.Count, DeviceDpi, _mode, _density);
+    _grid = GalleryLayout.Create(ClientSize, _items.Count, DeviceDpi, _mode, _density, _locate is not null);
+    if (_locate is not null)
+    {
+      _locate.Visible = !_grid.Locator.IsEmpty;
+      _locate.Bounds = _grid.Locator;
+    }
     if (previous == _grid) return;
     var y = first / _grid.Columns * _grid.Stride + (int)(within * _grid.Stride / (double)Math.Max(1, previous.Stride));
     if (keep || anchorSelection && _selection >= 0 && previous.Mode != _mode) y = _grid.Reveal(_selection, y);
@@ -548,7 +575,7 @@ internal sealed partial class StudioGallery : Control
     if (disposing && !_disposed)
     {
       _disposed = true;
-      _release.Dispose(); _motion.Dispose(); _tips.Dispose();
+      _release.Dispose(); _motion.Dispose(); _locateHighlight.Dispose(); _tips.Dispose();
       ClearCovers(); ReleaseIcons();
     }
     base.Dispose(disposing);
