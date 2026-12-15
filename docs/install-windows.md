@@ -1,6 +1,6 @@
 # Windows 安装与使用
 
-[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.2.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/CodexSkinStudio-Setup-v2.2.0.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/SHA256SUMS.txt) · [Mac 下载与安装](../macos/README.md)
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.3.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.0/CodexSkinStudio-Setup-v2.3.0.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.0/SHA256SUMS.txt) · [Mac 下载与安装](../macos/README.md)
 
 ## 下载、安装、双击图标
 
@@ -42,13 +42,27 @@
 
 [逐项高清图册](showcase/README.md) · [实时场景与媒体规格](skin-studio/windows-preview.md)
 
+### 实时场景怎么调
+
+打开 **外观 → 壁纸工作区 → 播放**。在「实时渲染」里选择性能模式并设置帧率上限。想保留更多细节可以选「画质优先」，需要降低占用时可以切到「均衡模式」或「节能模式」。这些选择对本机所有实时场景生效。
+
+如果壁纸提供了可以识别的时钟、日期、音频响应或其他组件，下方会显示「场景组件」。开关按壁纸保存，与 Studio 里的「此场景的小组件」同步。音频响应使用系统输出音量，曲目显示需要播放器提供媒体信息。静态封面和直接录进视频的时钟无法单独调整。[查看工作区截图](showcase/README.md#workspace-230)
+
+<a id="notifications"></a>
+
+### 点击通知后回到哪个窗口
+
+在有皮肤的 Codex 运行期间，点击消息通知会优先回到原窗口。Windows 有时会额外启动官方客户端。Studio 核对通知、窗口身份和原会话状态后，尽早收起这次激活产生的副窗。切回后只清除任务栏角标，列表里的未读标记由客户端管理。
+
+较早的通知可能缺少客户端回执。如果能根据新收到的通知标识唯一匹配侧栏中的本机会话，Studio 会尝试选中它。目标不明确、你已开始其他操作或正在更新时，Studio 会放弃补选。系统可能短暂显示额外窗口。不要为了处理通知而结束正在使用的客户端进程。
+
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **从旧版升级到 2.2.0** 时，1.9.5 至 2.1.0 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
+- **从旧版升级到 2.3.0** 时，1.9.5 至 2.2.0 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
 - **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消；安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **更新官方 Codex** 仍从 Codex 自身入口进行。两个产品的版本互相独立。
 - **顶栏没有「外观」时**，请从管理器选择 **启动 Codex** 或 **重新应用**，也可从开始菜单选择 **Codex - 带壁纸启动**。等工作界面加载后再看顶栏。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览时**，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者时**，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.2.0.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.3.0.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

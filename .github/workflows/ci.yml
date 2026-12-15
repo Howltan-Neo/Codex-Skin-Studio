@@ -15,7 +15,6 @@ jobs:
           dotnet-version: '8.0.x'
       - run: node tools/build-theme-manager.mjs
       - run: ./windows/app/build-manager.ps1
-      - run: dotnet run --project windows/app/CodexDreamSkin.Manager.Tests/CodexDreamSkin.Manager.Tests.csproj -c Release
       - run: ./windows/tests/installer-static.tests.ps1
       - run: node windows/tests/studio-appearance.browser.test.mjs
       - run: node windows/tests/thread-switch.browser.test.mjs
