@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
-import { access, realpath, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -13,86 +12,14 @@ import {
   readControlAction, readStudioPreferences, refreshWallpaperLook, updateControls,
 } from "../scripts/studio-session.mjs";
 
-const browserPaths = [
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-];
+import { openFixtureBrowser } from "./fixture-browser.mjs";
+
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
 
-async function closeBrowser(browser, profile) {
-  if (browser.exitCode === null && browser.signalCode === null && browser.pid) {
-    const exit = new Promise((done) => browser.once("exit", done));
-    browser.kill();
-    await Promise.race([exit, new Promise((done) => setTimeout(done, 5000).unref())]);
-  }
-  await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
-}
-
-async function startBrowser() {
-  const temp = await realpath(tmpdir());
-  const failures = [];
-  for (const executable of browserPaths) {
-    try { await access(executable); } catch { continue; }
-    const profile = await mkdtemp(join(temp, "studio-appearance-browser-"));
-    const browser = spawn(executable, [
-      "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-      "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
-    ], { stdio: "ignore", windowsHide: true });
-    let spawnError;
-    browser.once("error", (error) => { spawnError = error; });
-    const deadline = Date.now() + 45_000;
-    while (!spawnError && browser.exitCode === null && browser.signalCode === null && Date.now() < deadline) {
-      try {
-        const lines = await readFile(join(profile, "DevToolsActivePort"), "utf8");
-        const port = Number(lines.split("\n")[0]);
-        if (Number.isInteger(port) && port > 0 && port <= 65535) return { browser, profile, port };
-      } catch (error) {
-        if (error.code !== "ENOENT" && error.code !== "EBUSY" && error.code !== "EPERM") {
-          await closeBrowser(browser, profile);
-          throw error;
-        }
-      }
-      await new Promise((done) => setTimeout(done, 150));
-    }
-    failures.push(`${executable.split("/").pop()} (${spawnError?.code ?? browser.exitCode ?? "startup timeout"})`);
-    await closeBrowser(browser, profile);
-  }
-  throw new Error(`No independent Chrome or Edge test endpoint available: ${failures.join(", ")}`);
-}
-
-const { browser, profile, port } = await startBrowser();
-let socket;
+const { profile, socket, command, evaluate, close } = await openFixtureBrowser();
 let fixtureServer;
 try {
-  const target = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" }).then((response) => response.json());
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolveOpen, reject) => {
-    socket.addEventListener("open", resolveOpen, { once: true });
-    socket.addEventListener("error", reject, { once: true });
-  });
-  let sequence = 0;
-  const pending = new Map();
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (!message.id || !pending.has(message.id)) return;
-    const { resolve: resolveCommand, reject } = pending.get(message.id);
-    pending.delete(message.id);
-    if (message.error) reject(new Error(message.error.message));
-    else resolveCommand(message.result);
-  });
-  function command(method, params = {}) {
-    const id = ++sequence;
-    return new Promise((resolveCommand, reject) => {
-      pending.set(id, { resolve: resolveCommand, reject });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async function evaluate(expression) {
-    const result = await command("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
-    return result.result.value;
-  }
   async function screenshot(name) {
     const result = await command("Page.captureScreenshot", { format: "png", fromSurface: true });
     await writeFile(join(evidence, name), Buffer.from(result.data, "base64"));
@@ -520,6 +447,39 @@ try {
     const duringBlock = afterBlock?.presented?.filter(time => time >= performance.timeOrigin + blockStart && time <= performance.timeOrigin + waitUntil) ?? [];
     const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.buffered >= 12 &&
       afterBlock?.batch === 4 && afterBlock.rendered >= beforeBlock.rendered + 3 && afterBlock.maxFrameGap < 110);
+    // Switching performance modes keeps the same ticket and canvas. Exercise
+    // both directions with actual VP8 streams, not just fabricated metadata.
+    const displayed = document.getElementById("codex-skin-studio-scene");
+    const resized = [];
+    for (const [batch, width, height, fps] of [[5, 32, 18, 15], [6, 64, 36, 60]]) {
+      source.width = width;
+      source.height = height;
+      const next = new VideoEncoder({
+        output(chunk) {
+          const bytes = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(bytes);
+          resized.push([Number(chunk.type === "key"), chunk.timestamp, btoa(String.fromCharCode(...bytes))]);
+        }, error(error) { throw error; },
+      });
+      next.configure({ codec: "vp8", width, height, framerate: fps, bitrate: 200000 });
+      for (let i = 0; i < 5; i++) {
+        context.fillStyle = i % 2 ? "#007" : "#700";
+        context.fillRect(0, 0, width, height);
+        const frame = new VideoFrame(source, { timestamp: batch * 1000000 + Math.round(i * 1000000 / fps) });
+        next.encode(frame, { keyFrame: i === 0 });
+        frame.close();
+      }
+      await next.flush();
+      next.close();
+      if (!state.setStudioScenePacket(workerTicket, batch, { codec: "vp8", width, height, description: "" }, resized.splice(0)))
+        throw new Error("The player rejected a mode change");
+      for (let i = 0; i < 60 && state.getStudioSceneStats()?.batch !== batch; i++)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      const played = state.getStudioSceneStats();
+      if (!played?.worker || played.batch !== batch || played.width !== width || played.height !== height ||
+          played.rendered < 1 || !displayed?.isConnected || displayed !== document.getElementById("codex-skin-studio-scene"))
+        throw new Error("A resolution change must present new frames without replacing the live canvas");
+    }
     state.clearStudioSceneFrame();
     return { accepted, advanced: stats?.rendered >= 4,
       caughtUp, cleared, threaded: threaded || { beforeBlock, afterBlock },
@@ -581,17 +541,18 @@ try {
     const active = ${active};
     active.setStudioEffects({ brightness: 80, contrast: 110, saturation: 150, dim: 0, blur: 2, flip: 1 });
     active.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 });
-    const pane = getComputedStyle(document.getElementById('root'), '::before');
+    const pane = getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before');
     const titlebar = document.querySelector('[data-app-shell-titlebar]');
     return getComputedStyle(document.body, '::before').filter.includes('brightness(0.8)')
       && getComputedStyle(document.body, '::before').transform.startsWith('matrix(-1.01')
       && getComputedStyle(document.getElementById('root')).filter === 'none'
       && getComputedStyle(document.getElementById('composer')).backdropFilter.includes('blur(15px)')
-      && pane.backdropFilter.includes('blur(12px)') && getComputedStyle(titlebar).backdropFilter === 'none';
+      && pane.backdropFilter.includes('blur(15px)') && getComputedStyle(titlebar).backdropFilter === 'none';
   })()`));
   const materials = await evaluate(`(() => {
     const state = ${active};
-    const style = (id, pseudo) => getComputedStyle(document.getElementById(id), pseudo);
+    const style = (id, pseudo) => getComputedStyle(id === 'glass'
+      ? document.querySelector('[data-dream-titlebar-layer]') : document.getElementById(id), pseudo);
     const global = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
     const areas = ['sidebar','menu','titlebar','composer','assistant','user'];
     const regions = Object.fromEntries(areas.map((area,i) => [area, {
@@ -599,7 +560,7 @@ try {
     }]));
     if (!state.setStudioGlass({ ...global, regions })) return { failed: 'rejected' };
     const read = () => [getComputedStyle(document.querySelector('aside.app-shell-left-panel')),
-      style('root','::after'), style('root','::before'), style('composer'), style('assistant'), style('user')]
+      style('glass','::after'), style('glass','::before'), style('composer'), style('assistant'), style('user')]
       .map(x => [x.backdropFilter, x.backgroundColor, x.boxShadow]);
     const initial = read();
     const invalid = state.setStudioGlass({ ...global, regions: { user: { gloss: 101 } } });
@@ -609,10 +570,10 @@ try {
     state.setStudioGlass({ ...global, regions: { ...regions, composer: { enabled: false } } });
     const off = read()[3];
     state.setStudioGlass({ ...global, regions, enabled: false });
-    const disabled = [style('root','::after').content, style('composer').backdropFilter, style('user').backdropFilter];
+    const disabled = [style('glass','::after').content, style('composer').backdropFilter, style('user').backdropFilter];
     state.setStudioGlass(global);
     return { initial, invalid, remained, changed, off, disabled, restored: [style('composer').backdropFilter,
-      style('root','::before').backdropFilter, style('root','::after').content] };
+      style('glass','::before').backdropFilter, style('glass','::after').content] };
   })()`);
   assert.equal(materials.invalid, false);
   assert.deepEqual(materials.remained, materials.initial);
@@ -627,8 +588,77 @@ try {
   assert.ok(materials.changed[3][0].includes("blur(22px)"));
   assert.equal(materials.off[0], "none");
   assert.deepEqual(materials.disabled, ["none", "none", "none"]);
-  assert.ok(materials.restored[0].includes("blur(15px)") && materials.restored[1].includes("blur(12px)"));
+  assert.ok(materials.restored[0].includes("blur(15px)") && materials.restored[1].includes("blur(15px)"));
   assert.equal(materials.restored[2], "none");
+  const topJoins = await evaluate(`(() => {
+    const state = ${active};
+    const base = { enabled: true, sidebar: true, titlebar: true, blur: 12, gloss: 80 };
+    const layer = document.querySelector("[data-dream-titlebar-layer]");
+    const read = regions => {
+      state.setStudioGlass({ ...base, regions });
+      const pane = getComputedStyle(layer, "::before"), menu = getComputedStyle(layer, "::after");
+      return [pane.clipPath.split("(")[0], pane.backdropFilter, menu.content, menu.boxShadow,
+        pane.backgroundColor, menu.backdropFilter];
+    };
+    const custom = { enabled: true, blur: 7, gloss: 55, transparency: 32 };
+    try {
+      return [read({}), read({menu:{enabled:true},titlebar:{enabled:true}}),
+        read({menu:custom,titlebar:custom}), read({menu:custom}), read({menu:{enabled:false}})];
+    } finally { state.setStudioGlass({...base,blur:15,gloss:90}); }
+  })()`);
+  assert.deepEqual(topJoins[0], topJoins[1], "Enabled-only rows keep one continuous menu surface");
+  assert.equal(topJoins[2][0], "polygon");
+  assert.match(topJoins[2][1], /blur\(7px\)/);
+  assert.equal(topJoins[2][2], "none");
+  assert.equal(topJoins[3][0], "inset");
+  assert.match(topJoins[3][3], /0px 1px 0px 0px inset/);
+  assert.match(topJoins[3][5], /blur\(7px\)/);
+  assert.equal(topJoins[4][5], "none");
+  const switches = await evaluate(`(async () => {
+    const state = ${active};
+    const layer = document.querySelector("[data-dream-titlebar-layer]");
+    const motion = document.createElement("div");
+    motion.id = "codex-skin-studio-scene";
+    motion.setAttribute("data-ready", "");
+    document.body.append(motion);
+    // The structural selector cache is updated after the scene becomes ready.
+    for (let attempt = 0; attempt < 40 && !getComputedStyle(layer).getPropertyValue("--ds-chrome-transmission"); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const results = [];
+    try {
+      for (const titlebar of [true, false]) {
+        for (const [m,t] of [[true,true],[false,true],[false,false],[true,false],[true,true]]) {
+          state.setStudioGlass({ enabled:true, titlebar, sidebar:true, blur:12, gloss:80,
+            regions:{ menu:{enabled:m}, titlebar:{enabled:t} } });
+          const row = pseudo => {
+            const s = getComputedStyle(layer, pseudo);
+            const ctx = document.createElement("canvas").getContext("2d");
+            ctx.fillStyle = s.backgroundColor;
+            ctx.fillRect(0,0,1,1);
+            return [s.backdropFilter,ctx.getImageData(0,0,1,1).data[3]];
+          };
+          const joined = getComputedStyle(layer, "::after").content === "none";
+          results.push([m,t,joined,row(joined ? "::before" : "::after"),row("::before")]);
+        }
+      }
+    } finally {
+      motion.remove();
+      state.setStudioGlass({enabled:true,titlebar:true,sidebar:true,blur:15,gloss:90});
+    }
+    return results;
+  })()`);
+  const lit = switches[0][3];
+  assert.match(lit[0], /blur\(12px\)/);
+  assert.ok(lit[1] < 255);
+  const flat = switches[2][3];
+  assert.equal(flat[0], "none");
+  assert.ok(flat[1] > 0 && flat[1] < lit[1], JSON.stringify({flat,lit}));
+  for (const [m,t,joined,menu,title] of switches) {
+    assert.equal(joined, m === t);
+    assert.deepEqual(menu, m ? lit : flat, "Only the menu switch changes the menu");
+    assert.deepEqual(title, t ? lit : flat, "Only the title switch changes the title");
+  }
   const materialPreview = await evaluate(`(() => {
     const state = ${active}, root = document.documentElement;
     const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
@@ -638,7 +668,7 @@ try {
       opacity: state.config.wallpaperReveal, framing: ${JSON.stringify(reframed.theme.wallpaperFraming)}, transparency,
     }, true);
     const read = () => [getComputedStyle(document.querySelector('aside.app-shell-left-panel')),
-      getComputedStyle(document.getElementById("root"), "::before"), getComputedStyle(document.getElementById('composer'))]
+      getComputedStyle(document.querySelector("[data-dream-titlebar-layer]"), "::before"), getComputedStyle(document.getElementById('composer'))]
       .map(s => [s.backgroundColor, s.backdropFilter, s.boxShadow]);
     const tests = [];
     for (const dark of [false, true]) {
@@ -738,6 +768,14 @@ try {
   })()`);
   assert.deepEqual(composerRadii, {home:"22px",homeExpanded:"28px",threadCompact:"9999px",threadExpanded:"22px"},
     "The glass follows whichever composer element owns the native radius");
+  assert.equal(await evaluate(`(() => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "ComposerLayoutRoot ComposerSurface";
+    wrapper.innerHTML = '<div style="border-radius:3px"><div class="ComposerLayoutBody" style="--composer-surface-border-radius:28px"></div></div>';
+    document.querySelector("main").append(wrapper);
+    try { return getComputedStyle(wrapper.firstChild.firstChild).borderRadius; }
+    finally { wrapper.remove(); }
+  })()`), "28px", "A nested composer must keep its own radius beyond the direct child boundary");
   const composerMismatches = await evaluate(`(() => {
     const active = ${active};
     const main = document.querySelector("main");
@@ -797,22 +835,39 @@ try {
   assert.deepEqual(composerMismatches, [], "Each composer has one rounded glass surface through state and zoom changes");
   assert.match(await evaluate(`(() => {
     window.dispatchEvent(new Event("resize"));
-    return getComputedStyle(document.getElementById("root"), "::before").backdropFilter;
-  })()`), /blur\(12px\)/);
+    return getComputedStyle(document.querySelector("[data-dream-titlebar-layer]"), "::before").backdropFilter;
+  })()`), /blur\(15px\)/);
   await evaluate(`(() => {
     window.dispatchEvent(new Event("resize"));
     window.dispatchEvent(new Event("resize"));
   })()`);
-  assert.equal(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), "none");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before').backdropFilter"), "none");
   await evaluate("new Promise(resolve => setTimeout(resolve, 220))");
-  assert.match(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), /blur\(12px\)/);
+  assert.match(await evaluate("getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before').backdropFilter"), /blur\(15px\)/);
   assert.deepEqual(await evaluate(`(() => {
     const row = document.getElementById('menu-row');
-    const layer = getComputedStyle(document.getElementById('root'), '::before');
+    const layer = getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before');
     const backing = document.querySelector('[data-app-shell-surface-backing]');
     return [row.getBoundingClientRect().height, getComputedStyle(row, '::before').content,
       layer.height, layer.pointerEvents, getComputedStyle(backing, '::after').boxShadow];
   })()`), [36, "none", "70px", "none", "none"]);
+  const glassLayerInfo = `(() => {
+    const frame = document.getElementById('root');
+    const layers = frame.querySelectorAll(':scope > [data-dream-titlebar-layer]');
+    const layer = layers[0];
+    return [layers.length, layer?.getAttribute('aria-hidden'), layer && getComputedStyle(layer).display,
+      layer && getComputedStyle(layer, '::before').pointerEvents, getComputedStyle(frame, '::before').clipPath,
+      frame.style.getPropertyValue('--ds-titlebar-pane-clip')];
+  })()`;
+  const decorativeLayer = [1, "true", "contents", "none", "none", ""];
+  assert.deepEqual(await evaluate(glassLayerInfo), decorativeLayer, "Only the decorative child owns the glass");
+  await evaluate("document.querySelector('[data-dream-titlebar-layer]').remove()");
+  await evaluate(`(async () => {
+    for (let i = 0; i < 40 && !document.querySelector('[data-dream-titlebar-layer]'); ++i) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  })()`);
+  assert.deepEqual(await evaluate(glassLayerInfo), decorativeLayer, "Repair a removed layer without duplicates");
   // Check rendered pixels, not just computed styles. A separate menu layer must
   // sit underneath the native buttons even at full opacity.
   await evaluate(`(() => {
@@ -870,6 +925,383 @@ try {
     return [panel.getBoundingClientRect().top, panel.firstElementChild.getBoundingClientRect().top];
   })()`;
   const [originalSidebarTop, sidebarContentTop] = await evaluate(sidebarTop);
+  // Compare effective tint, blur and edge highlight, including dormant overrides.
+  const compareChrome = (state, panel, layer) => {
+    const context = document.createElement("canvas").getContext("2d");
+    const read = (node, pseudo) => {
+      const css = getComputedStyle(node, pseudo);
+      context.clearRect(0,0,1,1);
+      context.fillStyle = css.backgroundColor;
+      context.fillRect(0,0,1,1);
+      const color = [...context.getImageData(0,0,1,1).data];
+      const highlight = css.boxShadow.match(/rgba?\([^)]+\)/)?.[0] ?? "none";
+      return [color, css.backdropFilter, highlight === "rgba(255, 255, 255, 0)" ? "none" : highlight];
+    };
+    const sample = () => {
+      const joined = getComputedStyle(layer, "::after").content === "none";
+      return [read(panel), read(layer, joined ? "::before" : "::after"), read(layer,"::before")];
+    };
+    const failed = [];
+    let count = 0;
+    const check = (label, actual, expected) => {
+      count++;
+      if (JSON.stringify(actual) !== JSON.stringify(expected) && failed.length < 4) failed.push({label,actual,expected});
+    };
+    const names = ["sidebar","menu","titlebar"];
+    const base = {enabled:true, sidebar:true, titlebar:true, blur:12, gloss:80};
+    const use = prefs => {
+      if (!state.setStudioGlass(prefs)) throw Error("Invalid glass test");
+      return sample();
+    };
+    const off = use({...base, enabled:false})[0];
+    const on = use(base)[0];
+    for(const enabled of [true,false]){
+      const inherited = {...base,sidebar:enabled,titlebar:enabled};
+      const rows = use(inherited);
+      check("inherited",rows,names.map(()=> enabled ? on : off));
+      for(let mask=0;mask<8;mask++){
+        const regions = Object.fromEntries(names.map((k,i) => [k,mask & (1<<i) ? {enabled:true} :
+          {enabled:false,blur:24,gloss:100,transparency:91}]));
+        const current = use({...inherited,regions});
+        check("overrides "+mask,current,names.map(k=>regions[k].enabled ? on : off));
+        check("master off "+mask,use({...inherited,regions,enabled:false}),[off,off,off]);
+      }
+    }
+    for(const blur of [0,12,15,24]){
+      const prefs = {...base,blur,gloss:blur ? 55 : 0};
+      const paints = use(prefs);
+      check("global "+blur, paints,[paints[0],paints[0],paints[0]]);
+      const region = {enabled:true, blur, gloss:prefs.gloss};
+      const regions = Object.fromEntries(names.map(k=>[k,region]));
+      check("explicit "+blur,use({...base,regions}),paints);
+      for(const key of names) {
+        const updated=use({...base,regions:{[key]:region}});
+        check("only "+key+" "+blur,updated,names.map(k=> k===key ? paints[0] : on));
+      }
+    }
+    const custom={enabled:true,blur:22,gloss:70,transparency:39};
+    const all=use({...base,regions:Object.fromEntries(names.map(k=>[k,custom]))});
+    check("custom",all,[all[0],all[0],all[0]]);
+    for (const key of names) {
+      const separate=use({...base,regions:{[key]:custom}});
+      check("opacity "+key,separate,names.map(k=>k===key ? all[0] : on));
+    }
+    return {count,failed,off,on,custom:all[0]};
+  };
+  const chromeChecks = await evaluate(`(async () => {
+    const state = ${active};
+    const layer = document.querySelector("[data-dream-titlebar-layer]");
+    const panel = document.getElementById("docked-sidebar");
+    const scene = document.createElement("canvas");
+    scene.id = "codex-skin-studio-scene";
+    scene.dataset.ready = "";
+    const html = document.documentElement;
+    const original = html.getAttribute("data-theme");
+    const checks = [];
+    try {
+      for (const live of [false,true]) {
+        if (live) document.body.append(scene);
+        for (const shell of ["light","dark"]) {
+          html.setAttribute("data-theme",shell);
+          for (let i=0; i<50; i++) {
+            if (Boolean(getComputedStyle(layer).getPropertyValue("--ds-chrome-transmission")) === live &&
+                html.getAttribute("data-dream-shell") === shell) break;
+            await new Promise(resolve => setTimeout(resolve,20));
+          }
+          if (Boolean(getComputedStyle(layer).getPropertyValue("--ds-chrome-transmission")) !== live ||
+              html.getAttribute("data-dream-shell") !== shell) throw Error("Chrome fixture did not settle");
+          checks.push((${compareChrome})(state,panel,layer));
+        }
+      }
+    } finally {
+      scene.remove();
+      html.setAttribute("data-theme",original);
+      state.setStudioGlass({enabled:true,sidebar:true,titlebar:true,blur:15,gloss:90});
+    }
+    return checks;
+  })()`);
+  for (const check of chromeChecks) {
+    assert.deepEqual(check.failed, []);
+    assert.equal(check.off[1], "none");
+    assert.equal(check.off[2], "none");
+    assert.equal(check.on[1], "blur(12px) saturate(1.12)");
+    assert.equal(check.on[2], "rgba(255, 255, 255, 0.16)");
+    assert.equal(check.custom[0][3], 156);
+  }
+  console.log("Chrome material comparisons", chromeChecks.reduce((sum, x) => sum + x.count, 0));
+  await evaluate("new Promise(resolve => setTimeout(resolve, 240))");
+  for (const enabled of [true, false]) {
+    await evaluate(`${active}.setStudioGlass({enabled:true,sidebar:true,titlebar:true,blur:12,gloss:80,
+      regions:{sidebar:{enabled:${enabled}},menu:{enabled:${enabled}},titlebar:{enabled:${enabled}}}})`);
+    const menuColor = await screenPixel(480, 22);
+    assert.deepEqual(await screenPixel(480, 56), menuColor, "Titlebar and menu have the same fill");
+    assert.deepEqual(await screenPixel(130, 56), menuColor, "Sidebar matches both rows on a uniform backdrop");
+  }
+  await evaluate(`${active}.setStudioGlass({enabled:true,sidebar:true,titlebar:true,blur:15,gloss:90})`);
+  // Check both sides of the first physical sidebar row. With zero blur,
+  // rounding the menu outwards at 110% used to double-paint this pixel.
+  const oldZoom = await evaluate("document.getElementById('root').style.zoom");
+  try {
+    for (const zoom of [1, 1.1, 1.2]) {
+      for (const enabled of [true,false]) {
+        const seam = await evaluate(`(async () => {
+          document.getElementById("root").style.zoom = ${zoom};
+          ${active}.setStudioGlass({enabled:true,sidebar:${enabled},titlebar:${enabled},blur:0,gloss:0});
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return Math.round(document.getElementById("docked-sidebar").getBoundingClientRect().top);
+        })()`);
+        const tint = await screenPixel(48, seam - 4);
+        for (const y of [seam - 1, seam, seam + 2]) {
+          assert.deepEqual(await screenPixel(48, y), tint, `One tint at zoom ${zoom}, glass ${enabled}, row ${y}`);
+        }
+      }
+    }
+  } finally {
+    await evaluate(`document.getElementById("root").style.zoom = ${JSON.stringify(oldZoom)};
+      ${active}.setStudioGlass({enabled:true,sidebar:true,titlebar:true,blur:15,gloss:90})`);
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  }
+  // The native separator is a child of the sidebar. Its active half extends
+  // into the next sibling, so checking the separator's bounds alone misses a
+  // backdrop-filter stacking context that swallows every pointer event.
+  const resizeTargets = await evaluate(`(() => {
+    const state = ${active};
+    const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
+    const row = document.createElement("div");
+    row.setAttribute("data-app-shell-workspace-row", "");
+    row.style.cssText = "position:fixed;left:0;top:80px;width:220px;height:100px;display:flex;isolation:isolate;z-index:1000";
+    row.innerHTML = '<aside class="app-shell-left-panel" style="position:relative;width:90px">' +
+      '<div role="separator" aria-orientation="vertical" style="position:absolute;inset:0 -8px 0 auto;width:16px;z-index:20;pointer-events:none">' +
+      '<span style="position:absolute;inset:0 0 0 50%;pointer-events:auto"></span></div></aside>' +
+      '<main style="position:relative;flex:1;isolation:isolate"></main>';
+    document.getElementById("root").append(row);
+    const [panel, main] = row.children;
+    const handle = panel.firstElementChild;
+    const failures = [];
+    try {
+      for (const glass of [base, { ...base, titlebar: false },
+        { ...base, sidebar: false, regions: { sidebar: { enabled: true, blur: 9 } } },
+        { ...base, enabled: false }]) {
+        state.setStudioGlass(glass);
+        for (const zoom of [.5, 1, 1.1, 1.2, 1.5, 2, 3]) {
+          row.style.zoom = zoom;
+          for (const width of [90, 121.5, 74]) {
+            panel.style.width = width + "px";
+            const rect = panel.getBoundingClientRect();
+            const hit = dx => document.elementFromPoint(rect.right + dx * zoom, rect.top + rect.height / 2);
+            if (![1, 4, 6].every(dx => handle.contains(hit(dx))) ||
+                !panel.contains(hit(-4)) || !main.contains(hit(11))) {
+              failures.push([glass, zoom, width]);
+            }
+          }
+        }
+      }
+      return failures;
+    } finally {
+      row.remove();
+      state.setStudioGlass(base);
+    }
+  })()`);
+  assert.deepEqual(resizeTargets, [], "Glass must preserve native resize and adjacent click targets");
+  // Count affected elements, not wall-clock time. A class attribute above
+  // another [class] selector can force a rematch of every project and chat
+  // when the native separator changes its cursor on press and release.
+  const cursorEvents = [];
+  let traceComplete;
+  const traced = new Promise(resolve => { traceComplete = resolve; });
+  const collectCursorTrace = event => {
+    const message = JSON.parse(event.data);
+    if (message.method === "Tracing.tracingComplete") traceComplete();
+    if (message.method !== "Tracing.dataCollected") return;
+    for (const e of message.params.value) {
+      if (e.name === "UpdateLayoutTree" || e.name === "sidebar-cursor-start" || e.name === "sidebar-cursor-end") {
+        cursorEvents.push(e);
+      }
+    }
+  };
+  socket.addEventListener("message", collectCursorTrace);
+  try {
+    await command("Tracing.start", { categories: "devtools.timeline,blink.user_timing", transferMode: "ReportEvents" });
+    let cursors;
+    try {
+      cursors = await evaluate(`(() => {
+        const panel = document.getElementById("docked-sidebar");
+        const rows = document.createElement("div");
+        rows.className = "flex min-w-0 flex-1 overflow-hidden";
+        rows.innerHTML = '<div class="project"><span class="label">Entry</span><button style="cursor:pointer">Open</button></div>'.repeat(320);
+        const handle = document.createElement("div");
+        handle.setAttribute("role", "separator");
+        const sheet = document.createElement("style");
+        sheet.textContent = "#docked-sidebar.cursor-col-resize {cursor:col-resize}";
+        panel.append(sheet, rows, handle);
+        try {
+          void panel.offsetWidth;
+          performance.mark("sidebar-cursor-start");
+          panel.classList.add("cursor-col-resize");
+          const read = node => getComputedStyle(node).cursor;
+          const actual = [read(handle), read(rows.firstElementChild), read(rows.querySelector("button"))];
+          panel.classList.remove("cursor-col-resize");
+          void panel.offsetWidth;
+          performance.mark("sidebar-cursor-end");
+          return actual;
+        } finally {
+          panel.classList.remove("cursor-col-resize");
+          sheet.remove(); rows.remove(); handle.remove();
+        }
+      })()`);
+    } finally {
+      await command("Tracing.end");
+    }
+    let deadline;
+    try {
+      await Promise.race([traced, new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("Sidebar cursor trace timeout")), 8000);
+      })]);
+    } finally {
+      clearTimeout(deadline);
+    }
+    const start = cursorEvents.find(e => e.name === "sidebar-cursor-start");
+    const end = cursorEvents.find(e => e.name === "sidebar-cursor-end");
+    assert.ok(start && end && end.ts >= start.ts, "Both edges of the native resize gesture were traced");
+    const counts = cursorEvents.filter(e => e.name === "UpdateLayoutTree" && e.tid === start.tid &&
+      e.ts >= start.ts && e.ts <= end.ts).map(e => e.args.elementCount).filter(Number.isFinite);
+    assert.ok(counts.length >= 2 && Math.max(...counts) < 32,
+      "Press and release must avoid restyling 320 list rows: " + JSON.stringify(counts));
+    assert.deepEqual(cursors, ["col-resize", "auto", "pointer"]);
+    console.log("Sidebar press and release recalculated element counts", counts);
+  } finally {
+    socket.removeEventListener("message", collectCursorTrace);
+  }
+  // Drag through fractional widths in both directions. Read each frame
+  // before the next move, without a resize event or a settling delay.
+  const dragSeams = await evaluate(`(async () => {
+    const frame = document.getElementById("root");
+    const panel = document.getElementById("docked-sidebar");
+    const title = document.querySelector("[data-app-shell-titlebar]");
+    const layer = frame.querySelector(':scope > [data-dream-titlebar-layer]');
+    const original = [frame, panel, title].map(el => el.style.cssText);
+    const failures = [];
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      frame.style.width = "600px";
+      await nextFrame();
+      for (const zoom of [1, 1.1, 1.2, 1.5, .8]) {
+        frame.style.zoom = zoom;
+        for (const width of [290.25, 296.75, 307.5, 320, 301.75, 277.25, 290]) {
+          panel.style.width = title.style.left = width + "px";
+          await nextFrame();
+          const pane = getComputedStyle(layer, "::before");
+          const edge = [...pane.clipPath.matchAll(/(-?[\\d.]+)px 100%/g)].at(-1);
+          const right = panel.getBoundingClientRect().right;
+          const left = frame.getBoundingClientRect().left + Number(edge?.[1]) * frame.currentCSSZoom;
+          if (layer.parentElement !== frame || frame.style.getPropertyValue("--ds-titlebar-pane-clip") ||
+              !edge || Math.round(left * devicePixelRatio) !== Math.round(right * devicePixelRatio) ||
+              !pane.backdropFilter.includes("blur") || !getComputedStyle(panel).backdropFilter.includes("blur")) {
+            failures.push({ zoom, width, left, right });
+          }
+        }
+      }
+    } finally {
+      [frame, panel, title].forEach((el, i) => el.style.cssText = original[i]);
+      await nextFrame();
+    }
+    return failures;
+  })()`);
+  assert.deepEqual(dragSeams, [], "Top glass must meet the moving sidebar on the same device pixel");
+  // Sample at one height so the blurred menu contribution is constant.
+  // A snapped join retains the same single highlight at fractional widths.
+  const edgePixel = await screenPixel(289, 56);
+  const resizePair = width => evaluate(`(async () => {
+    document.getElementById("docked-sidebar").style.width =
+      document.querySelector("[data-app-shell-titlebar]").style.left = ${width} + "px";
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`);
+  try {
+    for (const width of [296.75, 277.25]) {
+      await resizePair(width);
+      const x = Math.round(width);
+      assert.deepEqual(await screenPixel(x - 1, 56), edgePixel, "No doubled glass at the sidebar edge");
+      assert.deepEqual(await screenPixel(x, 56), coveredSeam, "No visible wallpaper gap at the header edge");
+    }
+  } finally {
+    await resizePair(290);
+  }
+  const busyResize = await evaluate(`(async () => {
+    const state = ${active};
+    const panel = document.getElementById("docked-sidebar");
+    const title = document.querySelector("[data-app-shell-titlebar]");
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    // Let the new sidebar mount before simulating streaming DOM changes.
+    await delay(200);
+    const start = state.metrics.partPasses;
+    const card = document.createElement("div");
+    card.className = "rounded-2xl";
+    card.hidden = true;
+    document.getElementById("quota-card").after(card);
+    try {
+      for (let step = 0; step < 12; step++) {
+        panel.style.width = title.style.left = 290 + Math.min(step + 1, 11 - step) * 3 + "px";
+        card.innerHTML = '<div class="@container/settings-row"><progress value="' + step + '" max="12"></progress></div>';
+        await delay(16);
+      }
+      const during = state.metrics.partPasses - start;
+      await delay(200);
+      return [during, state.metrics.partPasses - start,
+        !!getComputedStyle(card).getPropertyValue("--ds-quota-track")];
+    } finally {
+      panel.style.width = title.style.left = "290px";
+      card.remove();
+    }
+  })()`);
+  assert.deepEqual(busyResize, [0, 1, true], "Merge pending content scans during a drag and cover the new content on release");
+  const scrollGlass = await evaluate(`(async () => {
+    const sidebar = document.getElementById("docked-sidebar");
+    const thread = document.getElementById("scroll");
+    const start = thread.scrollTop;
+    thread.classList.add("thread-scroll-container");
+    const frames = new Set();
+    try {
+      for (let i = 0; i < 24; i++) {
+        thread.scrollTop = 20 + Math.abs(12 - i) * 15;
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const pane = getComputedStyle(document.querySelector("[data-dream-titlebar-layer]"), "::before");
+        const side = getComputedStyle(sidebar);
+        frames.add([pane.clipPath, pane.backdropFilter, side.backdropFilter,
+          side.backgroundColor, pane.backgroundColor].join("|"));
+      }
+      return [frames.size, getComputedStyle(sidebar).willChange,
+        getComputedStyle(document.querySelector("[data-dream-titlebar-layer]"), "::before").willChange,
+        getComputedStyle(thread).willChange, getComputedStyle(document.body, "::before").willChange];
+    } finally {
+      thread.scrollTop = start;
+      thread.classList.remove("thread-scroll-container");
+    }
+  })()`);
+  assert.deepEqual(scrollGlass, [1, "backdrop-filter", "backdrop-filter", "scroll-position", "transform"]);
+  const motionGlass = await evaluate(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.id = 'codex-skin-studio-scene';
+    const alpha = () => [getComputedStyle(document.getElementById('docked-sidebar')),
+      getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before')].map(style => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = style.backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data[3];
+      });
+    const before = alpha();
+    document.body.append(canvas);
+    try {
+      // The worker publishes its first frame after the canvas insertion pass.
+      await new Promise(resolve => setTimeout(resolve, 220));
+      const pending = alpha();
+      canvas.dataset.ready = '';
+      await new Promise(resolve => setTimeout(resolve, 180));
+      return [before, pending, alpha()];
+    } finally { canvas.remove(); }
+  })()`);
+  assert.deepEqual(motionGlass[0], motionGlass[1]);
+  motionGlass[2].forEach((alpha, i) => assert.ok(
+    Math.abs(255 - alpha - .35 * (255 - motionGlass[0][i])) < 2, JSON.stringify(motionGlass)));
   const nativeHeader = "document.querySelector('[data-app-shell-titlebar]')";
   const featureHeader = await evaluate(`(() => {
     const header = ${nativeHeader};
@@ -924,11 +1356,11 @@ try {
   await evaluate("document.getElementById('root').setAttribute('data-app-shell-responsive-sidebar','true')");
   assert.deepEqual(await evaluate(sidebarTop), [originalSidebarTop, sidebarContentTop]);
   await evaluate("document.getElementById('docked-sidebar').remove()");
-  assert.equal(await evaluate("getComputedStyle(document.getElementById('root'), '::before').backdropFilter"), "none");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-dream-titlebar-layer]'), '::before').backdropFilter"), "none");
   const flatHeader = await screenPixel(745, 56);
   assert.deepEqual(flatHeader, await screenPixel(758, 56));
   assert.deepEqual(flatHeader, await screenPixel(758, 40));
-  assert.notDeepEqual(flatHeader, await screenPixel(758, 32));
+  assert.deepEqual(flatHeader, await screenPixel(758, 32), "Flat menu and titlebar retain one tint");
   assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'), '::after').boxShadow"), "none");
   await evaluate(`${active}.setStudioGlass({ enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 })`);
   const contrastOf = (checks, wallpaper) => {
@@ -994,6 +1426,14 @@ try {
         </section>
       </div>
       <section id="process-tail" data-history-section data-open="true">准备验证</section>
+      <div id="process-bridge" data-open="true">
+        <div style="height:16px"></div>
+        <div data-transcript-key="message-call-test"><div data-history-message-id>
+          <div data-completed-response-item><div id="bridge-copy" data-markdown-text-style="assistant-message">进度说明<br>第二行</div></div>
+        </div></div>
+      </div>
+      <div id="process-next" data-turn-activity-window data-open="true">下一条命令</div>
+      <div id="sent-region" data-open="true"><div data-transcript-key="message-user"><div data-conversation-bubble>用户消息</div></div></div>
       <div id="process-live" data-live-response-surface>
         <div class="group/activity-header"><span id="process-status" data-shimmer-visibility-root style="color:transparent">正在检查</span></div>
       </div>
@@ -1002,7 +1442,7 @@ try {
     </div>`;
   await evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(processFixture)})`);
   await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
-  const processChecks = [["#process-comment", "#process-window"], ["#process-command", "#process-window"],
+  const processChecks = [["#bridge-copy", "#process-bridge"], ["#process-comment", "#process-window"], ["#process-command", "#process-window"],
     ["#process-history-note", "#process-window"], ["#process-status", "#process-live"],
     ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]];
   assert.match(await evaluate("getComputedStyle(document.getElementById('process-window')).backdropFilter"), /blur/);
@@ -1014,11 +1454,16 @@ try {
     const tail = style("process-tail");
     const frame = bounds("process-window");
     return {
-      painted: ["process-window", "process-tail", "process-live", "process-standalone", "process-reply"].every(id =>
+      painted: ["process-window", "process-tail", "process-bridge", "process-next", "process-live", "process-standalone", "process-reply"].every(id =>
         style(id).backgroundColor !== "rgba(0, 0, 0, 0)" && style(id).boxShadow === "none"),
-      nested: ["process-history", "process-history-note"].every(id => style(id).backgroundColor === "rgba(0, 0, 0, 0)"),
+      nested: ["process-history", "process-history-note", "sent-region", "bridge-copy"].every(id => style(id).backgroundColor === "rgba(0, 0, 0, 0)"),
       joined: activity.borderBottomLeftRadius === "0px" && tail.borderTopLeftRadius === "0px" &&
-        activity.borderTopLeftRadius !== "0px" && tail.borderBottomLeftRadius !== "0px" &&
+        activity.borderTopLeftRadius !== "0px" && tail.borderBottomLeftRadius === "0px" &&
+        style("process-bridge").borderRadius === "0px" && style("process-next").borderTopLeftRadius === "0px" &&
+        Math.abs(bounds("process-bridge").left - frame.left) < 1 &&
+        Math.abs(bounds("bridge-copy").left - bounds("process-fixture").left) < 1 &&
+        Math.abs(bounds("process-tail").bottom - bounds("process-bridge").top) < 1 &&
+        Math.abs(bounds("process-bridge").bottom - bounds("process-next").top) < 1 &&
         Math.abs(frame.bottom - bounds("process-tail").top) < 1,
       leftGutter: frame.left < bounds("process-fixture").left &&
         Math.abs(bounds("process-history-note").left - bounds("process-fixture").left) < 1,
@@ -1031,7 +1476,7 @@ try {
   const conversation = await evaluate(`(() => {
     const state = ${active};
     const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
-    const ids = ['process-window','process-tail','process-live','process-standalone','process-reply'];
+    const ids = ['process-window','process-tail','process-bridge','process-live','process-standalone','process-reply'];
     const layers = () => ids.map(id => {
       const node = document.getElementById(id);
       const css = getComputedStyle(node);
@@ -1423,6 +1868,25 @@ try {
       </div><div data-dil-response>
         <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
+      <div id="output-frame" data-local-conversation-final-assistant data-markdown-text-style="assistant-message">
+        <div id="output-block" data-code-block data-markdown-copy="code-block" data-theme="light"
+          style="background:white;color:black;color-scheme:light;width:calc(100% + 32px);margin-inline:-16px">
+          <div id="output-heading" data-markdown-copy="exclude" style="position:sticky;top:0;background:white;color:black">
+            JavaScript <button id="output-copy" style="color:black">Copy</button>
+          </div>
+          <div id="output-scroll" style="overflow:auto"><pre style="background:white;margin:0"><code id="output-code"
+            style="color:black;display:block;width:1600px"><span id="output-keyword" style="color:var(--color-codex-syntax-keyword)">keyword</span>
+            <span id="output-literal" style="color:var(--color-codex-syntax-literal)">literal</span>
+            <span id="output-string" style="color:var(--color-codex-syntax-string)">string</span>
+            <span id="output-variable" style="color:var(--color-codex-syntax-variable)">variable</span>
+            <span id="output-name" style="color:var(--color-codex-syntax-name)">name</span>
+            <span id="output-attribute" style="color:var(--color-codex-syntax-attribute)">attribute</span>
+            <span id="output-comment" style="color:var(--color-codex-syntax-comment)">comment</span></code></pre></div>
+        </div>
+        <pre id="output-text" style="background:white;color:black">Plain text</pre>
+        <p><code id="output-inline" style="background:white;color:black">inline</code></p>
+        <div contenteditable="true"><pre id="output-editor" style="background:rgb(21 40 62)">Draft</pre></div>
+      </div>
       <div id="native-table-container" data-markdown-table="true" style="position:relative">
         <div id="native-table-scroll" style="overflow:auto">
           <div><table id="native-table" style="width:calc(100% + 32px)">
@@ -1443,6 +1907,7 @@ try {
     const assistant = document.getElementById("assistant");
     assistant.style.width = "calc(100% - 64px)";
     assistant.insertAdjacentHTML("beforeend", ${JSON.stringify(structuredFixture)});
+    assistant.after(document.getElementById("output-frame"));
   })()`);
   const structuredChecks = ["#structured-heading", "#structured-paragraph", "#structured-paragraph strong",
     "#structured-paragraph a", "#structured-list li", "#structured-quiz-label", "#structured-formula"].map(selector => [selector, "#assistant"]);
@@ -1475,7 +1940,27 @@ try {
     })()`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), palette);
     assert.equal(await evaluate("document.documentElement.dataset.theme"), native);
-    const themedChecks = [...checks, ...structuredChecks, ["#send", "#send"], ["#send-active", "#send-active"],
+    const output = await evaluate(`(() => {
+      const node = id => document.getElementById("output-" + id);
+      const style = id => getComputedStyle(node(id));
+      const frame = node("frame").getBoundingClientRect(), box = node("block").getBoundingClientRect();
+      const scroll = node("scroll");
+      scroll.scrollLeft = 400;
+      return [style("block").colorScheme, style("heading").position, style("block").backgroundColor,
+        style("code").backgroundColor, getComputedStyle(node("code").parentElement).backgroundColor,
+        Math.abs(frame.right - box.right - (box.left - frame.left)) < 1, box.left > frame.left,
+        scroll.scrollLeft > 0, style("inline").display, style("editor").backgroundColor,
+        style("text").overflowX, style("copy").pointerEvents, style("variable").color !== style("code").color];
+    })()`);
+    assert.match(output[2], /\/ 0\.56\)/, "Only one translucent inset inside the reply");
+    assert.deepEqual(output.slice(0, 2), [palette, "sticky"]);
+    assert.deepEqual(output.slice(3), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", true, true, true,
+      "inline", "rgb(21, 40, 62)", "auto", "auto", true]);
+    const themedChecks = [...checks, ...structuredChecks,
+      ...["keyword", "literal", "string", "variable", "name", "attribute", "comment"]
+        .map(key => ["#output-" + key, ["#output-frame", "#output-block"]]),
+      ["#output-code", ["#output-frame", "#output-block"]], ["#output-copy", "#output-heading"],
+      ["#output-text", ["#output-frame", "#output-text"]], ["#output-inline", ["#output-frame", "#output-inline"]], ["#send", "#send"], ["#send-active", "#send-active"],
       ["#settings", "#settings"], ["#settings-description", "#settings"], ["#settings-dropdown", "#settings-dropdown"],
       ["#quota-title", "#quota-card"], ["#quota-reset", "#quota-card"], ["#quota-remaining", "#quota-card"],
       ["#usage-overview", "#usage-overview"], ["#usage-analysis", "#usage-tabs"],
@@ -1503,6 +1988,19 @@ try {
     assert.deepEqual(meters.map(([value]) => value), [63, 8]);
     assert.ok(meters.every(([, fill, track]) => fill !== "auto" && fill !== track));
     assert.notEqual(meters[0][1], meters[1][1], "The low-quota warning keeps its distinct color");
+    // Inline size/paint changes on the shell must not invalidate descendant
+    // meter styles. The card is identifiable from its settings row alone.
+    assert.equal(await evaluate(`(() => {
+      const card = document.getElementById("quota-card");
+      const old = card.style.cssText;
+      const read = () => [getComputedStyle(card).backgroundColor,
+        getComputedStyle(document.getElementById("quota-progress")).accentColor].join("|");
+      const before = read();
+      try {
+        card.style.cssText = "background-color:white;width:320px";
+        return before === read();
+      } finally { card.style.cssText = old; }
+    })()`), true, "Quota colors must be independent of inline style attributes");
     const graphicChecks = [["#diagram-dark-ink", "#diagram-dark-ink"], ["#diagram-light-ink", "#diagram-light-ink"]];
     const diagramRatios = await evaluate(`(${contrastOf})(${JSON.stringify(graphicChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(diagramRatios.every(ratio => ratio >= 7), `${palette} native diagram contrast: ${diagramRatios}`);
@@ -1626,7 +2124,8 @@ try {
     const nativeQuizRatios = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks)}, ${native === "dark" ? 255 : 0})`);
     assert.ok(nativeQuizRatios.every(ratio => ratio >= 4.5), `Native ${native} quiz contrast: ${nativeQuizRatios}`);
   }
-  await evaluate(`document.getElementById("structured-fixture").remove();
+  await evaluate(`document.getElementById("output-frame").remove();
+    document.getElementById("structured-fixture").remove();
     document.getElementById("messaging-fixture").remove();
     document.getElementById("process-fixture").remove();
     document.getElementById("usage-scroll").remove();
@@ -2207,16 +2706,143 @@ try {
   await updateControls(session, previewPreferences, true);
   await evaluate("document.getElementById('workspace-layout-toggle').setAttribute('aria-pressed', 'false')");
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "list" } });
+  assert.deepEqual(await evaluate(`(() => {
+    const mode = ${root}.querySelector('[data-setting="scene-performance"]');
+    const fps = ${root}.querySelector('[data-setting="scene-fps"]');
+    const group = mode.closest('section');
+    return { value: mode.value, options: [...mode.options].map(o => [o.value, o.textContent]),
+      beforeFps: !!(mode.compareDocumentPosition(fps) & Node.DOCUMENT_POSITION_FOLLOWING),
+      hint: group.querySelector('#studio-scene-performance-hint').textContent,
+      described: mode.getAttribute('aria-describedby') === fps.getAttribute('aria-describedby') };
+  })()`), { value: "0", options: [["0", "智能模式"], ["1", "画质优先"], ["2", "均衡模式"], ["3", "节能模式"]],
+    beforeFps: true, hint: "根据设备能力和实时负载，自动调整场景画质与帧率。", described: true });
+  for (const mode of [1, 2, 3, 0]) {
+    await evaluate(`(() => {
+      const control = ${root}.querySelector('[data-setting="scene-performance"]');
+      control.focus(); control.value = '${mode}'; control.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.deepEqual(await readControlAction(session), { action: { kind: "scene-performance", value: mode } });
+    await updateControls(session, { ...previewPreferences, scenePerformance: mode, sceneFps: 60 }, true);
+    assert.deepEqual(await evaluate(`[${root}.querySelector('[data-setting="scene-performance"]').value,
+      ${root}.querySelector('[data-setting="scene-fps"]').value]`), [String(mode), "60"]);
+    assert.match(await evaluate(`${root}.querySelector('#studio-scene-performance-hint').textContent`),
+      [/自动调整/, /原始清晰度/, /1080p · 30 FPS/, /720p · 15 FPS/][mode]);
+  }
+  await updateControls(session, { ...previewPreferences, wallpaperIdentity: "a".repeat(64) }, true);
+  await evaluate(`(() => {
+    const mode = ${root}.querySelector('[data-setting="scene-performance"]');
+    mode.value = '2'; mode.dispatchEvent(new Event('change'));
+  })()`);
+  await updateControls(session, { ...previewPreferences, wallpaperIdentity: "b".repeat(64) }, false);
+  assert.deepEqual(await readControlAction(session), { action: { kind: "scene-performance", value: 2 } },
+    "A device-wide setting remains valid across a rotation");
+  assert.equal(await evaluate(`${root}.querySelector('[data-setting="scene-performance"]').value`), "2");
+  await updateControls(session, previewPreferences, true);
   const favoritesId = "studio-favorites";
   const favorites = { id: favoritesId, name: "收藏", wallpaperIds: [], intervalMinutes: 5, shuffle: false };
   const normalList = { id: "ordinary", name: "日常", wallpaperIds: ["fixture-other"], intervalMinutes: 10, shuffle: false };
   const fixtureScene = { id: "fixture-scene", title: "Clock scene", type: "场景", canFavorite: true, favorite: false };
+  const clock = { key: "clock", label: "数字时间", enabled: true, defaultEnabled: true };
+  const audio = { key: "audio", label: "音频响应", enabled: false, defaultEnabled: false };
   await finishStudioWorkspace(session, {
-    current: fixtureScene, favoritePlaylist: favorites, favoriteRotating: false,
+    current: { ...fixtureScene, widgets: [clock, audio] }, favoritePlaylist: favorites, favoriteRotating: false,
     items: [{ id: "fixture-scene", type: "scene", title: "Clock scene", canApply: true },
       { id: "fixture-other", type: "picture", title: "Another wallpaper", canApply: true }],
     lists: [normalList], selected: "ordinary", rotating: true, imported: [],
   });
+  const renderBounds = await evaluate(`(() => {
+    const panel = ${root}.querySelector('.dock-controls');
+    const mode = ${root}.querySelector('[data-setting="scene-performance"]');
+    const cap = ${root}.querySelector('[data-setting="scene-fps"]');
+    const group = mode.closest('section');
+    group.scrollIntoView({ block: "center", behavior: "instant" });
+    const mr = mode.getBoundingClientRect(), cr = cap.getBoundingClientRect();
+    const bounds = group.getBoundingClientRect(), viewport = panel.getBoundingClientRect();
+    const labels = [...group.querySelectorAll(".setting-caption label")];
+    return { oneLine: labels.length === 2 && labels.every(label =>
+        label.clientHeight <= 1.8 * parseFloat(getComputedStyle(label).fontSize)), aligned: Math.abs(mr.left - cr.left) < 1 && Math.abs(mr.width - cr.width) < 1 && mr.bottom <= cr.top,
+      readable: group.scrollWidth <= group.clientWidth + 1 && bounds.top >= viewport.top - 1 &&
+        bounds.bottom <= viewport.bottom + 1 && mr.height > 20 && cr.height > 20 };
+  })()`);
+  assert.deepEqual(renderBounds, { oneLine: true, aligned: true, readable: true }, "Full mode and cap controls fit in the narrow workspace");
+  await screenshot("workspace-performance.png");
+  const widgetSection = `${root}.querySelector('.studio-widgets')`;
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.checked)`), [true, false]);
+  // A native change is orthogonal to the appearance JSON. Use the very same
+  // mount path as the running watcher, without closing or rebuilding the pane.
+  const widgetLayout = `(() => {
+    const panel = ${root}.querySelector('.dock-controls');
+    const toggle = ${widgetSection}.querySelector('input');
+    return [panel.scrollTop, Math.round(toggle.getBoundingClientRect().top), ${root}.activeElement === toggle];
+  })()`;
+  await evaluate(`(() => {
+    const toggle = ${widgetSection}.querySelector('input');
+    toggle.focus({preventScroll:true});
+    toggle.scrollIntoView({block:'center',behavior:'instant'});
+  })()`);
+  const widgetAnchor = await evaluate(widgetLayout);
+  assert.ok(widgetAnchor[0] > 0 && widgetAnchor[2]);
+  await mountControls(session, appearanceSource, previewPreferences, 1);
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  await mountControls(session, appearanceSource, previewPreferences, 1);
+  assert.deepEqual(await readControlAction(session), { action: null });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, { ...audio, enabled: true }] } });
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.checked)`), [true, true]);
+  assert.deepEqual(await evaluate(widgetLayout), widgetAnchor);
+  await mountControls(session, appearanceSource, previewPreferences, 2);
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  // Do not lose another edit that arrives while the first reply is in flight.
+  await mountControls(session, appearanceSource, previewPreferences, 3);
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, { ...audio, enabled: true }] } });
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, audio] } });
+  assert.deepEqual(await evaluate(widgetLayout), widgetAnchor);
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.checked)`), [true, false]);
+  await evaluate("Object.defineProperty(document, 'hidden', {configurable:true, value:true})");
+  await mountControls(session, appearanceSource, previewPreferences, 4);
+  assert.deepEqual(await readControlAction(session), { action: null }, "A hidden workspace does no background read");
+  await evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, audio] } });
+  // Even if a native filesystem event was missed, stable preferences may
+  // not suppress reconciliation. A click must survive the background read.
+  await evaluate("window.originalNow=Date.now;Date.now=()=>window.originalNow()+6000");
+  try {
+    await mountControls(session, appearanceSource, previewPreferences, 4);
+  } finally {
+    await evaluate("Date.now=window.originalNow;delete window.originalNow");
+  }
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "status" });
+  await evaluate(`${root}.querySelector('[aria-label="下一张壁纸"]').click()`);
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, audio] } });
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "next-active" });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [clock, audio] } });
+  assert.deepEqual(await evaluate(widgetLayout), widgetAnchor);
+  await evaluate(`${widgetSection}.querySelector('input').click()`);
+  assert.deepEqual((await readControlAction(session)).workspace,
+    { operation: "widget", id: fixtureScene.id, key: "clock", enabled: false });
+  await evaluate(`${widgetSection}.querySelectorAll('input')[1].click()`);
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [{ ...clock, enabled: false }, audio] } });
+  assert.deepEqual((await readControlAction(session)).workspace,
+    { operation: "widget", id: fixtureScene.id, key: "audio", enabled: true });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [{ ...clock, enabled: false }, { ...audio, enabled: true }] } });
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.checked)`), [false, true]);
+  assert.deepEqual(await evaluate(widgetLayout), widgetAnchor);
+  await evaluate(`${widgetSection}.querySelector('button').click()`);
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "widget", id: fixtureScene.id, key: "reset" });
+  await finishStudioWorkspace(session, { current: { ...fixtureScene, widgets: [
+    { key: "datetime", label: "时间组件总开关", enabled: false, defaultEnabled: false },
+    { ...clock, requires: "datetime" }, { key: "weekday", label: "星期", enabled: true, defaultEnabled: true, requires: "datetime" }, audio] } });
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('label')].map(i => i.textContent.trim())`),
+    ["时间组件总开关", "数字时间", "星期", "音频响应"], "Reused controls must follow the new scene's order");
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => [i.checked, i.disabled])`),
+    [[false, false], [true, true], [true, true], [false, false]]);
+  await evaluate(`${widgetSection}.querySelector('input').click()`);
+  assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.disabled)`), [false, false, false, false]);
+  assert.deepEqual((await readControlAction(session)).workspace,
+    { operation: "widget", id: fixtureScene.id, key: "datetime", enabled: true });
+  await finishStudioWorkspace(session, { current: fixtureScene });
+  assert.equal(await evaluate(`${widgetSection}.hidden`), true, "Non-widget scenes must not retain previous controls");
   const visibleIds = `[...${root}.querySelectorAll('.studio-tile')].map(tile => tile.dataset.id)`;
   assert.deepEqual(await evaluate(visibleIds), ["fixture-other"]);
   await evaluate(`${root}.querySelector('#studio-tab-library').click()`);
@@ -2290,6 +2916,11 @@ try {
         const overflow = controls.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className);
         const button = ${dock}.getBoundingClientRect();
         const toggle = document.getElementById('workspace-layout-toggle').getBoundingClientRect();
+        const corner = root.querySelector('.studio-viewport > [data-icon=locate]').getBoundingClientRect();
+        const grid = root.querySelector('.studio-grid').getBoundingClientRect();
+        if (corner.width < 35 || corner.height !== corner.width || corner.right > grid.right - 10 ||
+            corner.right < grid.right - 32 || corner.bottom > grid.bottom || corner.bottom < grid.bottom - 20 ||
+            corner.top < grid.top || corner.left < grid.left) overflow.push("locator");
         return { error, overflow, center: Math.abs(button.top + button.height / 2 - toggle.top - toggle.height / 2),
           height: Math.abs(button.height - toggle.height), overlap: button.right > toggle.left };
       })()`);
@@ -2318,7 +2949,7 @@ try {
       const panel = ${root}.querySelector('.settings').getBoundingClientRect();
       const target = document.querySelector('[data-app-shell-tab-panel-controller=right]').getBoundingClientRect();
       const titlebar = document.querySelector('[data-app-shell-titlebar]').getBoundingClientRect();
-      const size = getComputedStyle(frame, '::before');
+      const size = getComputedStyle(frame.querySelector('[data-dream-titlebar-layer]'), '::before');
       const [leftEdge] = [...size.clipPath.matchAll(/(-?[\\d.]+)px 100%/g)].slice(-1);
       const button = ${dock}.getBoundingClientRect();
       const toggle = document.getElementById('workspace-layout-toggle').getBoundingClientRect();
@@ -2347,10 +2978,11 @@ try {
     return {
       header: labels('.dock-heading-actions button'),
       current: labels('.studio-bar button'),
+      corner: labels('.studio-viewport > button'),
       adjacent: root.querySelector('.studio-refresh-actions button').nextElementSibling
         .getAttribute('aria-label') === '取消收藏当前壁纸',
     };
-  })()`), { header: ["清除壁纸并停止轮播", "关闭"], current: ["暂停壁纸", "下一张", "刷新", "♥ 已收藏"], adjacent: true });
+  })()`), { header: ["清除壁纸并停止轮播", "关闭"], current: ["暂停壁纸", "下一张", "刷新", "♥ 已收藏"], corner: ["定位当前壁纸"], adjacent: true });
   const closeBox = await evaluate(`(() => {
     const box = ${root}.querySelector('.dock-close').getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -2642,6 +3274,7 @@ try {
 
   await removeFromSession(session);
   assert.equal(await evaluate("document.getElementById('root').hasAttribute('data-dream-titlebar-pane')"), false);
+  assert.equal(await evaluate("document.querySelectorAll('[data-dream-titlebar-layer]').length"), 0);
   assert.deepEqual(await evaluate(`({sameDocument: window.documentMarker === 42,
     sameDraft: window.draftMarker === document.getElementById('draft'),
     draft: document.getElementById('draft').value, scroll: document.getElementById('scroll').scrollTop,
@@ -2716,7 +3349,9 @@ try {
   })()`);
   await evaluate(`${settingsRoot}.querySelector('.trigger').click();
     ${settingsRoot}.querySelector('[aria-label="外观菜单"] button').click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 10);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting="scene-performance"]').length`), 1,
+    "Closing the workspace restores exactly one mode control to the compact inspector");
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
     "The compact inspector restores the same four region controls after docking");
   const closedPreview = await evaluate(`(async () => {
@@ -2943,6 +3578,30 @@ try {
   assert.deepEqual(await readControlAction(session), { action: null });
   await updateControls(session, preferencesNow, true);
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
+  // Rebind the very same switch before the previous write is acknowledged.
+  const toggleTop = async (area, click = false) => evaluate(`(() => {
+    const panel = ${settingsRoot};
+    panel.querySelector('[data-region="${area}"]').click();
+    const field = panel.querySelector('[data-setting="region-${area}-enabled"]');
+    if (${click}) field.click();
+    return [field.getAttribute("aria-checked"), field.disabled, panel.querySelector(".glass-state").textContent];
+  })()`);
+  const topPrefs = { ...preferencesNow, glass: { ...preferencesNow.glass, enabled:true, titlebar:false } };
+  await updateControls(session, topPrefs);
+  assert.deepEqual(await toggleTop("menu", true), ["true", false, "已开启 · 已自定义"]);
+  assert.deepEqual((await readControlAction(session, 705)).action, {kind:"region-menu-enabled",value:1});
+  assert.deepEqual(await toggleTop("titlebar"), ["false", false, "已关闭 · 跟随默认"]);
+  assert.deepEqual(await toggleTop("titlebar", true), ["true", false, "已开启 · 已自定义"]);
+  const menuOnly = { ...topPrefs, glass: { ...topPrefs.glass, regions: { menu: {enabled:true} } } };
+  await updateControls(session, menuOnly, true, null, 705);
+  assert.deepEqual((await readControlAction(session, 706)).action, {kind:"region-titlebar-enabled",value:1});
+  assert.equal((await toggleTop("menu"))[0], "true");
+  const bothOn = { ...topPrefs.glass, regions:{menu:{enabled:true},titlebar:{enabled:true}} };
+  await updateControls(session, {...topPrefs,glass:bothOn}, true, null, 706);
+  await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false}});
+  for (const area of ["menu","titlebar","sidebar","user","composer","assistant"]) assert.deepEqual(await toggleTop(area), ["false",true,"玻璃已关闭"]);
+  await updateControls(session, preferencesNow);
+  await evaluate(`${settingsRoot}.querySelector('[data-region="sidebar"]').click()`);
   const constancy = await evaluate(`(() => {
     const root = ${settingsRoot};
     const bindings = [...root.querySelectorAll('.glass-controls [data-setting]')];
@@ -3040,6 +3699,58 @@ try {
       first: grid.firstElementChild?.dataset.id, singleTabStop: grid.querySelectorAll('.tile-hit[tabindex="0"]').length === 1 };
   })()`), { bounded: true, empty: true, reused: true, first: "big-0", singleTabStop: true },
     "Changing a filter reuses the thumbnail slots without growing the grid or retaining images");
+  await evaluate(`${settingsRoot}.querySelector('[data-icon="refresh"]').click()`);
+  assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "refresh" } });
+  await finishStudioWorkspace(session, { current: bigLibrary[4999] });
+  assert.deepEqual(await evaluate(`(async () => {
+    const root = ${settingsRoot}, grid = root.querySelector('.studio-grid');
+    const search = root.querySelector('input[type=search]');
+    const locate = root.querySelector('[aria-label="定位当前壁纸"]');
+    const wait = () => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const waitLocated = async () => {
+      const end = performance.now() + 1500;
+      while (!grid.querySelector('[data-located]') && performance.now() < end) await wait();
+    };
+    grid.scrollTop = 0; await wait();
+    const first = locate.getBoundingClientRect();
+    locate.dispatchEvent(new WheelEvent('wheel', { deltaY: 155, bubbles: true, cancelable: true }));
+    const wheel = grid.scrollTop > 100;
+    locate.click(); await waitLocated();
+    const target = grid.querySelector('[data-id="big-4999"]');
+    const bounds = grid.getBoundingClientRect(), tile = target?.getBoundingClientRect();
+    const last = locate.getBoundingClientRect();
+    const fixed = wheel && last.width >= 36 && last.width === last.height &&
+      first.top === last.top && first.left === last.left && last.right < bounds.left + grid.clientWidth &&
+      last.bottom < bounds.bottom && last.bottom > bounds.bottom - 20 && last.right > bounds.right - 32 &&
+      root.elementFromPoint(last.left + last.width / 2, last.top + last.height / 2) === locate;
+    const remote = !!target && target.hasAttribute('data-located') && grid.scrollTop > 50000 &&
+      tile.top >= bounds.top - 1 && tile.bottom <= last.top && grid.childElementCount <= 64;
+    search.value = '海 [ 227 ]'; search.dispatchEvent(new Event('input'));
+    locate.click(); await waitLocated();
+    const hidden = grid.querySelector('[data-id="big-4999"]');
+    const filtered = search.value === '海 [ 227 ]' && !!hidden?.hasAttribute('data-located') &&
+      !!grid.querySelector('[data-id="big-227"]');
+    search.value = '海 [ 228 ]'; search.dispatchEvent(new Event('input')); await wait();
+    const restored = !!grid.querySelector('[data-id="big-228"]') && !grid.querySelector('[data-id="big-4999"]');
+    search.value = ''; search.dispatchEvent(new Event('input')); await wait();
+    return { fixed, remote, filtered, restored };
+  })()`), { fixed: true, remote: true, filtered: true, restored: true },
+  "Locate reaches the virtualized current wallpaper, reveals it through a filter and restores normal filtering");
+  assert.deepEqual(await evaluate(`(async () => {
+    const root = ${settingsRoot}, grid = root.querySelector('.studio-grid');
+    const locate = root.querySelector('[data-icon=locate]');
+    const wait = () => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const results = [];
+    for (const toggle of ['[aria-label="切换列表和卡片视图"]', '[data-icon=stack]', '[data-icon=stack]']) {
+      root.querySelector(toggle).click();
+      grid.scrollTop = grid.scrollHeight;
+      await wait();
+      const last = grid.querySelector('[data-id="big-4999"]').getBoundingClientRect();
+      results.push(last.bottom <= locate.getBoundingClientRect().top);
+    }
+    return results;
+  })()`), [true, true, true], "The last list, stacked and grid tiles scroll clear of the locator");
+  assert.deepEqual(await readControlAction(session), { action: null }, "Locating never applies or changes playback");
   await evaluate(`${dock}.click(); ${dock}.click()`);
   const reopened = await readControlAction(session, 902);
   assert.deepEqual(reopened.workspace, { operation: "list" });
@@ -3049,10 +3760,10 @@ try {
   await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites,
     items: [bigLibrary[0],bigLibrary[1]], lists: [], imported: [] }, null, 902);
   assert.equal(await evaluate(`${settingsRoot}.querySelector('.studio-current strong').textContent`), fixtureScene.title);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 12,
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 13,
     "Reopening restores all framing and playback fields");
   await evaluate(`${dock}.click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 9);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 10);
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
     "The compact inspector restores the same four region controls after docking");
   // Saving an older draft must not overwrite an edit made in the desktop.
@@ -3114,7 +3825,6 @@ try {
   assert.equal((await readControlAction(session)).workspace, undefined, "A closed collection cannot request another batch");
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
-  socket?.close();
   fixtureServer?.close();
-  await closeBrowser(browser, profile);
+  await close();
 }

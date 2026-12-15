@@ -5,6 +5,7 @@ await ReleaseClientTests.RunAsync();
 await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
 await WallpaperAppearanceTests.RunAsync();
+SceneWidgetStoreTests.Run();
 GalleryLayoutTests.Run();
 GallerySortingTests.Run();
 StudioUsageTests.Run();

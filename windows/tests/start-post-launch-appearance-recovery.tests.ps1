@@ -141,6 +141,12 @@ function Start-DreamSkinCodex {
   return 909
 }
 function Invoke-MockForegroundInjector {
+  if ($args.Count -ne 11 -or
+      ($args[0..7] -join ' ') -cne '--max-semi-space-size=4 mock-injector.mjs --watch --port 9335 --browser-id fixture-browser --theme-dir' -or
+      $args[9] -cne '--pause-file' -or
+      (Split-Path $args[8] -Leaf) -cne 'active-theme' -or (Split-Path $args[10] -Leaf) -cne 'paused') {
+    throw 'The Node heap option must precede the injector and preserve all watcher arguments.'
+  }
   if ($script:scenario -ceq 'foreground-superseded') {
     $script:themeFingerprint = 'theme-newer'
   }

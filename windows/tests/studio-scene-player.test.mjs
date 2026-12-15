@@ -87,3 +87,35 @@ test("an early clock jump without a full buffer cannot park the worker", () => {
   assert.equal(drawn.at(-1)[1], 12000000);
   stop();
 });
+
+test("a fractional clock origin cannot loop at a frame deadline", () => {
+  const { advance, send, drawn, stop } = playback();
+  advance(25.2);
+  send([0, 50]);
+  advance(180);
+  assert.deepEqual(drawn.map(([, timestamp]) => timestamp), [0, 50000]);
+  stop();
+});
+
+// The worker receives batches of frames. One interruption can leave the
+// first frame of *every* batch overdue even after delivery is regular again.
+for (const [fps, size, stall] of [[60, 3, 375], [30, 2, 700], [15, 1, 500]]) {
+  test(`QHD ${fps} fps recovers cadence after the playback queue runs dry`, () => {
+    const { advance, send, drawn, stop } = playback();
+    const period = 1000 / fps;
+    let frame = 0;
+    const burst = () => send(Array.from({ length: size }, () => frame++ * period));
+    burst();
+    for (let i = 0; i < 160; i++) {
+      advance(stall + i * size * period + (i * 47 % 29) * 23 / 29);
+      burst();
+    }
+    const fresh = drawn.find(([time]) => time >= stall);
+    assert.ok(fresh && fresh[0] <= stall + 1, "no extra preroll after a stall");
+    const steady = drawn.filter(([time]) => time >= stall + 20 * size * period);
+    assert.ok(steady.length >= size * 137, `lost cadence: ${steady.length} frames`);
+    assert.ok(steady.every(([time, stamp], i) => !i ||
+      (time - steady[i - 1][0] <= period + 6 && stamp > steady[i - 1][1])));
+    stop();
+  });
+}

@@ -9,7 +9,63 @@ import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createStudioLookDeadline } from "../scripts/injector.mjs";
-import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, studioWallpaperIdentity } from "../scripts/studio-session.mjs";
+import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, restoreStudioNotification, studioWallpaperIdentity, watchStudioWidgets } from "../scripts/studio-session.mjs";
+
+test("legacy and malformed mode values keep automatic playback and the user's frame cap", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-performance-"));
+  try {
+    const pause = join(root, "paused");
+    for (const mode of [undefined, true, -1, 4, 1.25, "1", {}]) {
+      await writeFile(join(root, "studio-appearance.json"),
+        JSON.stringify({ version: 1, sceneFps: 30, scenePerformance: mode }));
+      const preferences = await readStudioPreferences(pause);
+      assert.equal(preferences.scenePerformance ?? 0, 0);
+      assert.equal(preferences.sceneFps, 30);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Widget notifications track only committed changes to the active scene, including reset", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-widget-watch-"));
+  const pause = join(root, "paused"), dir = join(root, "scene-widgets");
+  const first = "a".repeat(64), second = "b".repeat(64);
+  let active = first, watcher, events = 0;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+  const changed = async edit => {
+    const before = events;
+    await edit();
+    for (let i = 0; i < 30 && events === before; i++) await settle();
+    assert.ok(events > before, "Expected a notification for the visible wallpaper");
+    await settle();
+  };
+  try {
+    watcher = await watchStudioWidgets(pause, () => active, () => events++);
+    const temp = join(dir, first + ".json.pending");
+    await writeFile(join(dir, second + ".json"), "{}");
+    await writeFile(temp, '{"audio":true}');
+    await settle();
+    assert.equal(events, 0);
+    await changed(() => fs.rename(temp, join(dir, first + ".json")));
+    await changed(() => unlink(join(dir, first + ".json")));
+    active = second;
+    const previous = events;
+    await writeFile(join(dir, first + ".json"), "{}");
+    await settle();
+    assert.equal(events, previous);
+    await changed(() => unlink(join(dir, second + ".json")));
+    watcher.close();
+    await rm(dir, { recursive: true });
+    const target = join(root, "outside");
+    await mkdir(target);
+    await symlink(target, dir, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(watchStudioWidgets(pause, () => active, () => {}));
+    assert.deepEqual(await readdir(target), []);
+    await unlink(dir);
+  } finally {
+    watcher?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("the real resume CLI completes even when Studio cannot reconnect", async () => {
   // A direct import misses the circular entry-point dependency on injector.mjs.
@@ -122,6 +178,15 @@ test("Wallpaper colors, framing overlays, filters and six glass regions follow t
     assert.equal((await look(a)).effects.brightness, 100);
     assert.deepEqual(await look(b), second);
     await set(a, "scene-fps", 60);
+    for (const value of [3, 1, 2, 0]) {
+      await set(a, "scene-performance", value);
+      assert.equal((await look(b)).scenePerformance, value);
+      assert.equal((await look(a)).sceneFps, 60);
+    }
+    for (const invalid of [-1, 4, 1.5, "2", null]) {
+      await assert.rejects(set(a, "scene-performance", invalid), /Unknown Studio action/);
+    }
+    assert.equal((await look(a)).scenePerformance, 0);
     await set(a, "set-panel-scale", 115);
     assert.equal((await look(b)).sceneFps, 60);
     assert.equal((await look(b)).panelScale, 115);
@@ -199,6 +264,7 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     await set("set-panel-scale", 150);
     await set("palette-mode", 3);
     await set("scene-fps", 60);
+    await set("scene-performance", 3);
     await set("effect-saturation", 200);
     await set("effect-dim", 77);
     await set("effect-flip", 1);
@@ -225,6 +291,7 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     await set("region-menu-reset");
     const after = await readStudioPreferences(pause);
     assert.equal(after.sceneFps, 60);
+    assert.equal(after.scenePerformance, 3);
     assert.equal(after.panelScale, 150);
     assert.equal(after.paletteMode, 3);
     assert.deepEqual(after.effects, { blur: 0, brightness: 100, contrast: 100, saturation: 100, dim: 77, flip: 1 });
@@ -236,6 +303,7 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     const reset = await readStudioPreferences(pause);
     assert.equal(reset.glass.blur, 12);
     assert.deepEqual(reset.glass.regions, after.glass.regions);
+    assert.equal(reset.scenePerformance, 3);
     const corrupted = JSON.parse(raw);
     corrupted.glass.regions.sidebar = { blur: "30px", color: "url(foo)", transparency: 0, enabled: "no" };
     corrupted.glass.regions.newpane = { enabled: true };
@@ -340,5 +408,58 @@ test("Glass settings never follow a redirected configuration directory", async (
     } finally { await unlink(alias); }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a stale toast can only select its exact local row once, without touching a prompt", async () => {
+  const id = "local:01234567-89ab-4cde-8fab-0123456789ab";
+  const salt = "0E".repeat(16);
+  const digest = createHash("sha256").update(salt + id).digest("hex").toUpperCase();
+  async function run(scenario) {
+    let clicks = 0, current = scenario === "selected";
+    const events = new Map();
+    const row = {
+      isConnected: true, matches: () => true, closest: () => null, getClientRects: () => [{}],
+      getAttribute(key) {
+        if (key === "aria-current") return current ? "page" : null;
+        if (key === "data-app-action-sidebar-thread-id") return id;
+        assert.fail("Nothing except a row id and current selection may be inspected");
+      },
+      click() { clicks++; current = true; },
+    };
+    const unrelated = { ...row,
+      getAttribute: key => key === "aria-current" ? null : "local:12345678-1234-5678-9123-123456789aaa",
+      click() { assert.fail("Another conversation was selected"); } };
+    const env = {
+      proof: scenario === "wrong" ? "F".repeat(96) : salt + digest,
+      deadline: Date.now() + (scenario === "old" ? -10 : 1200),
+      crypto: globalThis.crypto, TextEncoder,
+      window: { addEventListener(key, cb) { events.set(key, cb); }, removeEventListener(key) { events.delete(key); } },
+      setTimeout(cb) {
+        if (scenario === "interrupt") events.get("keydown")();
+        if (scenario === "recycle") row.isConnected = false;
+        if (scenario === "arrived") current = true;
+        queueMicrotask(cb);
+      },
+      document: {
+        hidden: scenario === "hidden", hasFocus: () => scenario !== "blurred",
+        documentElement: { getAttribute: () => scenario === "paused" ? "paused" : "active" },
+        querySelector: () => scenario === "dialog" ? {} : null,
+        querySelectorAll(selector) {
+          assert.match(selector, /data-app-action-sidebar-thread-host-id="local"/);
+          return scenario === "duplicate" ? [row, { ...row }] : [unrelated, row];
+        },
+      },
+    };
+    const result = await runInNewContext("(" + restoreStudioNotification.toString() + ")(proof, deadline)", env);
+    assert.equal(events.size, 0);
+    return { result, clicks };
+  }
+  assert.deepEqual(await run("target"), { result: true, clicks: 1 });
+  for (const scenario of ["selected", "arrived"]) {
+    assert.deepEqual(await run(scenario), { result: true, clicks: 0 });
+  }
+  for (const scenario of ["wrong", "old", "duplicate", "interrupt", "recycle", "dialog", "hidden", "paused", "blurred"]) {
+    assert.deepEqual(await run(scenario), { result: false, clicks: 0 }, scenario);
   }
 });

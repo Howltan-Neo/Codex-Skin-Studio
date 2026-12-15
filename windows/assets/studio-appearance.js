@@ -433,6 +433,7 @@
         border-color: var(--line); background-color: var(--hover);
       }
       .setting select { min-width: min(9.4em, 100%); justify-self: end; }
+      .setting select:is([data-setting=scene-performance], [data-setting=scene-fps]) { width: 9.4em; }
       .surface :is(select,input[type=text]:not([inputmode]),input[type=number],input[type=search]):focus {
         border-color: var(--outline); background-color: var(--lift); box-shadow: 0 0 0 2px var(--wash); outline: none;
       }
@@ -560,6 +561,7 @@
       }
       .studio-controls-group h3 > svg { height: 1.3em; width: 1.3em; }
       .studio-controls-group p { color: var(--muted); }
+      #studio-scene-performance-hint { color: var(--muted); margin: .25em 0 0; font-size: .93em; line-height: 1.5; }
       .dock-content .setting { padding: .35em .36em; }
       .studio-list-tools { flex-wrap: wrap; margin: 0; gap: .56em; }
       .studio-list-tools > label {
@@ -575,6 +577,13 @@
       }
       .studio-list-tools button[type=submit]:hover { background: var(--accent); color: var(--lift); }
       .studio-list-tools button[type=submit][data-dirty] { box-shadow: inset 0 0 0 1px var(--outline); }
+      .studio-widgets[hidden] { display: none; }
+      .studio-widgets h3 { display: flex; align-items: center; gap: .4em; }
+      .studio-widgets h3 .item { margin-inline-start: auto; }
+      .studio-widget-rows { display: flex; flex-wrap: wrap; gap: .35em 1em; }
+      .studio-widget-rows label { display: inline-flex; align-items: center; gap: .5em; min-height: 2.4em; cursor: pointer; overflow-wrap: anywhere; }
+      .studio-widget-rows input { accent-color: var(--accent); }
+      .studio-widget-rows label:has(input:disabled) { opacity: .6; cursor: default; }
       .studio-rotation > .studio-list-tools { gap: .5em; }
       .studio-rotation .studio-list-tools > select[aria-label="播放列表"] { min-width: min(10em, 100%); flex: 1; }
       .studio-rotation form.studio-list-tools { margin-block-start: .65em; }
@@ -586,7 +595,27 @@
         display: flex; flex-direction: column; min-height: 13.5em; flex: 1; gap: .57em;
         overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
       }
-      .studio-gallery > :not(.studio-grid) { flex: none; min-width: 0; }
+      .studio-gallery > :not(.studio-viewport) { flex: none; min-width: 0; }
+      /* The grid recycles its children. Keep the locator on the viewport so
+         it stays put and the last tile can scroll clear of its hit target. */
+      .studio-viewport {
+        --locate-size: clamp(36px, 3em, 48px);
+        --locate-gap: .6em;
+        --locate-room: calc(var(--locate-size) + 2 * var(--locate-gap));
+        position: relative; display: flex; flex: 1; min-height: 6em; min-width: 0;
+      }
+      .studio-viewport:has(> .item:disabled) { --locate-room: 0px; }
+      .surface .studio-viewport > .item[data-icon=locate] {
+        position: absolute; z-index: 3; right: calc(10px + var(--locate-gap)); bottom: var(--locate-gap);
+        width: var(--locate-size); height: var(--locate-size); border-radius: 50%;
+        background: color-mix(in srgb, var(--accent) 6%, var(--lift)); color: var(--accent);
+        box-shadow: 0 2px 6px #080f2926, inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line));
+      }
+      .surface .studio-viewport > .item[data-icon=locate]:disabled { display: none; }
+      .surface .studio-viewport > .item[data-icon=locate]:is(:hover,:focus-visible) {
+        background: var(--accent); color: var(--lift);
+      }
+      .studio-viewport > .item svg { width: 55%; height: 55%; }
       .studio-gallery .studio-footer {
         display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; min-height: 2.45em; gap: .25em;
       }
@@ -596,6 +625,7 @@
       .studio-gallery .studio-list-tools > button[aria-expanded=true] { background: var(--wash); color: var(--accent); }
       .studio-gallery .studio-list-tools > button[aria-expanded] { padding-inline: .62em; }
       .studio-tile > .tile-hit { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; border-radius: inherit; }
+      .studio-tile[data-located] .art { outline: 3px solid var(--accent); outline-offset: -3px; box-shadow: 0 0 0 4px var(--wash); }
       .studio-tile:focus-within .art { outline: 2px solid var(--accent); outline-offset: 0; }
       .studio-tile > .tile-hit:focus-visible { outline: none; }
       .studio-tile[data-unavailable] { opacity: .65; cursor: default; }
@@ -632,9 +662,10 @@
       .studio-draft input[type=number] { width: 5em; }
       .studio-grid {
         --gap: .76em; --columns: 3; --pitch: 9.2em; --caption: 2.25em;
-        position: relative; flex: 1; min-height: 6em; display: grid; align-content: start;
+        position: relative; flex: 1; min-width: 0; display: grid; align-content: start;
+        scroll-padding-bottom: var(--locate-room);
         grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: var(--pitch);
-        grid-template-rows: var(--lead,3px) repeat(var(--rows,1), var(--pitch)) var(--tail,3px);
+        grid-template-rows: var(--lead,3px) repeat(var(--rows,1), var(--pitch)) calc(var(--tail,3px) + var(--locate-room));
         gap: 0 var(--gap); padding-inline: .2em; overflow-x: hidden; overflow-y: auto;
         overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable;
         overflow-anchor: none; outline: none;
@@ -709,8 +740,9 @@
       .studio-grid[data-stack] .studio-tile .mark { top: 2.7em; }
       .studio-empty {
         display: flex; flex-direction: column; gap: .9em; align-items: center; justify-content: center;
-        flex: 1; margin: 1.25em auto; padding: 1.6em; color: var(--muted); text-align: center;
+        flex: 1; min-width: 0; margin: auto; padding: 1em 1em var(--locate-room); color: var(--muted); text-align: center;
       }
+      .studio-viewport:has(> .studio-empty:not([hidden])) { flex-basis: auto; }
       .studio-empty svg { width: 2.6em; height: 2.6em; }
       .studio-empty .item { color: var(--accent); background: var(--wash); }
       @container workspace (min-width: 28em) {
@@ -898,6 +930,7 @@
       clear: "M3 6h18M9 6V3h6v3M5.5 6l1 13q.1 2 2.1 2h6.8q2 0 2.1-2l1-13M10 10v7m4-7v7",
       refresh: "M4 10a8.2 8.2 0 0 1 14-4l2 2V3m0 5h-5M20 14a8.2 8.2 0 0 1-14 4l-2-2v5m0-5h5",
       heart: "M12 21 4.1 13.3C-2 7 6.1.2 11 5.2l1 1.1 1-1.1C18-.1 26 7 19.8 13.3Z",
+      locate: "M12 18.5C10.6 17.4 5 12.5 5 8.8a7 7 0 0 1 14 0c0 3.7-5.6 8.6-7 9.7ZM14.35 8.8a2.35 2.35 0 1 1-4.7 0 2.35 2.35 0 1 1 4.7 0ZM7.5 21.5h9",
       search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2.3 5.3L21 21",
       cycle: "M18 2.5 21 6l-3 3M3 10V9q0-3 3-3h15M6 21.5 3 18l3-3m15-1v1q0 3-3 3H3",
       clock: "M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
@@ -1001,7 +1034,7 @@
     let coverTail = Promise.resolve();
     let deferredError = "";
     const persistentActions = new Set(["favorite","auto","favorite-auto","playlist-playback","favorite-playback",
-      "save","import","select","sort"]);
+      "save","import","select","sort","widget"]);
     function reportDeferredError(error) {
       deferredError = error?.message || "部分修改未保存，请刷新工作区重试。";
       if (!menu.hidden) {
@@ -1628,12 +1661,14 @@
       const current = overrides(activeArea);
       const changed = Object.keys(current).length > 0;
       const areaLabel = areaNames.find(([area]) => area === activeArea)[1];
-      const follow = activeArea === "sidebar" ? global("sidebar")
-        : ["titlebar", "menu"].includes(activeArea) ? global("titlebar") : activeArea === "composer" || activeArea === "assistant";
+      const followsGlass = area => area === "sidebar" ? global("sidebar")
+        : area === "titlebar" || area === "menu" ? global("titlebar") : area === "composer" || area === "assistant";
+      const follow = followsGlass(activeArea);
       const active = Boolean(current.enabled ?? follow);
       const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
         transparency: ({ composer: 30, assistant: 14, user: 30 })[activeArea] ?? 40 };
-      const message = !enabled ? "玻璃已关闭" : changed ? "已自定义" : "跟随默认";
+      const mode = changed ? "已自定义" : "跟随默认";
+      const message = !enabled ? "玻璃已关闭" : (active ? "已开启" : "已关闭") + " · " + mode;
       if (regionStatus.textContent !== message) regionStatus.textContent = message;
       regionControls.setAttribute("aria-label", areaLabel + "玻璃参数");
       regionReset.title = "让" + areaLabel + "跟随本张壁纸的默认值";
@@ -1643,7 +1678,9 @@
         const [area, label] = areaNames[index];
         const custom = Object.keys(overrides(area)).length > 0;
         item.toggleAttribute?.("data-custom", custom);
-        item.title = label + (custom ? " · 已自定义" : " · 跟随默认");
+        const isOn = enabled && Boolean(overrides(area).enabled ?? followsGlass(area));
+        item.title = label + (isOn ? " · 玻璃已开启" : " · 玻璃已关闭") +
+          (custom ? " · 已自定义" : " · 跟随默认");
         item.setAttribute("aria-checked", String(area === activeArea));
         item.tabIndex = area === activeArea ? 0 : -1;
       });
@@ -1652,7 +1689,9 @@
           !actions.includes(regionKey(activeArea, field));
         if (!item.control.editing) {
           const isGlobal = current[field] === undefined;
-          item.paint(isGlobal ? defaults[field] : Number(current[field]), isGlobal && field === "transparency", !isGlobal);
+          const value = field === "enabled" ? Number(enabled && active)
+            : isGlobal ? defaults[field] : Number(current[field]);
+          item.paint(value, isGlobal && field === "transparency", !isGlobal);
         }
       }
     }
@@ -1664,7 +1703,11 @@
     playback.addEventListener("toggle", () => positionSurface());
     const x = setting("水平位置", "set-x", { container: playback });
     const y = setting("垂直位置", "set-y", { container: playback });
-    const fps = setting("场景播放帧率", "scene-fps", { container: playback, options: [[15, "15 FPS"], [30, "30 FPS"], [60, "60 FPS"]] });
+    const performanceHint = document.createElement("p");
+    performanceHint.id = "studio-scene-performance-hint";
+    const performanceMode = setting("性能模式", "scene-performance", { container: playback, options: [[0, "智能模式"], [1, "画质优先"], [2, "均衡模式"], [3, "节能模式"]] });
+    const fps = setting("帧率上限", "scene-fps", { container: playback, options: [[15, "15 FPS"], [30, "30 FPS"], [60, "60 FPS"]] });
+    playback.appendChild(performanceHint);
     const effects = [
       ["模糊", "blur", { max: 24, unit: " px" }, 0],
       ["亮度", "brightness", { min: 25, max: 175 }, 100],
@@ -2042,7 +2085,67 @@
       const rating = choose(filters, "内容分级", [["", "全部分级"], ["everyone", "全年龄"],
         ["pg13", "PG-13"], ["mature", "成人级"], ["", "未标注"]]);
       rating.lastChild.value = "unknown";
+      const viewport = element("div", "studio-viewport");
       const grid = element("div", "studio-grid");
+      viewport.appendChild(grid);
+      let locateFrame = 0;
+      function stopLocating() {
+        if (locateFrame) ownerWindow.cancelAnimationFrame(locateFrame);
+        locateFrame = 0;
+      }
+      for (const event of ["wheel", "pointerdown", "keydown"])
+        viewport.addEventListener(event, stopLocating, { passive: true, capture: true });
+      const locate = button(viewport, "定位当前壁纸", () => {
+        const id = snapshot.current?.id;
+        if (!snapshot.items?.some(item => item.id === id)) return;
+        stopLocating();
+        if (!favoritesOnly || !marked.has(id)) setTab("library");
+        showingProperties = false;
+        clearTimeout(locateTimer);
+        grid.querySelector("[data-located]")?.removeAttribute("data-located");
+        locatedId = id;
+        if (!matched.some(item => item.id === id) || grid.hidden) renderLibrary();
+        else layoutTiles();
+        const index = matched.findIndex(item => item.id === id);
+        if (index < 0 || !metrics) return;
+        const targetTop = () => {
+          const row = Math.floor(index / metrics.columns);
+          const inset = Math.max(0, (metrics.visibleHeight - metrics.pitch - metrics.overlap) / 2);
+          return Math.max(0, Math.min(grid.scrollHeight - grid.clientHeight, row * metrics.pitch - inset));
+        };
+        const end = targetTop();
+        const distance = end - grid.scrollTop;
+        const origin = end - Math.sign(distance) * Math.min(Math.abs(distance), metrics.visibleHeight);
+        const instant = Math.abs(distance) < 8 || ownerWindow.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const started = ownerWindow.performance.now();
+        function step(now) {
+          locateFrame = 0;
+          if (closed || gallery.hidden || grid.hidden || locatedId !== id ||
+              snapshot.current?.id !== id || matched[index]?.id !== id) return;
+          const t = instant ? 1 : Math.min(1, Math.max(0, (now - started) / 225));
+          const target = targetTop();
+          grid.scrollTop = target + (origin - target) * (1 - t) ** 3;
+          if (t < 1) {
+            drawTiles(grid.scrollTop, false);
+            locateFrame = ownerWindow.requestAnimationFrame(step);
+            return;
+          }
+          // Resolve the tile by identity only after virtualization has caught up.
+          selectedIndex = index;
+          drawTiles(grid.scrollTop);
+          tiles.get(id)?.setAttribute("data-located", "");
+          locateTimer = setTimeout(() => tiles.get(id)?.removeAttribute("data-located"), 1800);
+        }
+        step(started);
+      }, "locate", true);
+      locate.setAttribute("aria-label", "定位当前壁纸");
+      locate.disabled = true;
+      locate.addEventListener("wheel", event => {
+        if (event.ctrlKey || grid.hidden || !event.deltaY || grid.scrollHeight <= grid.clientHeight) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 2 ? grid.clientHeight : event.deltaMode === 1 ? 16 : 1;
+        grid.scrollTop += event.deltaY * unit;
+      }, { passive: false });
       const view = button(filters, "列表", () => {
         const list = !grid.hasAttribute("data-list");
         grid.toggleAttribute("data-list", list);
@@ -2075,6 +2178,7 @@
       const empty = element("div", "studio-empty");
       const reason = element("span");
       const clearFilter = button(empty, "清除筛选", () => {
+        locatedId = null;
         search.value = type.value = rating.value = "";
         renderLibrary();
         search.focus();
@@ -2189,7 +2293,8 @@
       }
       const { minutes: favoriteMinutes, shuffle: favoriteShuffle, save: favoriteSave } =
         playbackFields(favoriteControls, "收藏", values => operation("favorite-playback", values));
-      gallery.append(collection, favoriteControls, draft, filters, details, grid, empty, footer);
+      viewport.insertBefore(empty, locate);
+      gallery.append(collection, favoriteControls, draft, filters, details, viewport, footer);
       const look = element("div", "");
       const play = element("div", "");
       const group = (parent, label, rows = [], icon = "cycle") => {
@@ -2251,7 +2356,21 @@
       const edit = button(management, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)), "edit");
       const imports = choose(management, "导入 WE 播放列表", [["", "导入 WE 播放列表"]]);
       imports.addEventListener("change", () => { if (imports.value) void operation("import", { id: imports.value }); });
-      group(play, "实时渲染", [fps], "scene");
+      const rendering = group(play, "实时渲染", [performanceMode, fps], "scene");
+      performanceMode.control.setAttribute("aria-describedby", performanceHint.id);
+      fps.control.setAttribute("aria-describedby", performanceHint.id);
+      rendering.appendChild(performanceHint);
+      const widgetGroup = group(play, "场景组件", [], "scene");
+      widgetGroup.classList.add("studio-widgets"); widgetGroup.hidden = true;
+      const widgetRows = element("div", "studio-widget-rows"); widgetGroup.appendChild(widgetRows);
+      const widgetReset = button(widgetGroup.firstElementChild, "恢复默认", () => {
+        const id = snapshot.current?.id; if (!id) return;
+        for (const [key, job] of queued) if (job.kind === "widget" && job.fields.id === id) cancelQueued(key);
+        const version = ++widgetVersion;
+        for (const item of validWidgets()) widgetIntents.set(id + "|" + item.key, { value: item.defaultEnabled, version });
+        paintWidgets();
+        void operation("widget", { id, key: "reset" }).then(() => finishWidgets(id, version));
+      }, "reset");
       for (const [label, rows, icon, batch] of [
         ["画面滤镜", effects.slice(0, 4).map(([row]) => row), "tune", "reset-filters"],
         ["构图与适配", [fit, zoom, x, y, effects[5][0]], "crop", "reset-framing"],
@@ -2309,19 +2428,73 @@
           expand.setAttribute("aria-expanded", String(show));
         }
       }
+      let locatedId = null, locateTimer;
       let snapshot = {};
       let editing = null;
       let showingProperties = false;
       let favoritesOnly = false;
       let closed = false;
-      let pending = false;
+      let pending = null;
       const queued = new Map();
       const favoriteIntents = new Map();
+      const widgetIntents = new Map(), widgetControls = new Map();
+      let widgetVersion = 0;
+      function validWidgets() {
+        return (Array.isArray(snapshot.current?.widgets) ? snapshot.current.widgets : []).filter(item =>
+          item && typeof item.key === "string" && item.key && item.key !== "reset" &&
+          typeof item.label === "string" && item.label.trim() && typeof item.enabled === "boolean" && typeof item.defaultEnabled === "boolean");
+      }
+      function finishWidgets(id, version) {
+        for (const [key, intent] of widgetIntents) if (key.startsWith(id + "|") && intent.version === version) widgetIntents.delete(key);
+        if (!closed) paintWidgets();
+      }
+      function paintWidgets() {
+        const id = snapshot.current?.id, items = validWidgets();
+        widgetGroup.hidden = !id || !items.length;
+        const keys = new Set(items.map(item => item.key));
+        for (const [key, control] of widgetControls) if (!keys.has(key)) { control.label.remove(); widgetControls.delete(key); }
+        for (const [index, item] of items.entries()) {
+          let control = widgetControls.get(item.key);
+          if (!control) {
+            const label = element("label"), input = element("input"), text = document.createTextNode("");
+            input.type = "checkbox"; label.append(input, text); widgetRows.appendChild(label);
+            control = { label, input, text }; widgetControls.set(item.key, control);
+            input.addEventListener("change", () => {
+              const currentId = snapshot.current?.id; if (!currentId) return;
+              const version = ++widgetVersion;
+              widgetIntents.set(currentId + "|" + item.key, { value: input.checked, version }); paintWidgets();
+              void operation("widget", { id: currentId, key: item.key, enabled: input.checked }).then(() => finishWidgets(currentId, version));
+            });
+          }
+          // Keep a surviving switch aligned with its parent when rotating
+          // between scenes that share only part of their controls.
+          if (widgetRows.children[index] !== control.label)
+            widgetRows.insertBefore(control.label, widgetRows.children[index] ?? null);
+          if (control.text.data !== item.label) control.text.data = item.label;
+          if (item.key === "media") control.label.title = "仅在系统播放器提供信息时显示曲名和歌手";
+          if (item.key === "audio") control.label.title = "显示系统输出音量的变化，不使用麦克风";
+          const parent = items.find(w => w.key === item.requires);
+          control.input.disabled = !!parent && !(widgetIntents.get(id + "|" + parent.key)?.value ?? parent.enabled);
+          control.input.checked = widgetIntents.get(id + "|" + item.key)?.value ?? item.enabled;
+        }
+        widgetReset.disabled = !items.some(item => (widgetIntents.get(id + "|" + item.key)?.value ?? item.enabled) !== item.defaultEnabled);
+      }
       let applyingId = "";
       let activeTab = "";
       const scrollPositions = new Map();
       const galleryViews = new Map();
       let nextStatusCheck = 0;
+      let statusDirty = false;
+      // A native widget edit does not change the appearance preferences.
+      // Keep its notification until an in-flight action or draft is finished.
+      function pollStatus(changed = false) {
+        if (closed) return;
+        if (changed) statusDirty = true;
+        if (pending || editing || document.hidden || !snapshot.items) return;
+        if (!statusDirty && Date.now() < nextStatusCheck) return;
+        statusDirty = false;
+        void operation("status");
+      }
       let workspaceError = "";
       let coverTimer;
       let loadingCovers = false;
@@ -2489,6 +2662,7 @@
         clear.disabled = !hasWallpaper && !rotating;
         clear.title = clear.textContent;
         clear.setAttribute("aria-label", clear.title);
+        locate.disabled = !snapshot.items?.some(row => row.id === item?.id);
         favorite.disabled = !item?.canFavorite;
         paintFavorite(item?.id);
         paintPoster();
@@ -2565,6 +2739,7 @@
       }
       function bindTile(tile, item, index) {
         const same = tile.dataset.id === item.id;
+        if (!same) tile.removeAttribute("data-located");
         const { image, title, kind, hit } = tile.parts;
         if (!same || (tile.studioHasCover && !item.cover)) {
           if (tile.dataset.id === hintedId) hintWallpaper(null);
@@ -2599,7 +2774,9 @@
         // otherwise forces the browser to reflow both old and new results.
         const { clientWidth, clientHeight, scrollTop } = grid;
         if (!clientWidth) return;
-        const em = parseFloat(ownerWindow.getComputedStyle(grid).fontSize);
+        const style = ownerWindow.getComputedStyle(grid);
+        const em = parseFloat(style.fontSize);
+        const visibleHeight = Math.max(1, clientHeight - (parseFloat(style.scrollPaddingBottom) || 0));
         const width = clientWidth - em * .4;
         const list = grid.hasAttribute("data-list");
         const stack = grid.hasAttribute("data-stack");
@@ -2614,7 +2791,7 @@
         grid.style.setProperty("--columns", String(columns));
         grid.style.setProperty("--pitch", pitch + "px");
         grid.style.setProperty("--tile-height", height + "px");
-        metrics = { columns, pitch, overlap: Math.max(0, height - pitch), height: clientHeight };
+        metrics = { columns, pitch, visibleHeight, overlap: Math.max(0, height - pitch), height: clientHeight };
         if (anchor !== null) {
           const top = Math.round(anchor / columns * pitch);
           drawTiles(top);
@@ -2750,7 +2927,7 @@
           if (!event.repeat) toggleFavorite(item.id, tiles.get(item.id)?.parts.save);
           return;
         }
-        const { pitch, height, columns } = metrics;
+        const { pitch, visibleHeight: height, columns } = metrics;
         const page = Math.max(1, Math.floor(height / pitch)) * columns;
         const target = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + columns,
           ArrowUp: index - columns, PageDown: index + page, PageUp: index - page, Home: 0, End: matched.length - 1 }[event.key];
@@ -2764,7 +2941,7 @@
         const top = Math.floor(next / columns) * pitch;
         if (top < grid.scrollTop) grid.scrollTop = top;
         else if (top + pitch + metrics.overlap > grid.scrollTop + height)
-          grid.scrollTop = Math.max(0, top + pitch + metrics.overlap - height + 3);
+          grid.scrollTop = Math.min(top, top + pitch + metrics.overlap - height + 3);
         drawTiles(grid.scrollTop, false);
         tiles.get(matched[next].id)?.parts.hit.focus({ preventScroll: true });
       });
@@ -2813,7 +2990,7 @@
         collection.hidden = favoritesOnly || Boolean(editing) || showingProperties;
         details.hidden = !showingProperties;
         feedback.hidden = showingProperties;
-        filters.hidden = grid.hidden = showingProperties;
+        filters.hidden = viewport.hidden = grid.hidden = showingProperties;
         empty.hidden = true;
         if (showingProperties) {
           dropPosters();
@@ -2838,6 +3015,9 @@
           if (!searchText.has(item)) searchText.set(item, item.title.toLocaleLowerCase());
           return searchText.get(item).includes(filter);
         });
+        const located = locatedId && (!favoritesOnly || marked.has(locatedId)) && !editing && locatedId === snapshot.current?.id
+          ? snapshot.items?.find(item => item.id === locatedId) : null;
+        if (located && !matched.some(item => item.id === located.id)) matched.push(located);
         selectedIndex = matched.findIndex(item => item.canApply && item.id === previousId);
         if (selectedIndex < 0) selectedIndex = Math.max(0, matched.findIndex(item => item.canApply));
         if (snapshot.items) feedback.textContent = editing && !favoritesOnly ? "已选 " + editing.ids.size + " 张"
@@ -2909,6 +3089,8 @@
       }
       function setTab(key) {
         if (activeTab === key) return;
+        stopLocating();
+        locatedId = null;
         closeHex();
         const showGallery = key === "library" || key === "favorites";
         if (!gallery.hidden && activeTab) {
@@ -2987,10 +3169,11 @@
       }
       function operation(kind, fields = {}) {
         if (closed) return Promise.resolve(false);
-        const key = kind === "sort" ? "sort:" + fields.scope :
+        const key = kind === "widget" ? "widget:" + fields.id + ":" + fields.key : kind === "sort" ? "sort:" + fields.scope :
           ["favorite", "playlist-playback", "save"].includes(kind) ? kind + ":" + fields.id : kind;
         if (!pending) return execute(kind, fields);
-        if (kind === "status" || ["next", "next-active", "favorite-next", "refresh"].includes(kind)) {
+        if (kind === "status" || (pending !== "status" &&
+            ["next", "next-active", "favorite-next", "refresh"].includes(kind))) {
           return Promise.resolve(false);
         }
         if (queued.size >= 32 && !queued.has(key)) {
@@ -3050,10 +3233,10 @@
       }
       async function execute(kind, fields) {
         if (closed) return false;
-        pending = true;
-        skip.disabled = nextWallpaper.disabled = favoriteNext.disabled = reload.disabled = true;
-        banner.setAttribute("aria-busy", "true");
+        pending = kind;
         if (kind !== "status") {
+          skip.disabled = nextWallpaper.disabled = favoriteNext.disabled = reload.disabled = true;
+          banner.setAttribute("aria-busy", "true");
           workspaceError = "";
           detail.removeAttribute("data-error");
           detail.setAttribute("data-wait", "");
@@ -3073,7 +3256,7 @@
           else if (persistentActions.has(kind)) reportDeferredError(error);
           return false;
         } finally {
-          pending = false;
+          pending = null;
           if (kind === "favorite" && !queued.has("favorite:" + fields.id)) favoriteIntents.delete(fields.id);
           if (!closed) {
             skip.disabled = reload.disabled = false;
@@ -3085,15 +3268,20 @@
             if (kind === "favorite") paintFavorite(fields.id);
             paintCurrent();
             paintLists();
+            paintWidgets();
             if (queued.size) {
               const [key, job] = queued.entries().next().value;
               queued.delete(key);
               void execute(job.kind, job.fields).then(job.resolve);
-            } else queueCovers();
+            } else {
+              queueCovers();
+              if (statusDirty) pollStatus();
+            }
           }
         }
       }
       for (const control of [search, type, rating]) control.addEventListener("input", () => {
+        locatedId = null;
         grid.scrollTop = 0;
         hintWallpaper(null);
         renderLibrary();
@@ -3115,24 +3303,26 @@
         } else {
           if (!gallery.hidden) layoutTiles();
           queueCovers();
+          pollStatus(true);
         }
       };
       document.addEventListener("visibilitychange", resumeCovers);
       setTab("play");
       void operation("list");
       return {
+        pollStatus,
         refresh() {
           for (const { reset, rows } of groupResets) {
             reset.disabled = !rows.some(item => !item.control.disabled &&
               Number(item.control.value) !== (resetValues[item.key()] ?? 0));
           }
-          if (pending) return;
-          paintCurrent();
-          if (snapshot.items && !editing && !document.hidden && Date.now() >= nextStatusCheck) void operation("status");
+          if (!pending) paintCurrent();
         },
         destroy() {
           closed = true;
           clearTimeout(coverTimer);
+          stopLocating();
+          clearTimeout(locateTimer);
           clearTimeout(standardFields.save.studioTimer);
           clearTimeout(favoriteSave.studioTimer);
           if (drawFrame) ownerWindow.cancelAnimationFrame(drawFrame);
@@ -3350,7 +3540,7 @@
       if (switched) {
         // Old optimistic layers and drafts belong to the previous picture.
         // Keep the independent playback and workspace settings in the queue.
-        const scoped = kind => !["pause", "resume", "restore", "focus", "unfocus", "scene-fps", "set-panel-scale"].includes(kind);
+        const scoped = kind => !["pause", "resume", "restore", "focus", "unfocus", "scene-fps", "scene-performance", "set-panel-scale"].includes(kind);
         for (const key of writes.keys()) if (scoped(key)) writes.delete(key);
         for (const key of pendingSettings.keys()) if (scoped(key)) pendingSettings.delete(key);
         livePreviews.clear();
@@ -3373,6 +3563,7 @@
         [reveal, "set-reveal", state.reveal, 100],
         [transparency, "set-transparency", state.transparency, 30],
         [palette, "palette-mode", state.paletteMode, 0],
+        [performanceMode, "scene-performance", state.scenePerformance, 0],
         [fps, "scene-fps", state.sceneFps, 60],
         [scaling, "set-panel-scale", state.panelScale, 100],
         [fit, "set-fit", state.fit, 0],
@@ -3395,6 +3586,13 @@
             selected == null && kind === "set-transparency");
         }
       }
+      const hint = [
+        "根据设备能力和实时负载，自动调整场景画质与帧率。",
+        "保留场景原始清晰度，尽量达到所选帧率。",
+        "最高 1080p · " + Math.min(30, Number(fps.control.value)) + " FPS，兼顾流畅度和功耗。",
+        "最高 720p · 15 FPS，减少场景渲染和编码开销。",
+      ][performanceMode.control.selectedIndex];
+      if (performanceHint.textContent !== hint) performanceHint.textContent = hint;
       paintRegions();
       host.setAttribute("data-studio-scale", scaling.control.value);
       dockWorkspace?.refresh();
@@ -3488,6 +3686,7 @@
       refresh,
       refreshColor,
       refreshHost,
+      pollWorkspace: changed => dockWorkspace?.pollStatus(changed),
       isMounted: () => host.isConnected && host.parentElement === anchor,
       destroy() {
         if (destroyed) return;

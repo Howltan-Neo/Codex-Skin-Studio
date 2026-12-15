@@ -130,8 +130,7 @@ try {
     @runtimeProperties `
     "-p:StudioSceneEngine=$StudioSceneEngine" `
     '-p:PublishSingleFile=true' `
-    '-p:IncludeNativeLibrariesForSelfExtract=true' `
-    '-p:EnableCompressionInSingleFile=true'
+    '-p:IncludeNativeLibrariesForSelfExtract=true'
   if ($LASTEXITCODE -ne 0) { throw '.NET publish failed.' }
 
   $publishedExe = Join-Path $staging 'CodexSkinStudioManager.exe'

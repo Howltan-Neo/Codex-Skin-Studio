@@ -303,6 +303,7 @@ try {
     Sync-DreamSkinNotificationShortcut
   }
 } catch {
+  if ($Install -and $_.Exception.Data['StudioRuntimeBusy']) { exit 5 }
   Show-DreamSkinBootstrapMessage -Message $_.Exception.Message -Kind Error
   Write-Error $_
   exit 1

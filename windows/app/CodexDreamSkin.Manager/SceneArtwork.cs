@@ -12,7 +12,7 @@ namespace CodexDreamSkin.Manager;
 // depends on layers or transforms, the scene renderer owns the composition.
 internal static partial class SceneArtwork
 {
-  private const int MaxPackage = 128 * 1024 * 1024;
+  private const int MaxPackage = 192 * 1024 * 1024;
   private const int MaxJson = 4 * 1024 * 1024;
   private const int MaxEncoded = 10 * 1024 * 1024;
   private const int MaxEdge = 4096;
@@ -25,7 +25,7 @@ internal static partial class SceneArtwork
     try
     {
       if (item.ScenePath is null ||
-          WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, MaxPackage) is not { } file)
+          WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item)) is not { } file)
         return null;
       using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.RandomAccess);
       return TryRead(stream, edge, token);

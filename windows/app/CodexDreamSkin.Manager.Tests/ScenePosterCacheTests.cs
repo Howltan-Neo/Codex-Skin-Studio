@@ -21,6 +21,8 @@ internal static class ScenePosterCacheTests
         encoder.Save(output);
         return output.ToArray();
       }
+      if (Key(1) == ScenePosterCache.FileKey("example.pkg", 1, DateTime.UnixEpoch, 42))
+        throw new InvalidOperationException("Widget edits must invalidate the preview.");
       var jpeg = Encode(480, 270);
       ScenePosterCache.Save(root, Key(1), jpeg);
       if (ScenePosterCache.Read(root, Key(1)) is not { PixelWidth: 480, PixelHeight: 270, IsFrozen: true } ||

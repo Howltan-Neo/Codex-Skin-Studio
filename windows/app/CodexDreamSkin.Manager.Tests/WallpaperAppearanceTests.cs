@@ -11,6 +11,7 @@ internal static class WallpaperAppearanceTests
     {
       if (!ok) throw new InvalidOperationException(label);
     }
+    Check(WallpaperAppearance.IsGlobal("scene-performance"), "Scene performance is global");
     var root = Directory.CreateTempSubdirectory("studio-looks-").FullName;
     try
     {

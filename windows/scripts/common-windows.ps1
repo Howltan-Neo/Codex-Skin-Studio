@@ -524,6 +524,49 @@ function Resume-DreamSkinUpgradeWatcher {
   & $engine.Start -Port $State.port -ProfilePath $State.profilePath -ExistingManagedSessionOnly -RequireUnpaused
 }
 
+# Windows PowerShell's Move-Item can fall back to a recursive file-by-file
+# move when an executable is in use. Never split a live engine across folders.
+function Rename-DreamSkinRuntimeDirectory {
+  param(
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$Destination,
+    [Parameter(Mandatory = $true)][string]$StateRoot
+  )
+  $root = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\')
+  $from = [IO.Path]::GetFullPath($Source)
+  $to = [IO.Path]::GetFullPath($Destination)
+  $a = [IO.Path]::GetFileName($from)
+  $b = [IO.Path]::GetFileName($to)
+  $backup = $a -ceq 'engine' -and $b -cmatch '^\.engine-backup-[0-9a-f]{32}\z'
+  $commit = $a -cmatch '^\.engine-(?:staging|backup)-[0-9a-f]{32}\z' -and $b -ceq 'engine'
+  if ((!$backup -and !$commit) -or [IO.Path]::GetDirectoryName($from) -ine $root -or
+      [IO.Path]::GetDirectoryName($to) -ine $root) { throw 'Invalid runtime rename boundary.' }
+
+  # All three names are siblings. Directory.Move only renames on this volume,
+  # fails if a target exists, and cannot fall back to copying individual files.
+  $delays = @(80, 150, 280, 500, 800, 1200)
+  for ($i = 0; ; $i++) {
+    Assert-DreamSkinNoReparseComponents -Path $from
+    Assert-DreamSkinNoReparseComponents -Path $to
+    if (![IO.Directory]::Exists($from) -or [IO.Directory]::Exists($to) -or [IO.File]::Exists($to)) {
+      throw 'The managed runtime changed during installation.'
+    }
+    try {
+      [IO.Directory]::Move($from, $to)
+      return
+    } catch {
+      $cause = $_.Exception.GetBaseException()
+      if (($cause.HResult -band 0xffff) -notin @(5, 32, 33)) { throw }
+      if ($i -ge $delays.Count) {
+        $failure = [IO.IOException]::new('The Studio runtime is busy or access was denied. Close tools using its files and try again.', $cause)
+        $failure.Data['StudioRuntimeBusy'] = $true
+        throw $failure
+      }
+      Start-Sleep -Milliseconds $delays[$i]
+    }
+  }
+}
+
 function Install-DreamSkinRuntimeEngine {
   param(
     [Parameter(Mandatory = $true)][string]$SkillRoot,
@@ -728,16 +771,16 @@ function Install-DreamSkinRuntimeEngine {
     $hasBackup = $false
     if (Test-Path -LiteralPath $engine.Root) {
       Assert-DreamSkinRuntimeTree -Path $engine.Root
-      Move-Item -LiteralPath $engine.Root -Destination $backupRoot -ErrorAction Stop
+      Rename-DreamSkinRuntimeDirectory -Source $engine.Root -Destination $backupRoot -StateRoot $fullStateRoot
       $hasBackup = $true
     }
     try {
-      Move-Item -LiteralPath $stagingRoot -Destination $engine.Root -ErrorAction Stop
+      Rename-DreamSkinRuntimeDirectory -Source $stagingRoot -Destination $engine.Root -StateRoot $fullStateRoot
     } catch {
       $installError = $_.Exception.Message
       if ($hasBackup -and -not (Test-Path -LiteralPath $engine.Root)) {
         try {
-          Move-Item -LiteralPath $backupRoot -Destination $engine.Root -ErrorAction Stop
+          Rename-DreamSkinRuntimeDirectory -Source $backupRoot -Destination $engine.Root -StateRoot $fullStateRoot
           $hasBackup = $false
         } catch {
           throw "Dream Skin runtime update failed and its previous engine could not be restored. Backup preserved at ${backupRoot}: $installError"
@@ -1176,9 +1219,26 @@ function New-DreamSkinUpdaterLogCursor {
       $Version -cnotmatch '^\d+(?:\.\d+){3}$') { throw 'Invalid updater log identity.' }
   $cursor = @{ Root = $LogRoot; Pid = $ProcessId; Family = $Family; Version = $Version
     Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HandoffAt = $null; HasMore = $false
-    ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null }
+    NewOffers = 0; OfferProof = $null; ToastTags = $null; ToastTargets = @{}; ToastInvocation = $null
+    OfferedTicks = 0L; ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null
+    LastReturned = $null; MainLog = $null; Signals = $null; ToastProcess = $null; ToastServiceId = 0; ToastServiceCreated = $null }
   Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
   return $cursor
+}
+
+# The click path can run between a window-show event and the next display
+# frame. Check each existing ancestor without creating PowerShell provider
+# objects for every parent on every file. Missing/unreadable paths fail closed.
+function Test-DreamSkinEventLogPath {
+  param([string]$Path)
+  try {
+    $current = [IO.Path]::GetFullPath($Path)
+    while ($current) {
+      if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+      $current = [IO.Path]::GetDirectoryName($current)
+    }
+    return $true
+  } catch { return $false }
 }
 
 function Read-DreamSkinUpdaterLog {
@@ -1190,12 +1250,19 @@ function Read-DreamSkinUpdaterLog {
   $Cursor.HasMore = $false
   foreach ($day in @((Get-Date).Date.AddDays(-1), (Get-Date).Date)) {
     $directory = Join-Path $Cursor.Root ($day.ToString('yyyy/MM/dd', [Globalization.CultureInfo]::InvariantCulture))
-    try { Assert-DreamSkinNoReparseComponents -Path $directory } catch { continue }
-    $files = @(Get-ChildItem -LiteralPath $directory -Filter "codex-desktop-*-$($Cursor.Pid)-t0-*.log" -File -ErrorAction SilentlyContinue |
-      Sort-Object LastWriteTimeUtc | Select-Object -Last 32)
+    if (!(Test-DreamSkinEventLogPath $directory)) {
+      if ([IO.Directory]::Exists($directory)) { $Cursor.HasMore = $true }
+      continue
+    }
+    try {
+      $pattern = "codex-desktop-*-$($Cursor.Pid)-t0-*.log"
+      $files = @([IO.DirectoryInfo]::new($directory).EnumerateFiles($pattern) |
+        Where-Object { $_.Name -clike $pattern } | Sort-Object LastWriteTimeUtc | Select-Object -Last 32)
+    } catch { $Cursor.HasMore = $true; continue }
     foreach ($file in $files) {
       try {
-        Assert-DreamSkinNoReparseComponents -Path $file.FullName
+        if (!(Test-DreamSkinEventLogPath $file.FullName)) { $Cursor.HasMore = $true; continue }
+        $Cursor.MainLog = $file.FullName
         $entry = $Cursor.Files[$file.FullName]
         if (!$entry) {
           $entry = @{ Offset = 0L; Pending = ''; Creation = $file.CreationTimeUtc }
@@ -1221,7 +1288,18 @@ function Read-DreamSkinUpdaterLog {
         if ($entry.Pending.Length -gt 8192) { $entry.Pending = '' }
         for ($i = 0; $i -lt $lines.Count - 1; $i++) {
           $line = $lines[$i]
-          # Only the timestamp is needed. Do not persist notification or thread IDs.
+          # Keep the timestamp and at most one salted target in memory. Do not
+          # persist notification contents, tags or conversation identifiers.
+          if ($line.Length -le 8192 -and $line -cmatch '^([^ ]+) info \[desktop-notifications\] show notification actionCount=[0-9]{1,3}(?:\s|$)') {
+            $sent = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse($Matches[1], [ref]$sent) -and $sent -gt $Cursor.Started -and
+                $sent -le $now.AddSeconds(1)) {
+              $Cursor.NewOffers = [Math]::Min(2, [int]$Cursor.NewOffers + 1)
+              $Cursor.OfferProof = if ($Cursor.NewOffers -eq 1) { New-DreamSkinToastTarget $line }
+              $Cursor.OfferedTicks = [Math]::Max([long]$Cursor.OfferedTicks, $sent.UtcTicks)
+            }
+            continue
+          }
           if ($line.Length -le 8192 -and $line -cmatch '^([^ ]+) info \[desktop-notifications\] notification click open notificationId=[a-z-]+\[.+\]\r?$') {
             $clicked = [DateTimeOffset]::MinValue
             if ([DateTimeOffset]::TryParse($Matches[1], [ref]$clicked) -and
@@ -1273,6 +1351,110 @@ function Read-DreamSkinUpdaterLog {
   return $Cursor.Attempt
 }
 
+# Only a local thread with a well-formed managed notification may be restored.
+# Keep a one-use, salted digest in memory. Never pass the log line, title, UUID,
+# toast XML, request details or reply text to the renderer or to a file.
+function New-DreamSkinToastTarget {
+  param([string]$Line)
+  if (!$Line -or $Line.Length -gt 8192) { return }
+  $uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+  $prefix = '^\S+ info \[desktop-notifications\] show notification actionCount=0 kind=(?:turn-complete notificationId=turn-|question notificationId=async-question-)'
+  if ($Line -cnotmatch ($prefix + '\["' + $uuid + '","[^"\\\x00-\x1f]{1,128}","local","(?<thread>' + $uuid + ')","' + $uuid + '"(?:,"(?:[^"\\\x00-\x1f]|\\.){1,4096}")?\]\r?$')) { return }
+  $id = $Matches.thread
+  if ([guid]$id -eq [guid]::Empty) { return }
+  $salt = [guid]::NewGuid().ToString('N').ToUpperInvariant()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($salt + 'local:' + $id))
+    return $salt + [BitConverter]::ToString($hash).Replace('-','')
+  } finally { $sha.Dispose() }
+}
+
+# Snapshot numeric tags for the verified package only. No system-wide listener,
+# notification text, user data directory access or idle history polling.
+function Get-DreamSkinToastTags {
+  param([string]$Application)
+  if ($Application -cne 'OpenAI.Codex_2p2nqsd0c76g0!App') { return }
+  try {
+    $api = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
+    $tags = @{}
+    foreach ($item in $api::History.GetHistory($Application)) {
+      $tag = [string]$item.Tag
+      if ($tag -cnotmatch '^[0-9]{1,20}$' -or $tags.ContainsKey($tag) -or $tags.Count -ge 64) { return }
+      $tags[$tag] = $true
+    }
+    return $tags
+  } catch { return }
+}
+
+function Sync-DreamSkinToastTags {
+  param([hashtable]$Cursor, [string]$Application, [switch]$Baseline, [switch]$Activated)
+  if (!$Baseline -and !$Activated -and !$Cursor.NewOffers) { return }
+  $previous = $Cursor.ToastTags
+  $current = Get-DreamSkinToastTags $Application
+  $ticket = $null
+  if (!$Cursor.ToastTargets -or !$previous -or !$current -or $Baseline -or $Cursor.HasMore -or $Cursor.Attempt) {
+    $Cursor.ToastTargets = @{}
+  } else {
+    $added = @($current.Keys | Where-Object { !$previous.ContainsKey($_) })
+    $removed = @($previous.Keys | Where-Object { !$current.ContainsKey($_) })
+    # Do not guess from the most recent conversation. Only an unambiguous
+    # newly issued tag followed by one contemporaneous removal can match.
+    if ($Activated -and !$Cursor.NewOffers -and !$added.Count -and $removed.Count -eq 1) {
+      $matched = $Cursor.ToastTargets[$removed[0]]
+      if ($matched -and $matched.Expires -gt [DateTimeOffset]::UtcNow -and
+          (!$Cursor.RequiredTag -or $Cursor.RequiredTag -ceq $removed[0])) { $ticket = $matched.Proof }
+    } elseif (!$Activated -and $Cursor.NewOffers -eq 1 -and $Cursor.OfferProof -and
+              $added.Count -eq 1 -and !$removed.Count) {
+      $Cursor.ToastTargets[$added[0]] = @{ Proof = $Cursor.OfferProof; Expires = [DateTimeOffset]::UtcNow.AddHours(1) }
+    }
+    foreach ($tag in @($Cursor.ToastTargets.Keys)) {
+      if (!$current.ContainsKey($tag) -or $Cursor.ToastTargets[$tag].Expires -le [DateTimeOffset]::UtcNow) {
+        $Cursor.ToastTargets.Remove($tag)
+      }
+    }
+  }
+  $Cursor.ToastTags = $current
+  $Cursor.NewOffers = 0
+  $Cursor.OfferProof = $null
+  if ($Activated) { $Cursor.RequiredTag = $null }
+  return $ticket
+}
+
+function Invoke-DreamSkinToastSelection {
+  param([hashtable]$Cursor, [object]$Notice, [object]$Browser, [object]$Owner,
+        [object]$State, [string]$Root, [object]$Codex)
+  if (!$Cursor.ToastTargets -or !$Cursor.ToastTargets.Count -or !$Notice.WindowsActivation) { return }
+  try {
+    # A successful managed click can have no duplicate at all. Never let a
+    # stale receipt from that earlier click block this Windows-only activation.
+    # A contemporaneous callback, however, already owns the navigation.
+    $delivered = $Cursor.ClickAt -and $Cursor.ClickAt.UtcTicks -ge ($Notice.ActivatedTicks - 1200000L)
+    if ($Cursor.ToastInvocation -and $Cursor.ToastInvocation.Id -eq $Notice.ProcessId -and
+        [Math]::Abs($Notice.ActivatedTicks - $Cursor.ToastInvocation.Born) -le 1200000L) {
+      $Cursor.RequiredTag = $Cursor.ToastInvocation.Tag
+    }
+    $proof = Sync-DreamSkinToastTags $Cursor $Codex.AppUserModelId -Activated
+    if ($delivered -or $proof -cnotmatch '^[0-9A-F]{96}$' -or !$proof -or $Cursor.HasMore -or $Cursor.Attempt -or
+        $Browser.HasExited -or $Owner.HasExited -or !$Notice.InputUnchanged -or
+        !(Test-DreamSkinUpdateSessionCurrent $Root $State) -or
+        !(Test-DreamSkinToastEndpoint $State $Browser $Codex)) { return }
+    $engine = Get-DreamSkinRuntimeEnginePaths $Root
+    $scriptFile = Join-Path $engine.Scripts 'studio-session.mjs'
+    $node = Join-Path $engine.Runtime 'node\node.exe'
+    if (!(Test-DreamSkinPathEqual $State.nodePath $node) -or !(Test-DreamSkinPathEqual $Owner.Path $node) -or
+        !(Test-DreamSkinPathEqual $State.injectorPath (Join-Path $engine.Scripts 'injector.mjs'))) { return }
+    Assert-DreamSkinNoReparseComponents -Path $node
+    Assert-DreamSkinNoReparseComponents -Path $scriptFile
+    if (!$Notice.InputUnchanged -or $Browser.HasExited -or $Owner.HasExited -or
+        !(Test-DreamSkinUpdateSessionCurrent $Root $State)) { return }
+    $deadline = $Notice.Shown.AddMilliseconds(1500).ToUnixTimeMilliseconds()
+    if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $deadline) { return }
+    $null = Invoke-DreamSkinNative -FilePath $node -ArgumentList @(
+      $scriptFile, 'notification-selection', "$($State.port)", $State.browserId, $proof, "$deadline") -DiscardStderr
+  } catch { Write-Verbose 'The notification could not be matched to one visible local thread.' }
+}
+
 # Windows can launch the Store executable with a bare notification argument
 # even though the running, isolated profile already handled that same click.
 # We never replay notification data or take ownership of a regular Codex.
@@ -1291,7 +1473,7 @@ function Test-DreamSkinToastLaunch {
 }
 
 function Test-DreamSkinToastPair {
-  param([hashtable]$Cursor, [DateTimeOffset]$Shown, [DateTimeOffset]$Created, [DateTimeOffset]$Now)
+  param([hashtable]$Cursor, [DateTimeOffset]$Shown, [DateTimeOffset]$Created, [DateTimeOffset]$Now, [int]$ProcessId = 0)
   $click = $Cursor.ClickAt
   if (!$click -or $click -le $Cursor.Started -or $Cursor.HasMore -or $Cursor.Attempt -or
       $click -gt $Now -or $Shown -gt $Now -or $Created -gt $Shown -or
@@ -1299,8 +1481,11 @@ function Test-DreamSkinToastPair {
       ($click - $Shown).TotalSeconds -gt 1) { return $false }
   # A cold launch may take several seconds to draw. A tray process coming
   # back into view must coincide with a new click, not its original launch.
+  $returned = $Cursor.LastReturned
+  $sameTray = $ProcessId -gt 0 -and $returned -and $returned.Id -eq $ProcessId -and
+    $returned.Created -eq $Created -and $click -gt $returned.Click
   return [Math]::Abs(($Created - $click).TotalSeconds) -le 2 -or
-    (($click - $Created).TotalSeconds -gt 12 -and ($Shown - $click).TotalSeconds -le 2)
+    (($sameTray -or ($click - $Created).TotalSeconds -gt 12) -and ($Shown - $click).TotalSeconds -le 2)
 }
 
 function Test-DreamSkinToastEndpoint {
@@ -1326,37 +1511,161 @@ function Test-DreamSkinToastEndpoint {
   return $true
 }
 
+# Cache only a proven, still-live WPN process. No click is inferred from a
+# filename, a PID, a new window, or the fact that a second client is running.
+function Watch-DreamSkinToastProcess {
+  param([hashtable]$Cursor, [object]$Browser, [object]$Codex, [int]$NewId = 0)
+  if (!$Cursor.Signals -or $Browser.HasExited -or !$Codex) { return }
+  if ($Cursor.ToastProcess) {
+    if (!$Cursor.ToastProcess.HasExited) { return }
+    $Cursor.Signals.WatchToast(0)
+    $Cursor.ToastProcess.Dispose()
+    $Cursor.ToastProcess = $null
+  }
+  $exeName = [IO.Path]::GetFileName($Codex.Executable)
+  if ($exeName -notin @('ChatGPT.exe','Codex.exe')) { return }
+  if ($NewId) {
+    if ($NewId -le 0 -or $NewId -eq $Browser.Id) { return }
+    $filter = "ProcessId=$NewId AND Name='$exeName'"
+  } else {
+    # Once when attaching. Reconnects can inherit a notification client in the tray.
+    $filter = "Name='$exeName'"
+  }
+  $fields = 'ProcessId','ParentProcessId','SessionId','CreationDate','ExecutablePath','CommandLine'
+  foreach ($child in Get-CimInstance Win32_Process -Filter $filter -Property $fields -ErrorAction Stop) {
+    if (!$child.ParentProcessId -or $child.SessionId -ne $Browser.SessionId -or
+        $child.ProcessId -eq $Browser.Id -or $child.ExecutablePath -ine $Codex.Executable -or
+        $child.CommandLine -cnotmatch '" type=click&tag=[0-9]{1,20}\z') { continue }
+    $other = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+    if (!$other) { continue }
+    try {
+      $null = $other.Handle
+      if ($other.HasExited -or $other.Path -ine $Codex.Executable -or !$child.CreationDate -or
+          [Math]::Abs(($other.StartTime - $child.CreationDate).TotalMilliseconds) -ge 1) { continue }
+      $parent = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $child.ParentProcessId) -Property $fields -ErrorAction Stop
+      if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id) -or
+          $other.HasExited -or $Browser.HasExited) { continue }
+      $Cursor.Signals.WatchToast([uint32]$other.Id)
+      $Cursor.ToastServiceId = $parent.ProcessId
+      $Cursor.ToastServiceCreated = $parent.CreationDate
+      if ($child.CommandLine -cmatch ' type=click&tag=([0-9]{1,20})\z') {
+        $Cursor.ToastInvocation = @{ Id = $other.Id; Born = $other.StartTime.ToUniversalTime().Ticks; Tag = $Matches[1] }
+      }
+      $Cursor.ToastProcess = $other
+      $other = $null
+      break
+    } finally { if ($other) { $other.Dispose() } }
+  }
+}
+
+function Sync-DreamSkinTaskbarBadge {
+  param([hashtable]$Cursor, [object]$Browser, [object]$Owner, [object]$State, [string]$Root, [object]$Codex)
+  if (!$Cursor.Signals -or !$Cursor.Signals.TakeActivation() -or $Owner.HasExited -or
+      $Browser.HasExited -or $Cursor.Attempt -or $State.injectorPid -ne $Owner.Id -or
+      $State.managedCodexPid -ne $Browser.Id -or $Browser.Path -ine $Codex.Executable -or
+      !(Test-DreamSkinUpdateSessionCurrent -Root $Root -Original $State)) { return }
+  return [CodexDreamSkin.TaskbarWindow]::ClearActiveOverlays([uint32]$Browser.Id)
+}
+
 function Resolve-DreamSkinToastWindow {
   param([hashtable]$Cursor, [object]$Browser, [object]$Owner, [object]$State,
         [string]$Root, [object]$Codex)
   $shown = [CodexDreamSkin.TaskbarWindow]::NewToastCandidate
-  if ($shown) {
-    $Cursor.PendingWindow = @{ Id = $shown; At = [DateTimeOffset]::UtcNow }
+  $notice = if ($Cursor.Signals) { $Cursor.Signals.TakeShow() }
+  if ($notice) {
+    if ($Cursor.PendingWindow -and $Cursor.PendingWindow.Notice) { $Cursor.PendingWindow.Notice.Dispose() }
+    $Cursor.PendingWindow = @{ Id = $notice.ProcessId; At = $notice.Shown; Handle = $notice.Handle; Notice = $notice }
+  } elseif ($shown -and (!$Cursor.PendingWindow -or $Cursor.PendingWindow.Handle -ne [CodexDreamSkin.TaskbarWindow]::NewToastHandle)) {
+    if ($Cursor.PendingWindow -and $Cursor.PendingWindow.Notice) { $Cursor.PendingWindow.Notice.Dispose() }
+    $Cursor.PendingWindow = @{ Id = $shown; At = [DateTimeOffset]::UtcNow
+      Handle = [CodexDreamSkin.TaskbarWindow]::NewToastHandle }
+    # A cold window may already be visible by the time its per-process hook
+    # is installed. Remember the input/focus boundary now, before preflight.
+    if ($Cursor.Signals) {
+      $Cursor.PendingWindow.Notice = $Cursor.Signals.CaptureSweep([uint32]$shown, $Cursor.PendingWindow.Handle, $Cursor.PendingWindow.At)
+    }
   }
   $pending = $Cursor.PendingWindow
   if (!$pending) { return }
   $Cursor.PendingWindow = $null
   if (([DateTimeOffset]::UtcNow - $pending.At).TotalSeconds -gt 3 -or
-      $Browser.HasExited -or $Owner.HasExited -or !$Codex) { return }
-  $other = Get-Process -Id $pending.Id -ErrorAction SilentlyContinue
-  if (!$other) { return }
+      $Browser.HasExited -or $Owner.HasExited -or !$Codex) {
+    if ($pending.Notice) { $pending.Notice.Dispose() }
+    return
+  }
+  $cached = $Cursor.ToastProcess
+  $pinned = $cached -and $cached.Id -eq $pending.Id -and !$cached.HasExited
+  $other = if ($pinned) { $cached } else { Get-Process -Id $pending.Id -ErrorAction SilentlyContinue }
+  if (!$other) { if ($pending.Notice) { $pending.Notice.Dispose() }; return }
   try {
     $null = $other.Handle
-    if ($other.SessionId -ne $Browser.SessionId -or $other.Id -eq $Browser.Id -or
-        $other.Path -ine $Codex.Executable -or !$other.MainWindowHandle.ToInt64()) { return }
+    if (!$pending.Handle -or $other.HasExited -or $other.SessionId -ne $Browser.SessionId -or $other.Id -eq $Browser.Id -or
+        $other.Path -ine $Codex.Executable) { return }
     $created = [DateTimeOffset]$other.StartTime
-    if (!$pending.Verified) {
+    if (!$pending.Verified -and !$pinned) {
       $child = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $other.Id) -ErrorAction Stop
-      if (!$child -or !$child.ParentProcessId -or $other.HasExited) { return }
+      if (!$child -or !$child.ParentProcessId -or $other.HasExited -or !$child.CreationDate -or
+          [Math]::Abs(($other.StartTime - $child.CreationDate).TotalMilliseconds) -ge 1) { return }
       $parent = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $child.ParentProcessId) -ErrorAction Stop
-      if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id)) { return }
-      $pending.Verified = $created
-      $pending.Handle = $other.MainWindowHandle
+      if (!(Test-DreamSkinToastLaunch $child $parent $Codex.Executable $Browser.SessionId $Browser.Id) -or
+          $other.HasExited -or $other.MainWindowHandle -ne $pending.Handle) { return }
+      # If file creation was missed, keep the same verified process for the
+      # next tray activation. A replacement process must pass preflight again.
+      if ($Cursor.Signals -and (!$cached -or $cached.HasExited)) {
+        $Cursor.Signals.WatchToast([uint32]$other.Id)
+        $Cursor.ToastServiceId = $parent.ProcessId
+        $Cursor.ToastServiceCreated = $parent.CreationDate
+        if ($child.CommandLine -cmatch ' type=click&tag=([0-9]{1,20})\z') {
+          $Cursor.ToastInvocation = @{ Id = $other.Id; Born = $other.StartTime.ToUniversalTime().Ticks; Tag = $Matches[1] }
+        }
+        if ($cached) { $cached.Dispose() }
+        $Cursor.ToastProcess = $other
+        $pinned = $true
+      }
     }
-    if ($created -ne $pending.Verified -or $pending.Handle -ne $other.MainWindowHandle) { return }
+    # The preflight retains a process handle through reuse of the hidden tray
+    # window. The native return path checks the exact HWND, owner and count again.
+    if (!$pending.Verified) { $pending.Verified = $created }
+    if ($created -ne $pending.Verified -or (!$pinned -and $pending.Handle -ne $other.MainWindowHandle)) { return }
     # The caller has just read this same bounded cursor, including any updater
     # transition. Allow a short delay for the click line to flush.
-    if (!(Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow))) {
+    # The default-profile client can receive the Windows activation alone.
+    # No callback means NO WM_CLOSE. An already visible client may only yield
+    # focus. For a tray re-open, require a verified original in foreground
+    # before leaving it in its previous hidden state.
+    $wasVisible = $pending.Notice -and $pending.Notice.WasVisible
+    $confirmed = !$wasVisible -and (Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow) $other.Id)
+    if (!$confirmed -and $pinned -and $Cursor.Signals -and $pending.Notice -and
+        !$pending.Notice.WindowsActivation -and !$Cursor.HasMore -and !$Cursor.Attempt -and
+        ([DateTimeOffset]::UtcNow - $pending.At).TotalMilliseconds -lt 320) {
+      # The Windows event pair and the client's notification-offered record
+      # can both be committed AFTER the first SHOW. Never invent a click.
+      $Cursor.Signals.RefreshActivation($pending.Notice, [long]$Cursor.OfferedTicks)
+    }
+    if (!$confirmed -and $pinned -and $pending.Notice -and $pending.Notice.WindowsActivation -and
+        !$Cursor.HasMore -and !$Cursor.Attempt -and
+        ([DateTimeOffset]::UtcNow - $pending.At).TotalMilliseconds -lt 380) {
+      if (!(Test-DreamSkinUpdateSessionCurrent -Root $Root -Original $State) -or
+          $State.managedCodexPid -ne $Browser.Id -or $State.injectorPid -ne $Owner.Id -or
+          (Test-DreamSkinPaused -StateRoot $Root) -or $Browser.HasExited -or $Owner.HasExited -or $other.HasExited) { return }
+      if (!$pending.CheckedAt -or ([DateTimeOffset]::UtcNow - $pending.CheckedAt).TotalMilliseconds -gt 130) {
+        if (!(Test-DreamSkinToastEndpoint $State $Browser $Codex)) { return }
+        $pending.CheckedAt = [DateTimeOffset]::UtcNow
+      }
+      if ($Browser.HasExited -or $Owner.HasExited -or $other.HasExited -or
+          !(Test-DreamSkinUpdateSessionCurrent -Root $Root -Original $State) -or (Test-DreamSkinPaused -StateRoot $Root)) { return }
+      if (!$pending.Notice.CompleteActivation([uint32]$Browser.Id)) { $Cursor.PendingWindow = $pending }
+      elseif (!$wasVisible) {
+        Invoke-DreamSkinToastSelection $Cursor $pending.Notice $Browser $Owner $State $Root $Codex
+      }
+      return
+    }
+    if ($wasVisible) {
+      if (!$Cursor.Attempt -and !$Cursor.HasMore -and $Cursor.Signals -and
+          ([DateTimeOffset]::UtcNow - $pending.At).TotalMilliseconds -lt 230) { $Cursor.PendingWindow = $pending }
+      return
+    }
+    if (!$confirmed) {
       $Cursor.PendingWindow = $pending
       return
     }
@@ -1367,11 +1676,26 @@ function Resolve-DreamSkinToastWindow {
     # Recheck the current endpoint before asking a second window to close.
     if (!(Test-DreamSkinToastEndpoint $State $Browser $Codex) -or
         $Browser.HasExited -or $Owner.HasExited -or $other.HasExited -or
-        !(Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow))) { return }
-    $Cursor.ClickAt = $null
-    [void][CodexDreamSkin.TaskbarWindow]::ReturnToOriginal(
-      [uint32]$Browser.Id, [uint32]$other.Id, $pending.Handle)
-  } finally { $other.Dispose() }
+        !(Test-DreamSkinToastPair $Cursor $pending.At $created ([DateTimeOffset]::UtcNow) $other.Id)) { return }
+    $returned = if ($pending.Notice) { $pending.Notice.Confirm([uint32]$Browser.Id) }
+    else { [CodexDreamSkin.TaskbarWindow]::ReturnFromNotification([uint32]$Browser.Id, [uint32]$other.Id, $pending.Handle) }
+    if ($returned) {
+      $Cursor.LastReturned = @{ Id=$other.Id; Created=$created; Click=$Cursor.ClickAt }
+      $Cursor.ClickAt = $null
+      # Advance the history baseline only after returning the original window.
+      # A native receipt consumes its ticket without triggering a second click.
+      if ($Cursor.ToastTargets -and $Cursor.ToastTargets.Count) {
+        $null = Sync-DreamSkinToastTags $Cursor $Codex.AppUserModelId -Activated
+      }
+    } elseif (([DateTimeOffset]::UtcNow - $pending.At).TotalMilliseconds -lt 450) {
+      # The managed window may still be restoring from the tray. No close is
+      # attempted until one visible original and a single copy are proven.
+      $Cursor.PendingWindow = $pending
+    }
+  } finally {
+    if (!$pinned) { $other.Dispose() }
+    if ($pending.Notice -and !$Cursor.PendingWindow) { $pending.Notice.Dispose() }
+  }
 }
 
 function Get-DreamSkinUpdateRestartProcess {
@@ -1667,6 +1991,16 @@ function Assert-DreamSkinCodexDirectLaunchTarget {
   }
 }
 
+function Get-DreamSkinTaskbarCompilerOptions {
+  # Windows PowerShell provides EventLogReader in-box. PowerShell 7 ships
+  # the forwarded type separately from its default compiler reference set.
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    $refs = @((Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -File -Filter '*.dll').FullName)
+    return @{ ReferencedAssemblies = $refs + @([System.Diagnostics.Eventing.Reader.EventLogReader].Assembly.Location) }
+  }
+  return @{}
+}
+
 function Set-DreamSkinManagedTaskbarIcon {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,
@@ -1680,10 +2014,13 @@ function Set-DreamSkinManagedTaskbarIcon {
   try {
     if (-not (Test-DreamSkinPathEqual -Left $process.Path -Right $Codex.Executable)) { return $false }
     if (-not ('CodexDreamSkin.TaskbarWindow' -as [type])) {
-      Add-Type -TypeDefinition @'
+      $taskbarCompiler = Get-DreamSkinTaskbarCompilerOptions
+      Add-Type @taskbarCompiler -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Diagnostics.Eventing.Reader;
+using System.Security.Principal;
 
 namespace CodexDreamSkin {
   public static class TaskbarWindow {
@@ -1728,8 +2065,16 @@ namespace CodexDreamSkin {
     private static HashSet<uint> previous;
     private static HashSet<uint> current = new HashSet<uint>();
     public static uint NewToastCandidate { get; private set; }
+    public static IntPtr NewToastHandle { get; private set; }
+    public static void ResetToastCandidate() {
+      NewToastCandidate = 0;
+      NewToastHandle = IntPtr.Zero;
+    }
     private static bool MainWindow(IntPtr window) {
-      if (!IsWindowVisible(window) || GetWindow(window, 4) != IntPtr.Zero ||
+      return IsWindowVisible(window) && BrowserFrame(window);
+    }
+    private static bool BrowserFrame(IntPtr window) {
+      if (GetWindow(window, 4) != IntPtr.Zero ||
           (GetWindowLong(window, -20) & 0x80) != 0) return false;
       var name = new System.Text.StringBuilder(64);
       return GetClassName(window, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1";
@@ -1765,26 +2110,736 @@ namespace CodexDreamSkin {
     }
     [DllImport("user32.dll", ExactSpelling=true)] private static extern int GetWindowTextLengthW(IntPtr window);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput { public uint Size, Time; }
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);
+    private static uint InputStamp() {
+      var info = new LastInput { Size = 8 };
+      return GetLastInputInfo(ref info) ? info.Time : 0;
+    }
+
+    // The notification client is a separate Windows activation, sometimes a second
+    // invocation that just forwards to a tray window. Only delay presentation when
+    // we see a fresh managed click or a new activation by the same live service.
+    // A delay is reversible. It never authorizes a close or replays a notification.
+    public sealed class NotificationShow : IDisposable {
+      public readonly uint ProcessId;
+      public readonly IntPtr Handle;
+      public readonly DateTimeOffset Shown;
+      private bool delayed, finished;
+      private readonly object gate = new object();
+      private System.Threading.Timer timeout;
+      internal NotificationShow(uint pid, IntPtr hwnd, DateTimeOffset at) {
+        ProcessId = pid; Handle = hwnd; Shown = at;
+        RecordFocus();
+      }
+      // Windows can reactivate its existing tray client without the managed
+      // process receiving a click callback. Restore only the preceding state:
+      // never close a window on OS evidence, and roll back unless the original
+      // has actually become foreground. Do not chase focus across user input.
+      internal long ShellTicks;
+      internal bool AlreadyVisible;
+      private IntPtr priorFocus;
+      private uint inputAtShow;
+      private bool requested;
+      private int shellChecks, redisplays;
+      internal bool CanReadShell() {
+        // Retry only while this particular activation is still fresh. A
+        // missing event channel must not turn into a background polling job.
+        lock (gate) {
+          double age = (DateTimeOffset.UtcNow - Shown).TotalMilliseconds;
+          if (finished || WindowsActivation || age < 0 || age >= 320 || shellChecks >= 3 ||
+              (shellChecks == 1 && age < 35) || (shellChecks == 2 && age < 105) ||
+              inputAtShow == 0 || InputStamp() != inputAtShow) return false;
+          shellChecks++;
+          return true;
+        }
+      }
+      internal bool InFlight { get { lock (gate) return !finished; } }
+      public bool WindowsActivation { get { return ShellTicks != 0; } }
+      public long ActivatedTicks { get { return ShellTicks; } }
+      public bool InputUnchanged { get { return inputAtShow != 0 && InputStamp() == inputAtShow; } }
+      internal void RecordFocus() {
+        priorFocus = GetForegroundWindow();
+        inputAtShow = InputStamp();
+      }
+      public bool CompleteActivation(uint managed) {
+        lock (gate) {
+          if (finished || !WindowsActivation || inputAtShow == 0 || InputStamp() != inputAtShow ||
+              (DateTimeOffset.UtcNow - Shown).TotalMilliseconds > 400) return false;
+          IntPtr original;
+          if (!FindPair(managed, ProcessId, Handle, delayed, out original, true)) return false;
+          var active = GetForegroundWindow();
+          if (active != original || IsIconic(original)) {
+            if (requested || (active != Handle && (AlreadyVisible || !delayed ||
+                (active != priorFocus && active != IntPtr.Zero)))) return false;
+            requested = true;
+            if (IsIconic(original)) ShowWindowAsync(original, 9);
+            SetForegroundWindow(original);
+            if (GetForegroundWindow() != original || IsIconic(original)) return false;
+          }
+          // With no managed receipt, hiding the foreground copy first can
+          // hand focus to an unrelated app. Get a verified foreground result
+          // before requesting a hide. The timer still rolls back any failure.
+          if (!AlreadyVisible && !delayed) {
+            if (InputStamp() != inputAtShow || GetForegroundWindow() != original) return false;
+            Defer(managed);
+            if (!delayed) return false;
+          }
+          if ((delayed && IsWindowVisible(Handle)) || GetForegroundWindow() != original ||
+              IsIconic(original) || InputStamp() != inputAtShow) return false;
+          finished = true;
+          if (timeout != null) timeout.Dispose();
+          if (delayed && previous != null) previous.Remove(ProcessId);
+          return true;
+        }
+      }
+      public bool WasVisible { get { return AlreadyVisible; } }
+      public bool Delayed { get { lock (gate) return delayed && !finished; } }
+      internal void HoldRedisplay(uint managed) {
+        // Some Electron launches show, focus and show again while their first
+        // navigation is pending. Reuse the original hold, never extend its
+        // deadline or start hiding windows on an unrelated user action.
+        lock (gate) {
+          IntPtr original;
+          if (finished || !delayed || AlreadyVisible || redisplays >= 2 || !InputUnchanged ||
+              !FindPair(managed, ProcessId, Handle, false, out original, WindowsActivation)) return;
+          var active = GetForegroundWindow();
+          if (active != original && active != Handle && active != priorFocus && active != IntPtr.Zero) return;
+          if (ShowWindowAsync(Handle, 0)) redisplays++;
+        }
+      }
+      internal void Defer(uint managed) {
+        lock (gate) {
+          IntPtr original;
+          if (finished || delayed || AlreadyVisible || !FindPair(managed, ProcessId, Handle, false, out original, WindowsActivation)) return;
+          // The app may be busy with an update or a profile handover. Never
+          // depend on PowerShell, a successful endpoint probe, or a close to undo this.
+          timeout = new System.Threading.Timer(delegate(object ignored) { Dispose(); }, null, 450, -1);
+          delayed = ShowWindowAsync(Handle, 0);
+        }
+      }
+      public bool Confirm(uint managed) {
+        lock (gate) {
+          if (finished || AlreadyVisible) return false;
+          if (!ReturnToOriginal(managed, ProcessId, Handle, true, delayed)) return false;
+          finished = true;
+          if (timeout != null) timeout.Dispose();
+          return true;
+        }
+      }
+      public void Dispose() {
+        lock (gate) {
+          if (finished) return;
+          finished = true;
+          if (timeout != null) timeout.Dispose();
+          uint pid;
+          if (delayed && GetWindowThreadProcessId(Handle, out pid) != 0 && pid == ProcessId && BrowserFrame(Handle))
+            ShowWindowAsync(Handle, 4 /* SW_SHOWNOACTIVATE */);
+        }
+      }
+    }
+
+    // A fast parent lookup for the notification service only. Its PID and
+    // creation time were verified against the signed app, session and command
+    // line during preflight. Do not subscribe to system-wide process events.
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    private struct ProcessEntry {
+      public uint size, usage, id;
+      public UIntPtr heap;
+      public uint module, threads, parent;
+      public int priority;
+      public uint flags;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string name;
+    }
+    [DllImport("kernel32.dll")] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint id);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] private static extern bool GetProcessTimes(IntPtr process, out long created,
+      out long ended, out long kernel, out long user);
+    [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(uint pid, out uint session);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] private static extern bool QueryFullProcessImageName(
+      IntPtr process, int flags, System.Text.StringBuilder path, ref int size);
+
+    private static long LiveCreation(uint id, uint session, string expectedImage) {
+      // Query-only handles. Inspect only the validated parent or its matching app.
+      IntPtr handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, id);
+      if (handle == IntPtr.Zero) return 0;
+      try {
+        long created, ended, kernel, user;
+        uint actual;
+        if (!GetProcessTimes(handle, out created, out ended, out kernel, out user) || ended != 0 ||
+            !ProcessIdToSessionId(id, out actual) || actual != session) return 0;
+        if (expectedImage != null) {
+          var buffer = new System.Text.StringBuilder(1024);
+          int size = buffer.Capacity;
+          if (!QueryFullProcessImageName(handle, 0, buffer, ref size) ||
+              !String.Equals(buffer.ToString(), expectedImage, StringComparison.OrdinalIgnoreCase)) return 0;
+        }
+        return created;
+      } finally { CloseHandle(handle); }
+    }
+    private static long Activation(System.Diagnostics.Process client, uint parent,
+        DateTime serviceCreated, DateTimeOffset shown) {
+      if (parent == 0 || client == null || client.HasExited) return 0;
+      uint session = (uint)client.SessionId;
+      long started = LiveCreation(parent, session, null);
+      // CIM timestamps have microsecond resolution, FILETIMEs 100 ns.
+      if (started == 0 || Math.Abs(started - serviceCreated.ToFileTimeUtc()) >= 10) return 0;
+      long now = shown.UtcDateTime.ToFileTimeUtc();
+      long born = client.StartTime.ToFileTimeUtc();
+      // Cold launch: the exact type=click command has already been checked.
+      if (born <= now && now - born < 2200L * TimeSpan.TicksPerMillisecond) return born;
+      // Warm launch: a notification client can survive in the tray. The
+      // original command line alone never authorizes a later presentation delay.
+      string path = client.MainModule.FileName, name = System.IO.Path.GetFileName(path);
+      IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+      if (snap == new IntPtr(-1)) return 0;
+      long latest = 0;
+      try {
+        var entry = new ProcessEntry { size = (uint)Marshal.SizeOf(typeof(ProcessEntry)) };
+        if (!Process32FirstW(snap, ref entry)) return 0;
+        do {
+          if (entry.parent != parent || entry.id == client.Id ||
+              !String.Equals(entry.name, name, StringComparison.OrdinalIgnoreCase)) continue;
+          var stamp = LiveCreation(entry.id, session, path);
+          if (stamp > latest && stamp <= now + 16L * TimeSpan.TicksPerMillisecond &&
+              now - stamp < 420L * TimeSpan.TicksPerMillisecond) latest = stamp;
+        } while (Process32NextW(snap, ref entry));
+      } finally { CloseHandle(snap); }
+      return latest;
+    }
+
+    // The bare Store activation can finish forwarding to its tray process
+    // before SHOW. Look up just the package-launch and notification-removal
+    // metadata for this activation. No persistent log subscription or toast
+    // contents. Neither record alone is a click receipt or permission to close.
+    public static class ShellNotification {
+      private const string AppSource = "Microsoft-Windows-AppModel-Runtime";
+      private const string PushSource = "Microsoft-Windows-PushNotifications-Platform";
+      private static string Stamp(DateTimeOffset at) {
+        return at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ",
+          System.Globalization.CultureInfo.InvariantCulture);
+      }
+      private static EventLogReader Open(string log, int id, DateTimeOffset from, DateTimeOffset to, string filter) {
+        var expression = "*[System[EventID=" + id +
+          " and TimeCreated[@SystemTime>='" + Stamp(from) + "' and @SystemTime<='" + Stamp(to) + "']]" + filter + "]";
+        var query = new EventLogQuery(log, PathType.LogName, expression);
+        query.ReverseDirection = true;
+        return new EventLogReader(query) { BatchSize = 2 };
+      }
+      public static bool Match(DateTimeOffset shown, long offered, long used, DateTimeOffset launched,
+                               DateTimeOffset removed, bool cold) {
+        // Reject ambiguous bursts, old activations, future clocks and stale
+        // toasts. Historical offers predating attachment are never replayed.
+        double delta = (removed - launched).TotalMilliseconds;
+        double age = (shown - launched).TotalMilliseconds;
+        return offered > 0 && offered <= launched.UtcTicks && launched.UtcTicks - offered <= TimeSpan.TicksPerHour &&
+               launched.UtcTicks > used && delta >= 0 && delta <= 24 && age >= -16 && age <= (cold ? 10000 : 750);
+      }
+      public static long Read(DateTimeOffset shown, long offered, long used, string package, string app,
+                              string image, uint browser, uint tray, uint service, uint session, DateTime born) {
+        if (offered <= 0 || offered > shown.UtcTicks || shown.UtcTicks - offered > TimeSpan.TicksPerHour ||
+            String.IsNullOrEmpty(package) || app != "OpenAI.Codex_2p2nqsd0c76g0!App" ||
+            (image != "ChatGPT.exe" && image != "Codex.exe") ||
+            service == 0 || tray == 0 || browser == 0 || tray == browser) return 0;
+        try {
+          var timeout = TimeSpan.FromMilliseconds(20);
+          DateTimeOffset launch;
+          bool cold;
+          // For a cold notification the exact type=click process was pinned
+          // by preflight. For tray reuse, require a separate, new launch.
+          var created = new DateTimeOffset(born.ToUniversalTime());
+          var from = shown.AddMilliseconds(-750);
+          if (created > shown.AddSeconds(-10) && created < from) from = created.AddMilliseconds(-120);
+          using (var reader = Open(AppSource + "/Admin", 201, from, shown.AddMilliseconds(16),
+              " and EventData[Data[@Name='ApplicationName']='OpenAI.Codex_2p2nqsd0c76g0!App']"))
+          using (var ev = reader.ReadEvent(timeout)) {
+            if (ev == null || ev.ProviderName != AppSource || !ev.TimeCreated.HasValue ||
+                ev.UserId == null || !ev.UserId.IsWellKnown(WellKnownSidType.LocalSystemSid)) return 0;
+            var fields = ev.Properties;
+            if (fields.Count != 5 || !(fields[0].Value is uint) || (string)fields[1].Value != package ||
+                (string)fields[2].Value != image || (string)fields[3].Value != app ||
+                (string)fields[4].Value != "[LaunchProcess]") return 0;
+            uint process = (uint)fields[0].Value;
+            if (process == 0 || process == browser) return 0;
+            launch = new DateTimeOffset(ev.TimeCreated.Value.ToUniversalTime());
+            cold = process == tray;
+            if (cold ? Math.Abs((launch - created).TotalMilliseconds) > 120 : launch <= created) return 0;
+            using (var extra = reader.ReadEvent(timeout)) { if (extra != null) return 0; }
+          }
+          using (var reader = Open("Microsoft-Windows-PushNotification-Platform/Operational", 3055,
+                    launch.AddMilliseconds(-55), launch.AddMilliseconds(55), ""))
+          using (var ev = reader.ReadEvent(timeout)) {
+            if (ev == null || ev.ProviderName != PushSource || !ev.TimeCreated.HasValue ||
+                ev.ProcessId != service || ev.UserId == null) return 0;
+            using (var user = WindowsIdentity.GetCurrent()) if (!ev.UserId.Equals(user.User)) return 0;
+            var fields = ev.Properties;
+            if (fields.Count != 1 || !(fields[0].Value is uint) || (uint)fields[0].Value != session) return 0;
+            var removed = new DateTimeOffset(ev.TimeCreated.Value.ToUniversalTime());
+            if (!Match(shown, offered, used, launch, removed, cold)) return 0;
+            using (var extra = reader.ReadEvent(timeout)) { if (extra != null) return 0; }
+            return launch.UtcTicks;
+          }
+        } catch (Exception) {
+          // The channel can be unavailable or restricted. Leave the app alone.
+          return 0;
+        }
+      }
+    }
+
+    // Only listen to our validated browser and notification-only helper. WinEvents
+    // run out of process on the watcher's existing thread. They wake the normal
+    // checks; a show event or an untrusted log filename never authorizes a close.
+    public sealed class NotificationSignals : IDisposable {
+      [StructLayout(LayoutKind.Sequential)]
+      private struct Message {
+        public IntPtr Hwnd; public uint Id; public UIntPtr WParam; public IntPtr LParam;
+        public uint Time; public int X, Y; public uint Private;
+      }
+      private delegate void WinEvent(IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time);
+      [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last,
+        IntPtr module, WinEvent callback, uint process, uint thread, uint flags);
+      [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+      [DllImport("user32.dll")] private static extern uint MsgWaitForMultipleObjectsEx(uint count,
+        IntPtr[] handles, uint timeout, uint mask, uint flags);
+      [DllImport("user32.dll")] private static extern bool PeekMessageW(out Message msg,
+        IntPtr window, uint first, uint last, uint remove);
+      [DllImport("user32.dll")] private static extern IntPtr DispatchMessageW(ref Message msg);
+
+      private readonly WinEvent onEvent;
+      private readonly uint browser;
+      private readonly System.Threading.AutoResetEvent launched = new System.Threading.AutoResetEvent(false);
+      private System.IO.FileSystemWatcher files;
+      private IntPtr focusHook, showHook, resumeHook;
+      private uint toast;
+      private bool wake, entered, wasActive;
+      private int newPid, rotated;
+
+      private System.Diagnostics.Process managedProcess, hostProcess, clientProcess;
+      private string stateRoot;
+      private uint serviceId;
+      private DateTime serviceCreated, lastArm;
+      private NotificationShow pendingShow, observed;
+      private long lastActivation;
+      private string packageName, appId, imageName;
+      private long offered, lastShell;
+      private IntPtr preparedHandle;
+      private long preparedClick;
+      private uint preparedInput;
+      private DateTimeOffset preparedAt;
+      public void SetApplication(string package, string app, string image, long lastOffer) {
+        packageName = package; appId = app; imageName = image;
+        offered = Math.Max(offered, lastOffer);
+      }
+      private long ReadShell(DateTimeOffset shown) {
+        if (offered <= baseline || serviceId == 0) return 0;
+        uint session = (uint)clientProcess.SessionId;
+        var created = LiveCreation(serviceId, session, null);
+        if (created == 0 || Math.Abs(created - serviceCreated.ToFileTimeUtc()) >= 10) return 0;
+        return ShellNotification.Read(shown, offered, lastShell, packageName, appId, imageName,
+          browser, toast, serviceId, session, clientProcess.StartTime);
+      }
+
+      // Inspect only the active, pre-validated main-process log on window
+      // creation or presentation, never on idle. A hint cannot authorize a close.
+      private string journal;
+      private long baseline, consumedClick;
+      public void SetJournal(string path, long start, long consumed) {
+        journal = path; baseline = start; consumedClick = Math.Max(consumedClick, consumed);
+      }
+      private long RecentClick(DateTimeOffset shown) {
+        const string token = " info [desktop-notifications] notification click open notificationId=";
+        if (String.IsNullOrEmpty(journal)) return 0;
+        try {
+          string path = System.IO.Path.GetFullPath(journal);
+          if (System.IO.Path.GetFileName(path).IndexOf("-" + browser + "-t0-", StringComparison.Ordinal) < 0) return 0;
+          for (string dir = path; !String.IsNullOrEmpty(dir); dir = System.IO.Path.GetDirectoryName(dir))
+            if ((System.IO.File.GetAttributes(dir) & System.IO.FileAttributes.ReparsePoint) != 0) return 0;
+          using (var stream = System.IO.File.Open(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
+                  System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
+            long offset = Math.Max(0L, stream.Length - 16384);
+            stream.Position = offset;
+            byte[] buffer = new byte[16384];
+            var text = System.Text.Encoding.UTF8.GetString(buffer, 0, stream.Read(buffer, 0, buffer.Length));
+            // An immediate click can precede the next five-second cursor read.
+            const string offer = " info [desktop-notifications] show notification actionCount=";
+            int sent = text.LastIndexOf(offer, StringComparison.Ordinal);
+            if (sent > 0) {
+              int first = text.LastIndexOf('\n', sent) + 1, complete = text.IndexOf('\n', sent);
+              DateTimeOffset issued;
+              if ((first > 0 || offset == 0) && sent - first >= 20 && sent - first <= 40 &&
+                  complete > sent + offer.Length && complete - first <= 8192 &&
+                  text[sent + offer.Length] >= '0' && text[sent + offer.Length] <= '9' &&
+                  DateTimeOffset.TryParse(text.Substring(first, sent - first), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out issued) && issued <= shown)
+                offered = Math.Max(offered, issued.UtcTicks);
+            }
+            int marker = text.LastIndexOf(token, StringComparison.Ordinal);
+            if (marker < 1 || text.IndexOf("[windows-updater]", StringComparison.Ordinal) >= 0) return 0;
+            int end = text.IndexOf('\n', marker);
+            int line = text.LastIndexOf('\n', marker) + 1;
+            if ((line == 0 && offset != 0) || marker - line < 20 || marker - line > 40 ||
+                end < 0 || end - line > 8192 || end - marker <= token.Length ||
+                text.IndexOf("-[", marker, end - marker, StringComparison.Ordinal) < 0 ||
+                text[text[end - 1] == '\r' ? end - 2 : end - 1] != ']') return 0;
+            DateTimeOffset clicked;
+            if (!DateTimeOffset.TryParse(text.Substring(line, marker - line),
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out clicked)) return 0;
+            var stamp = clicked.UtcTicks;
+            var age = (shown - clicked).TotalMilliseconds;
+            if (stamp <= baseline || stamp <= consumedClick || age < -32 || age > 320) return 0;
+            return stamp;
+          }
+        } catch (Exception) { return 0; }
+      }
+
+      public void Arm(System.Diagnostics.Process managed, System.Diagnostics.Process host,
+                      System.Diagnostics.Process client, string root, uint service, DateTime started) {
+        managedProcess = managed; hostProcess = host; clientProcess = client;
+        stateRoot = root; serviceId = service; serviceCreated = started.ToUniversalTime();
+        lastArm = DateTime.UtcNow;
+      }
+      public void Disarm() {
+        serviceId = 0;
+        preparedClick = 0;
+        preparedHandle = IntPtr.Zero;
+        if (pendingShow != null) { pendingShow.Dispose(); pendingShow = null; }
+      }
+      public bool HasShow { get { return pendingShow != null; } }
+      public NotificationShow TakeShow() {
+        var notice = pendingShow; pendingShow = null; return notice;
+      }
+      public NotificationShow CaptureSweep(uint pid, IntPtr hwnd, DateTimeOffset at) {
+        if (pid == 0 || pid == browser || hwnd == IntPtr.Zero ||
+            NewToastCandidate != pid || NewToastHandle != hwnd) return null;
+        return observed = new NotificationShow(pid, hwnd, at);
+      }
+
+      private bool Armed() {
+        return serviceId != 0 &&
+          clientProcess != null && managedProcess != null && hostProcess != null &&
+          (DateTime.UtcNow - lastArm).TotalMilliseconds <= 1550 &&
+          clientProcess.Id == toast && managedProcess.Id == browser &&
+          !managedProcess.HasExited && !hostProcess.HasExited && !clientProcess.HasExited &&
+          !String.IsNullOrEmpty(stateRoot) && !System.IO.File.Exists(System.IO.Path.Combine(stateRoot, "paused")) &&
+          System.IO.File.Exists(System.IO.Path.Combine(stateRoot, "state.json"));
+      }
+      private bool ArmedFor(NotificationShow item) {
+        return item != null && item == observed && item.ProcessId == toast && Armed();
+      }
+
+      // On a cold launch Win32 creates the browser frame before it paints.
+      // Use that lead time for the journal lookup. CREATE alone must never
+      // change window state, and a delayed/recycled HWND cannot reuse a hint.
+      private void PrepareFrame(IntPtr hwnd) {
+        try {
+          if (previous == null || previous.Contains(toast) || !Armed() ||
+              !BrowserFrame(hwnd) || IsWindowVisible(hwnd)) return;
+          preparedAt = DateTimeOffset.UtcNow;
+          preparedInput = InputStamp();
+          preparedClick = RecentClick(preparedAt);
+          preparedHandle = hwnd;
+        } catch (Exception) { preparedHandle = IntPtr.Zero; }
+      }
+
+      public void RefreshActivation(NotificationShow item, long lastOffer) {
+        try {
+          if (!ArmedFor(item)) return;
+          offered = Math.Max(offered, lastOffer);
+          if (offered <= baseline || !item.CanReadShell()) return;
+          long shell = ReadShell(item.Shown);
+          if (shell == 0 || !item.InFlight || !ArmedFor(item)) return;
+          lastShell = shell;
+          item.ShellTicks = shell;
+          lastActivation = Math.Max(lastActivation, item.Shown.UtcDateTime.ToFileTimeUtc());
+        } catch (Exception) {
+          // A disappearing process or unreadable journal cannot authorize a return.
+        }
+      }
+
+      private void CheckNotificationShow(IntPtr hwnd, uint time) {
+        int lag = unchecked((int)((uint)Environment.TickCount - time));
+        if (lag < 0 || lag > 450 || serviceId == 0 ||
+            previous == null || clientProcess == null) return;
+        bool existing = previous.Contains(toast);
+        var now = DateTimeOffset.UtcNow;
+        // SHOW and FOREGROUND can be delivered in separate message pumps.
+        // Keep the first input stamp and the initial visibility classification.
+        if (observed != null && observed.ProcessId == toast && observed.Handle == hwnd &&
+            observed.InFlight && (now - observed.Shown).TotalMilliseconds < 400) {
+          if (ArmedFor(observed)) observed.HoldRedisplay(browser);
+          return;
+        }
+        if (pendingShow != null) return;
+        var notice = observed = new NotificationShow(toast, hwnd, now.AddMilliseconds(-lag));
+        notice.AlreadyVisible = existing;
+        if (!existing) pendingShow = notice;
+        try {
+          if (!ArmedFor(notice)) return;
+          var click = preparedHandle == hwnd && preparedClick > consumedClick && preparedClick > baseline &&
+            preparedInput != 0 && preparedInput == InputStamp() && notice.Shown >= preparedAt &&
+            notice.Shown.UtcTicks - preparedClick <= TimeSpan.TicksPerMillisecond * 320L
+            ? preparedClick : RecentClick(notice.Shown);
+          preparedHandle = IntPtr.Zero;
+          if (click == 0 || existing) RefreshActivation(notice, offered);
+          if (existing) {
+            if (notice.WindowsActivation || offered > baseline) pendingShow = notice;
+            return;
+          }
+          if (notice.WindowsActivation) {
+            // If the skinned client is already active, no focus handoff is
+            // needed. Keep the duplicate out of this frame, with rollback.
+            uint active;
+            if (GetWindowThreadProcessId(GetForegroundWindow(), out active) != 0 && active == browser)
+              notice.Defer(browser);
+            return;
+          }
+          var proof = click != 0 ? 0 : Activation(clientProcess, serviceId, serviceCreated, notice.Shown);
+          if ((click != 0 || proof > lastActivation) && !managedProcess.HasExited &&
+              !hostProcess.HasExited && !clientProcess.HasExited) {
+            if (click != 0) {
+              consumedClick = Math.Max(consumedClick, click);
+              lastActivation = Math.Max(lastActivation, now.UtcDateTime.ToFileTimeUtc());
+            } else lastActivation = proof;
+            notice.Defer(browser);
+          }
+        } catch (Exception) {
+          // Process exit or inaccessible metadata: leave the window visible.
+          // A later verified click can still use the normal return path.
+        }
+      }
+
+      public NotificationSignals(uint browserId, string logRoot) {
+        if (browserId == 0) throw new ArgumentOutOfRangeException("browserId");
+        browser = browserId;
+        onEvent = Receive;
+        focusHook = SetWinEventHook(3, 3, IntPtr.Zero, onEvent, browser, 0, 0);
+        // Creation only, never the stream of log writes. A cold client normally
+        // opens its own t0 log well before it creates its browser window.
+        if (!String.IsNullOrEmpty(logRoot)) {
+          try {
+            files = new System.IO.FileSystemWatcher(logRoot, "codex-desktop-*-t0-*.log");
+            files.IncludeSubdirectories = true;
+            files.NotifyFilter = System.IO.NotifyFilters.FileName;
+            files.Created += OnCreated;
+            files.EnableRaisingEvents = true;
+          } catch (Exception) { if (files != null) files.Dispose(); files = null; }
+        }
+      }
+
+      private void OnCreated(object sender, System.IO.FileSystemEventArgs args) {
+        var name = System.IO.Path.GetFileName(args.Name);
+        if (String.IsNullOrEmpty(name) || name.Length > 180) return;
+        int end = name.IndexOf("-t0-", StringComparison.Ordinal);
+        if (end < 2) return;
+        int start = name.LastIndexOf('-', end - 1) + 1, pid;
+        if (start <= 0 || start >= end || !Int32.TryParse(name.Substring(start, end - start), out pid)
+            || pid <= 0) return;
+        // A rotated main journal (including the midnight change) requires a
+        // fresh, path-checked cursor, not a new notification process lookup.
+        if ((uint)pid == browser) System.Threading.Interlocked.Exchange(ref rotated, 1);
+        else System.Threading.Interlocked.Exchange(ref newPid, pid);
+        try { launched.Set(); } catch (ObjectDisposedException) {}
+      }
+
+      public bool TakeRotation() { return System.Threading.Interlocked.Exchange(ref rotated, 0) != 0; }
+      public int TakeNewProcess() { return System.Threading.Interlocked.Exchange(ref newPid, 0); }
+
+      public void WatchToast(uint pid) {
+        if (toast == pid && showHook != IntPtr.Zero) return;
+        if (showHook != IntPtr.Zero) UnhookWinEvent(showHook);
+        if (resumeHook != IntPtr.Zero) UnhookWinEvent(resumeHook);
+        resumeHook = IntPtr.Zero;
+        Disarm(); clientProcess = null;
+        showHook = IntPtr.Zero; toast = pid;
+        if (pid != 0 && pid != browser) {
+          showHook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, onEvent, pid, 0, 0);
+          resumeHook = SetWinEventHook(3, 3, IntPtr.Zero, onEvent, pid, 0, 0);
+        }
+      }
+
+      private void Receive(IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time) {
+        uint owner;
+        if (hwnd == IntPtr.Zero || obj != 0 || child != 0 ||
+            GetWindowThreadProcessId(hwnd, out owner) == 0) return;
+        if (hook == showHook && owner == toast && kind == 0x8000) { PrepareFrame(hwnd); return; }
+        if (hook == showHook && owner == toast && kind == 0x8001) {
+          if (preparedHandle == hwnd) preparedHandle = IntPtr.Zero;
+          return;
+        }
+        if (kind == 0x8003 && hook == showHook && owner == toast) {
+          // A tray hide and reopen may both fall between periodic sweeps.
+          // Only forget a confirmed hidden frame when no sibling is visible.
+          if (previous != null && previous.Contains(toast) && !IsWindowVisible(hwnd) && BrowserFrame(hwnd)) {
+            bool other = false;
+            if (EnumWindows(delegate(IntPtr window, IntPtr ignored) {
+              uint pid;
+              if (GetWindowThreadProcessId(window, out pid) != 0 && pid == toast && MainWindow(window)) other = true;
+              return true;
+            }, IntPtr.Zero) && !other) previous.Remove(toast);
+          }
+          return;
+        }
+        if (!MainWindow(hwnd)) return;
+        if (hook == focusHook && owner == browser && kind == 3) entered = wake = true;
+        if (hook == showHook && owner == toast && kind == 0x8002) {
+          wake = true;
+          CheckNotificationShow(hwnd, time);
+        } else if (hook == resumeHook && owner == toast && kind == 3) {
+          CheckNotificationShow(hwnd, time);
+          if (pendingShow != null) wake = true;
+        }
+      }
+
+      // SetOverlayIcon applies to a taskbar group. Clear all of *our* main
+      // windows once on entry, never every sweep while new messages arrive.
+      public bool TakeActivation() {
+        IntPtr foreground = GetForegroundWindow();
+        uint pid;
+        bool active = foreground != IntPtr.Zero && GetWindowThreadProcessId(foreground, out pid) != 0 &&
+                      pid == browser && MainWindow(foreground) && !IsIconic(foreground);
+        bool result = active && (!wasActive || entered);
+        wasActive = active; entered = false;
+        return result;
+      }
+
+      public void Wait(int milliseconds) {
+        if (milliseconds < 1 || milliseconds > 1000) throw new ArgumentOutOfRangeException("milliseconds");
+        var handles = new IntPtr[] { launched.SafeWaitHandle.DangerousGetHandle() };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!wake && clock.ElapsedMilliseconds < milliseconds) {
+          uint result = MsgWaitForMultipleObjectsEx(1, handles,
+            (uint)Math.Max(1L, milliseconds - clock.ElapsedMilliseconds), 0x04ff, 4);
+          if (result == 0xffffffff) {
+            System.Threading.Thread.Sleep((int)Math.Max(1L, milliseconds - clock.ElapsedMilliseconds));
+            break;
+          }
+          if (result != 1) break;
+          Message msg;
+          for (int i = 0; i < 32 && PeekMessageW(out msg, IntPtr.Zero, 0, 0, 1); i++) {
+            if (msg.Id == 0x0012) { wake = true; break; }
+            DispatchMessageW(ref msg);
+          }
+        }
+        wake = false;
+      }
+
+      public void Dispose() {
+        if (focusHook != IntPtr.Zero) UnhookWinEvent(focusHook);
+        if (showHook != IntPtr.Zero) UnhookWinEvent(showHook);
+        if (resumeHook != IntPtr.Zero) UnhookWinEvent(resumeHook);
+        focusHook = showHook = resumeHook = IntPtr.Zero;
+        Disarm();
+        if (files != null) files.Dispose();
+        launched.Dispose();
+        GC.KeepAlive(onEvent);
+      }
+    }
+
+    // ITaskbarList3 inherits ITaskbarList and ITaskbarList2. Keep the vtable
+    // order intact. No window icon, notification history or chat state changes.
+    [ComImport, Guid("56FDF344-FD6D-11D0-958A-006097C9A090")]
+    private class TaskbarList {}
+    [ComImport, Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList3 {
+      [PreserveSig] int HrInit();
+      void AddTab(IntPtr w); void DeleteTab(IntPtr w); void ActivateTab(IntPtr w); void SetActiveAlt(IntPtr w);
+      void MarkFullscreenWindow(IntPtr w, bool fullscreen);
+      void SetProgressValue(IntPtr w, ulong complete, ulong total); void SetProgressState(IntPtr w, uint flags);
+      void RegisterTab(IntPtr tab, IntPtr owner); void UnregisterTab(IntPtr tab);
+      void SetTabOrder(IntPtr tab, IntPtr before); void SetTabActive(IntPtr tab, IntPtr owner, uint flags);
+      void ThumbBarAddButtons(IntPtr w, uint count, IntPtr buttons);
+      void ThumbBarUpdateButtons(IntPtr w, uint count, IntPtr buttons);
+      void ThumbBarSetImageList(IntPtr w, IntPtr list);
+      [PreserveSig] int SetOverlayIcon(IntPtr window, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
+    }
+
+    public static int ClearActiveOverlays(uint process) {
+      IntPtr foreground = GetForegroundWindow();
+      uint pid;
+      if (process == 0 || GetWindowThreadProcessId(foreground, out pid) == 0 ||
+          pid != process || !MainWindow(foreground) || IsIconic(foreground)) return 0;
+      ITaskbarList3 taskbar = null;
+      int cleared = 0;
+      try {
+        taskbar = (ITaskbarList3)new TaskbarList();
+        if (taskbar.HrInit() < 0) return 0;
+        EnumWindows(delegate(IntPtr window, IntPtr ignored) {
+          uint owner;
+          if (GetWindowThreadProcessId(window, out owner) == 0 || owner != process || !MainWindow(window)) return true;
+          if (GetForegroundWindow() != foreground) return false;
+          if (taskbar.SetOverlayIcon(window, IntPtr.Zero, null) >= 0) cleared++;
+          return true;
+        }, IntPtr.Zero);
+      } catch (COMException) {} catch (InvalidCastException) {}
+      finally { if (taskbar != null) Marshal.ReleaseComObject(taskbar); }
+      return cleared;
+    }
+
+    public static bool ReturnFromNotification(uint managed, uint duplicate, IntPtr candidate) {
+      return ReturnToOriginal(managed, duplicate, candidate, true);
+    }
+
     public static bool ReturnToOriginal(uint managed, uint duplicate, IntPtr candidate) {
-      if (managed == duplicate || candidate == IntPtr.Zero || !MainWindow(candidate)) return false;
+      return ReturnToOriginal(managed, duplicate, candidate, false);
+    }
+
+    private static bool FindPair(uint managed, uint duplicate, IntPtr candidate, bool allowHidden, out IntPtr target, bool uniqueOriginal = false) {
+      target = IntPtr.Zero;
+      if (managed == 0 || duplicate == 0 || managed == duplicate || candidate == IntPtr.Zero ||
+          !BrowserFrame(candidate) || (!allowHidden && !IsWindowVisible(candidate))) return false;
       IntPtr original = IntPtr.Zero;
-      int copies = 0;
+      bool otherCopy = false;
       if (!EnumWindows(delegate(IntPtr window, IntPtr ignored) {
         uint pid;
         if (GetWindowThreadProcessId(window, out pid) != 0 &&
             (pid == managed || pid == duplicate) && MainWindow(window)) {
-          if (pid == duplicate) copies++;
+          if (pid == duplicate) { if (window != candidate) otherCopy = true; }
           else if (original == IntPtr.Zero) original = window;
+          else if (uniqueOriginal) otherCopy = true;
         }
         return true;
       }, IntPtr.Zero)) return false;
       uint owner;
-      if (original == IntPtr.Zero || copies != 1 ||
+      if (original == IntPtr.Zero || otherCopy ||
           GetWindowThreadProcessId(original, out owner) == 0 || owner != managed ||
-          GetWindowThreadProcessId(candidate, out owner) == 0 || owner != duplicate) return false;
+          GetWindowThreadProcessId(candidate, out owner) == 0 || owner != duplicate ||
+          (!allowHidden && !IsWindowVisible(candidate))) return false;
+      target = original;
+      return true;
+    }
+
+    private static bool ReturnToOriginal(uint managed, uint duplicate, IntPtr candidate, bool notification, bool deferred = false) {
+      IntPtr original;
+      uint owner;
+      if (!FindPair(managed, duplicate, candidate, deferred, out original)) return false;
       // Leave focus alone if the user has already moved to another app.
       bool focus = GetForegroundWindow() == candidate;
-      if (!PostMessage(candidate, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero)) return false;
+      // A notification has already reached the managed client. Remove the
+      // transient surface before Electron runs its potentially slow close logic.
+      // Never pre-hide a normal window used by the explicit replacement flow.
+      // Electron can issue another Show while the original is navigating.
+      // Re-hide only this still-verified copy before posting a confirmed close.
+      bool hidden = (deferred && !IsWindowVisible(candidate)) ||
+        (notification && ShowWindowAsync(candidate, 0 /* SW_HIDE */));
+      if (hidden) {
+        // Cross-thread SW_HIDE can otherwise arrive *after* a posted WM_CLOSE.
+        // Give only this verified browser a bounded chance to process the hide.
+        var start = System.Diagnostics.Stopwatch.StartNew();
+        while (IsWindowVisible(candidate) && start.ElapsedMilliseconds < 32) System.Threading.Thread.Sleep(1);
+        if (GetWindowThreadProcessId(candidate, out owner) == 0 || owner != duplicate) return false;
+      }
+      if (!PostMessage(candidate, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero)) {
+        if (hidden && !deferred && GetWindowThreadProcessId(candidate, out owner) != 0 && owner == duplicate)
+          ShowWindowAsync(candidate, 4 /* SW_SHOWNOACTIVATE */);
+        return false;
+      }
+      // A second click can re-show the same tray process before the next
+      // periodic sweep has seen the first hide. Re-arm only after a real hide.
+      if (hidden && !IsWindowVisible(candidate) && previous != null) previous.Remove(duplicate);
       if (focus) {
         if (IsIconic(original)) ShowWindowAsync(original, 9 /* SW_RESTORE */);
         SetForegroundWindow(original);
@@ -1796,19 +2851,20 @@ namespace CodexDreamSkin {
     public static bool UpdateWindows(uint process, string appId, string executable, bool restore) {
       bool updated = false;
       current.Clear();
-      NewToastCandidate = 0;
+      ResetToastCandidate();
       bool complete = EnumWindows(delegate(IntPtr window, IntPtr data) {
         uint owner;
         if (GetWindowThreadProcessId(window, out owner) == 0) return true;
         if (owner != process) {
-          if (!restore && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero &&
-              (GetWindowLong(window, -20) & 0x80) == 0 && current.Add(owner) &&
-              previous != null && !previous.Contains(owner) && MainWindow(window)) {
+          if (!restore && MainWindow(window) && current.Add(owner) &&
+              previous != null && !previous.Contains(owner)) {
             try {
               using (var other = System.Diagnostics.Process.GetProcessById((int)owner)) {
                 var module = other.MainModule;
-                if (module != null && String.Equals(module.FileName, executable, StringComparison.OrdinalIgnoreCase))
+                if (module != null && String.Equals(module.FileName, executable, StringComparison.OrdinalIgnoreCase)) {
                   NewToastCandidate = owner;
+                  NewToastHandle = window;
+                }
               }
             } catch (System.ComponentModel.Win32Exception) {} catch (InvalidOperationException) {}
               catch (ArgumentException) {}

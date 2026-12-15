@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { watch } from "node:fs";
 import fs from "node:fs/promises";
 import { createConnection } from "node:net";
 import path from "node:path";
@@ -79,7 +80,7 @@ const runProcess = promisify(execFile);
 export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
-  "select", "sort", "auto", "save", "import", "delete", "favorite", "favorite-auto",
+  "select", "sort", "widget", "auto", "save", "import", "delete", "favorite", "favorite-auto",
   "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {
@@ -177,7 +178,7 @@ function normalizeAction(action) {
     return value >= min && value <= max ? { kind, value } : null;
   }
   const allowed = kind === "set-panel-scale" ? panelScales.has(value)
-    : kind === "palette-mode" ? value >= 0 && value <= 3
+    : kind === "palette-mode" || kind === "scene-performance" ? value >= 0 && value <= 3
     : kind === "accent-color" ? value >= -1 && value <= 0xffffff
     : kind === "scene-fps" ? [15, 30, 60].includes(value)
     : ["glass-enabled", "glass-sidebar", "glass-titlebar"].includes(kind) ? value === 0 || value === 1
@@ -240,6 +241,7 @@ async function readStudioDefaults(pauseFile) {
   if (panelScales.has(saved.panelScale)) value.panelScale = saved.panelScale;
   if ([0, 1, 2, 3].includes(saved.paletteMode)) value.paletteMode = saved.paletteMode;
   if ([15, 30, 60].includes(saved.sceneFps)) value.sceneFps = saved.sceneFps;
+  if ([0, 1, 2, 3].includes(saved.scenePerformance)) value.scenePerformance = saved.scenePerformance;
   const glass = saved.glass;
   if (glass && typeof glass.enabled === "boolean" && Number.isInteger(glass.blur) && glass.blur >= 0 && glass.blur <= 24 &&
       Number.isInteger(glass.gloss) && glass.gloss >= 0 && glass.gloss <= 100 && typeof glass.sidebar === "boolean") {
@@ -282,15 +284,31 @@ export function studioWallpaperIdentity(theme) {
   return createHash("sha256").update("theme:" + id).digest("hex");
 }
 
-export async function studioLooksDirectory(pauseFile) {
+async function studioSettingsDirectory(pauseFile, folder) {
   const root = path.dirname(pauseFile);
-  const dir = path.join(root, "wallpaper-appearance");
+  const dir = path.join(root, folder);
   if (path.relative(root, await fs.realpath(root))) throw new Error("Redirected Studio settings");
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
   if (!(await fs.lstat(dir)).isDirectory() || path.relative(dir, await fs.realpath(dir))) {
     throw new Error("Redirected wallpaper settings");
   }
   return dir;
+}
+
+export function studioLooksDirectory(pauseFile) {
+  return studioSettingsDirectory(pauseFile, "wallpaper-appearance");
+}
+
+// Read the actual switches through the manager's existing workspace
+// channel. A rename or deletion is just a signal, never a settings payload.
+export async function watchStudioWidgets(pauseFile, activeIdentity, notify) {
+  const dir = await studioSettingsDirectory(pauseFile, "scene-widgets");
+  const watcher = watch(dir, (_, name) => {
+    const identity = activeIdentity();
+    if (validIdentity(identity) && (!name || name.toLowerCase() === identity + ".json")) notify();
+  });
+  watcher.on("error", () => watcher.close());
+  return watcher;
 }
 
 function lookPath(pauseFile, identity) {
@@ -450,6 +468,7 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
     else if (action.kind === "set-panel-scale") value.panelScale = action.value;
     else if (action.kind === "palette-mode") value.paletteMode = action.value;
     else if (action.kind === "scene-fps") value.sceneFps = action.value;
+    else if (action.kind === "scene-performance") value.scenePerformance = action.value;
     else if (action.kind === "reset-filters") {
       value.effects = { ...effectDefaults, dim: value.effects?.dim ?? 0, flip: value.effects?.flip ?? 0 };
     }
@@ -592,16 +611,23 @@ export function disposeVideoStage(session) {
 // The source includes the complete UI and its styles. Reuse an existing mount while
 // its version, window, menubar and native action row are still current.
 const mountedControls = new WeakMap();
-export async function mountControls(session, source, preferences) {
+export async function mountControls(session, source, preferences, widgetRevision = 0) {
   const previous = mountedControls.get(session);
+  const wallpaperIdentity = preferences.wallpaperIdentity;
   if (previous?.source === source) {
+    const changed = previous.widgetRevision !== widgetRevision || previous.wallpaperIdentity !== wallpaperIdentity;
     const current = await session.evaluate(`(() => {
       const view = window.${controlsKey};
       if (!view || view.version !== ${JSON.stringify(previous.version)} || !view.isCurrent()) return false;
       view.update(${JSON.stringify(preferences)});
+      view.pollWorkspace?.(${changed});
       return true;
     })()`);
-    if (current) return true;
+    if (current) {
+      previous.widgetRevision = widgetRevision;
+      previous.wallpaperIdentity = wallpaperIdentity;
+      return true;
+    }
   }
   const version = previous?.source === source ? previous.version
     : createHash("sha256").update("studio-controls-v3\n").update(source).digest("hex");
@@ -807,7 +833,7 @@ export async function mountControls(session, source, preferences) {
         swatches: window.${rendererKey}?.analysis?.swatches,
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
-        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',
+        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-performance', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',
           ...(selected.wallpaperIdentity ? ['accent-color'] : []),
           ...(Number.isFinite(selected.reveal) ? ['reset-filters', 'reset-framing', 'set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
@@ -830,7 +856,10 @@ export async function mountControls(session, source, preferences) {
           pending = null;
           reject(new Error('外观服务未响应'));
         }, 15000);
-        pending = {action, timer, resolve, reject, sent: false, identity: selected.wallpaperIdentity};
+        // A scene can rotate between choosing a mode and the watcher taking
+        // the request. These device settings never write a wallpaper profile.
+        const playbackSetting = action.kind === 'scene-performance' || action.kind === 'scene-fps';
+        pending = {action, timer, resolve, reject, sent: false, identity: playbackSetting ? null : selected.wallpaperIdentity};
         console.debug('skin-studio:request-ready');
       }),
     });
@@ -852,6 +881,7 @@ export async function mountControls(session, source, preferences) {
         return pending.action;
       },
       get pendingIdentity() { return pending?.identity; },
+      pollWorkspace(changed) { view.pollWorkspace?.(changed); },
       takeWorkspace(channel = 'workspace', receipt = null) {
         const workspace = channels[channel];
         if (!workspace || workspace.sent) return null;
@@ -934,7 +964,7 @@ export async function mountControls(session, source, preferences) {
     };
     return true;
   })()`);
-  if (ready) mountedControls.set(session, { source, version });
+  if (ready) mountedControls.set(session, { source, version, widgetRevision, wallpaperIdentity });
   else mountedControls.delete(session);
   return ready;
 }
@@ -1099,17 +1129,79 @@ export async function restoreStudioSelection(proof) {
   }
 }
 
-async function reopenSelection(port, browserId, proof) {
+// Use only an unambiguous stale Windows activation. Native delivery remains
+// authoritative. An opaque, short-lived ticket matches a local sidebar id,
+// never a title, a project path or the last thread that happened to speak.
+export async function restoreStudioNotification(proof, deadline) {
+  if (typeof proof !== "string" || !/^[A-F0-9]{96}$/.test(proof) || !Number.isSafeInteger(deadline) ||
+      deadline <= Date.now() || deadline - Date.now() > 1500) return false;
+  const selector = 'aside.app-shell-left-panel [data-app-action-sidebar-thread-row][role="group"]' +
+    '[data-app-action-sidebar-thread-kind="local"][data-app-action-sidebar-thread-host-id="local"]' +
+    '[data-app-action-sidebar-thread-id]';
+  const identity = row => row.getAttribute("data-app-action-sidebar-thread-id");
+  const active = row => row.getAttribute("aria-current") === "page";
+  const eligible = row => row.isConnected && row.matches(selector) && row.getClientRects().length &&
+    !row.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]');
+  let interrupted = false;
+  const stop = () => { interrupted = true; };
+  const input = ["pointerdown", "wheel", "keydown", "blur"];
+  const allowed = () => !interrupted && !document.hidden && document.hasFocus() &&
+    Date.now() < deadline && document.documentElement.getAttribute("data-dream-skin") === "active" &&
+    !document.querySelector('[role="dialog"][aria-modal="true"],dialog[open]');
+  if (!allowed()) return false;
+  for (const event of input) window.addEventListener(event, stop, true);
+  try {
+    const rows = [...document.querySelectorAll(selector)];
+    if (!rows.length || rows.length > 256) return false;
+    const salt = proof.slice(0, 32), want = proof.slice(32);
+    const ids = new Set(rows.map(identity).filter(id => /^local:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)));
+    const matches = await Promise.all([...ids].map(async id => {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + id));
+      const hex = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase();
+      return hex === want ? id : null;
+    }));
+    const targets = matches.filter(Boolean);
+    if (!allowed() || targets.length !== 1) return false;
+    const [id] = targets;
+    const candidates = () => [...document.querySelectorAll(selector)].filter(row => identity(row) === id && eligible(row));
+    const found = candidates();
+    if (found.some(active)) return true;
+    if (found.length !== 1) return false;
+    const [row] = found;
+    // Recheck after native navigation and any virtualization on this frame.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    if (!allowed()) return false;
+    const current = candidates();
+    if (current.some(active)) return true;
+    if (current.length !== 1 || current[0] !== row) return false;
+    row.click();
+    for (let i = 0; i < 8 && allowed(); i++) {
+      if (candidates().some(active)) return true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    return false;
+  } finally {
+    for (const event of input) window.removeEventListener(event, stop, true);
+  }
+}
+
+async function reopenSelection(port, browserId, proof, notificationDeadline = null) {
+  const notify = notificationDeadline !== null;
+  if (notify && (!Number.isSafeInteger(notificationDeadline) || notificationDeadline <= Date.now() ||
+                 notificationDeadline - Date.now() > 1500)) return false;
   if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
       !/^[a-zA-Z0-9._-]{1,200}$/.test(browserId ?? "") || !/^[A-F0-9]{96}$/.test(proof ?? "")) return false;
   const { connectCodexTargets } = await import("./injector.mjs");
-  const targets = await connectCodexTargets(port, 2500, browserId);
+  const targets = await connectCodexTargets(port, notify ? 1000 : 2500, browserId);
   try {
     const visible = [];
     for (const { session } of targets) {
       if (await session.evaluate('!document.hidden && !!document.querySelector("[data-app-shell-frame]")')) visible.push(session);
     }
     if (visible.length !== 1) return false;
+    if (notify) {
+      return await visible[0].evaluate(`(${restoreStudioNotification.toString()})(${JSON.stringify(proof)},${notificationDeadline})`) === true;
+    }
     return await visible[0].evaluate(`(${restoreStudioSelection.toString()})(${JSON.stringify(proof)})`) === true;
   } finally {
     for (const { session } of targets) session.close();
@@ -1117,11 +1209,12 @@ async function reopenSelection(port, browserId, proof) {
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&
-    process.argv[2] === "resume-selection") {
+    ["resume-selection", "notification-selection"].includes(process.argv[2])) {
   // injector.mjs imports this module too. Finish evaluating the entry point
   // before importing the injector or the CLI deadlocks on its own top-level await.
   setImmediate(async () => {
-    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5]).catch(() => false);
+    const deadline = process.argv[2] === "notification-selection" ? Number(process.argv[6]) : null;
+    const ok = await reopenSelection(Number(process.argv[3]), process.argv[4], process.argv[5], deadline).catch(() => false);
     console.log(ok ? "selected" : "unavailable");
   });
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url &&

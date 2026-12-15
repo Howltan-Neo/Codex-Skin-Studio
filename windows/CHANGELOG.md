@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.0
+
+[中文](../docs/releases/v2.3.0.md) · [English](../docs/releases/v2.3.0-en.md)
+
+- 新增实时场景性能模式与场景小组件，改善分区玻璃和侧栏可读性。
+- 改善壁纸定位、会话切换和通知恢复。
+
 ## 2.2.0
 
 [中文](../docs/releases/v2.2.0.md) · [English](../docs/releases/v2.2.0-en.md)

@@ -21,7 +21,7 @@ internal sealed partial class MainForm
   }
 
   private async Task RestoreSceneStillAsync(WallpaperEngineGalleryItem item, int generation,
-    CancellationToken selection)
+    CancellationToken selection, bool widgetRefresh = false)
   {
     CancelStill();
     using var load = CancellationTokenSource.CreateLinkedTokenSource(selection);
@@ -35,6 +35,7 @@ internal sealed partial class MainForm
     {
       // Keep the existing frame on screen when refining for a larger canvas.
       bool refining = _sceneStillReady && _preview.HasMedia;
+      if (widgetRefresh) await Task.Delay(140, token);
       if (!refining)
       {
         _selectionMeta.Text = "实时场景 · 正在读取原画…";
@@ -45,8 +46,15 @@ internal sealed partial class MainForm
       await _previewDecode.WaitAsync(token);
       try
       {
-        frame = await Task.Run(() =>
+        frame = await Task.Run(async () =>
         {
+          var (compose, live) = _service.WidgetStill(item);
+          if (widgetRefresh || compose)
+          {
+            // For larger crop or focus views keep the original full-size
+            // composition. The inspector can reuse the current scene's pipe.
+            return live is not null && edge <= 1280 ? await live.ReadWidgetStillAsync(token) : null;
+          }
           if (active?.FramingIdentity is { Length: 64 } stamp && item.ScenePath is { } source &&
               string.Equals(stamp, WallpaperRotation.MediaIdentity(source), StringComparison.OrdinalIgnoreCase) &&
               _service.GetActivePreviewImage(active) is { } applied)
@@ -55,7 +63,7 @@ internal sealed partial class MainForm
             {
               // Older applied fallbacks can share the scene identity yet be
               // square cover art. They must never enter the crop editor.
-              if (WallpaperEngineReferenceCatalog.GetGalleryFile(item, source, 128 * 1024 * 1024) is { } path)
+              if (WallpaperEngineReferenceCatalog.GetGalleryFile(item, source, WallpaperEngineReferenceCatalog.SceneLimit(item)) is { } path)
               {
                 var canvas = SceneStreamResolution.ForStudioPackage(path);
                 var image = WallpaperMediaView.DecodeImage(applied, edge);
@@ -93,6 +101,7 @@ internal sealed partial class MainForm
         if (!Current()) return;
       }
       _sceneStillReady = true;
+      _hasSceneFrame = false;
       _previewDetail = edge;
       _selectionMeta.Text = "实时场景 · 原画预览";
       _preview.ShowImage(frame, () => _ = RestoreGalleryImageAsync(item, selection));

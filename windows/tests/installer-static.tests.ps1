@@ -74,6 +74,10 @@ foreach ($requiredDefinition in @(
   "RunBootstrap(TemporaryBootstrap, '-Install -TargetDirectory '",
   "RaiseException(CustomMessage('InitCouldNotStart'));",
   "FmtMessage(CustomMessage('InitFailed'), [IntToStr(ExitCode)])",
+  'if ExitCode = 5 then',
+  "RaiseException(CustomMessage('RuntimeBusy'))",
+  'english.RuntimeBusy=',
+  'chinesesimplified.RuntimeBusy=',
   'chinesesimplified.InitFailed=',
   'procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);',
   'if CurUninstallStep <> usUninstall then',
@@ -235,6 +239,7 @@ foreach ($requiredRepairContract in @(
   'ReuseInstalledBinaries',
   '$restoreScript = $engine.Restore',
   'Remove-StudioLegacyRuntimeCopies',
+  "Data['StudioRuntimeBusy']) { exit 5 }",
   'A newer Codex Dynamic Skin',
   'The installer payload is missing its bundled Node.js runtime'
 )) {

@@ -174,7 +174,7 @@ internal sealed partial class StudioGallery
       _reading.Add(item.Id);
       _ = FetchAsync(item, _generation, new Size(_coverWidth, _coverWidth * 2 / 3));
     }
-    if (_selection >= first && _selection < limit) Fetch(_selection);
+    if (_locating || _selection >= first && _selection < limit) Fetch(_selection);
     for (int i = first; i < limit && _reading.Count < 2; i++) Fetch(i);
     for (int n = 0; !scrolling && n < _grid.Columns && _reading.Count < 2; n++)
     {
@@ -208,7 +208,8 @@ internal sealed partial class StudioGallery
       placeholder.Clear(StudioTheme.Current.Raised);
     }
     if (!IsAvailable || generation != _generation || index < 0 ||
-        index < _grid.First(_offset) - _grid.Columns || index >= _grid.Limit(_offset) + _grid.Columns)
+        (!(_locating && index == _selection) &&
+          (index < _grid.First(_offset) - _grid.Columns || index >= _grid.Limit(_offset) + _grid.Columns)))
       bitmap?.Dispose();
     else
     {

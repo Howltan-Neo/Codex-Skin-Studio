@@ -29,7 +29,7 @@ internal static partial class SceneArtwork
     try
     {
       if (item.ScenePath is null ||
-          WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, MaxPackage) is not { } file) return null;
+          WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ScenePath, WallpaperEngineReferenceCatalog.SceneLimit(item)) is not { } file) return null;
       using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.RandomAccess);
       return TryRead(stream, edge, token) ?? TryReadLayers(stream, edge, token);
     }

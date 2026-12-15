@@ -84,6 +84,11 @@ test('discovers projects safely and returns stable path-free records', async () 
     assert.equal(gallery.Application.applyPath, null);
     assert.equal(gallery.EscapeFile.applyPath, null);
     assert.equal(gallery['mine.png'].projectDirectory, custom);
+    const fullScene = catalog.resolveLocal(byTitle.Scene.id).main;
+    await truncate(fullScene, 192 * 1024 * 1024);
+    assert.equal((await listNativeGallery(options)).find((row) => row.id === byTitle.Scene.id).scenePath, fullScene);
+    await truncate(fullScene, 192 * 1024 * 1024 + 1);
+    assert.equal((await listNativeGallery(options)).find((row) => row.id === byTitle.Scene.id).scenePath, null);
     const fullVideo = catalog.resolveLocal(byTitle.Video.id).main;
     await truncate(fullVideo, 186_510_160);
     const supported = (await listNativeGallery(options)).find((row) => row.id === byTitle.Video.id);

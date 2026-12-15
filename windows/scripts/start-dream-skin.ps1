@@ -92,6 +92,7 @@ if ($TaskbarWatcherFor) {
     $identity = Get-DreamSkinVerifiedCdpIdentity -Port $state.port -Codex $candidate
     if (!$identity -or $identity.BrowserId -cne "$($state.browserId)") { return }
     $browser = Get-Process -Id $state.managedCodexPid -ErrorAction Stop
+    $updateLogCursor = $null
     try {
       if ($browser.StartTime.ToUniversalTime().ToString('o') -cne $state.managedCodexStartedAt -or
           !(Test-DreamSkinPathEqual -Left $browser.Path -Right $candidate.Executable)) { return }
@@ -101,15 +102,23 @@ if ($TaskbarWatcherFor) {
       $updatePath = Join-Path $root 'studio-codex-update.json'
       $updateLogCursor = New-DreamSkinUpdaterLogCursor -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs') `
         -ProcessId $browser.Id -Family "$($state.codexPackageFamilyName)" -Version "$($state.codexVersion)"
+      $preflightDone = $false
       $attemptId = $null
       $nextLogRead = [DateTime]::UtcNow
       do {
-        if ([DateTime]::UtcNow -ge $nextLogRead) {
+        # A show is time critical. Process it before any scheduled package or
+        # shortcut checks, or the shell's taskbar property sweep.
+        $enabled = $codex -and !(Test-DreamSkinPaused -StateRoot $root)
+        $urgent = $enabled -and $updateLogCursor.Signals -and $updateLogCursor.Signals.HasShow
+        $rotate = $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
+        if (!$urgent -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead)) {
           $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
-          Sync-DreamSkinNotificationShortcut -Cache $shortcutCache
-          $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
+          if ([DateTime]::UtcNow -ge $nextLogRead) {
+            Sync-DreamSkinNotificationShortcut -Cache $shortcutCache
+            $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
+          }
         }
-        if ([DateTime]::UtcNow -ge $nextUpdateCheck) {
+        if (!$urgent -and [DateTime]::UtcNow -ge $nextUpdateCheck) {
           $nextUpdateCheck = [DateTime]::UtcNow.AddMinutes(1)
           try {
             $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs @(Get-DreamSkinRegisteredCodexInstalls)
@@ -120,24 +129,74 @@ if ($TaskbarWatcherFor) {
             Write-DreamSkinUtf8FileAtomically -Path $updatePath -Content ($update | ConvertTo-Json -Compress)
           } catch { Write-Verbose 'Unable to write Codex update status.' }
         }
-        if ($codex -and !(Test-DreamSkinPaused -StateRoot $root)) {
-          if ('CodexDreamSkin.TaskbarWindow' -as [type]) {
+        if ($enabled) {
+          if (!$urgent -and $updateLogCursor.Signals) {
+            $launchedPid = $updateLogCursor.Signals.TakeNewProcess()
+            if ($launchedPid) {
+              try { Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex -NewId $launchedPid }
+              catch { Write-Verbose 'New notification client could not be confirmed.' }
+            }
+          }
+          if ($urgent) {
+            [CodexDreamSkin.TaskbarWindow]::ResetToastCandidate()
+          } elseif ('CodexDreamSkin.TaskbarWindow' -as [type]) {
             [void][CodexDreamSkin.TaskbarWindow]::UpdateWindows([uint32]$browser.Id, $codex.AppUserModelId, $codex.Executable, $false)
           } else {
             [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $browser.Id -StartedAt $state.managedCodexStartedAt)
           }
+          if (!$preflightDone -and ('CodexDreamSkin.TaskbarWindow' -as [type])) {
+            $preflightDone = $true
+            try {
+              Assert-DreamSkinNoReparseComponents -Path $updateLogCursor.Root
+              $updateLogCursor.Signals = [CodexDreamSkin.TaskbarWindow+NotificationSignals]::new(
+                [uint32]$browser.Id, $updateLogCursor.Root)
+              Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId -Baseline
+              Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex
+            } catch { Write-Verbose 'Notification preflight unavailable; using the verified window sweep.' }
+          }
           if (('CodexDreamSkin.TaskbarWindow' -as [type]) -and
-              ([CodexDreamSkin.TaskbarWindow]::NewToastCandidate -or $updateLogCursor.PendingWindow)) {
+              ($urgent -or [CodexDreamSkin.TaskbarWindow]::NewToastCandidate -or $updateLogCursor.PendingWindow)) {
             try {
               $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
-              if (!$attemptId) {
+              if ($attemptId -and $urgent) {
+                $deferred = $updateLogCursor.Signals.TakeShow()
+                if ($deferred) { $deferred.Dispose() }
+              } elseif (!$attemptId) {
                 Resolve-DreamSkinToastWindow -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex
               }
             } catch { Write-Verbose 'Unable to verify a duplicate notification window.' }
           }
+          if ($updateLogCursor.NewOffers -and !$updateLogCursor.PendingWindow -and !$urgent) {
+            Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId
+          }
+          try {
+            $null = Sync-DreamSkinTaskbarBadge -Cursor $updateLogCursor -Browser $browser -Owner $owner -State $state -Root $root -Codex $codex
+          } catch { Write-Verbose 'Unable to acknowledge the foreground taskbar overlay.' }
+        }
+        if ((!$enabled -or $attemptId) -and $updateLogCursor.PendingWindow) {
+          if ($updateLogCursor.PendingWindow.Notice) { $updateLogCursor.PendingWindow.Notice.Dispose() }
+          $updateLogCursor.PendingWindow = $null
+        }
+        if ($updateLogCursor.Signals) {
+          if ($enabled -and !$attemptId -and !$updateLogCursor.HasMore -and $updateLogCursor.ToastProcess -and
+              $updateLogCursor.ToastServiceId -and !$updateLogCursor.ToastProcess.HasExited -and
+              !$owner.HasExited -and !$browser.HasExited) {
+            $consumed = if ($updateLogCursor.LastReturned) { $updateLogCursor.LastReturned.Click.UtcTicks } else { 0L }
+            $updateLogCursor.Signals.SetApplication($codex.PackageFullName, $codex.AppUserModelId,
+              [IO.Path]::GetFileName($codex.Executable), $updateLogCursor.OfferedTicks)
+            $updateLogCursor.Signals.SetJournal($updateLogCursor.MainLog, $updateLogCursor.Started.UtcTicks, $consumed)
+            $updateLogCursor.Signals.Arm($browser, $owner, $updateLogCursor.ToastProcess,
+              $root, $updateLogCursor.ToastServiceId, $updateLogCursor.ToastServiceCreated)
+          } else { $updateLogCursor.Signals.Disarm() }
+        }
+        $waitMs = 750
+        if ($updateLogCursor.PendingWindow) {
+          $age = ([DateTimeOffset]::UtcNow - $updateLogCursor.PendingWindow.At).TotalMilliseconds
+          if ($age -lt 120) { $waitMs = 12 } elseif ($age -lt 500) { $waitMs = 80 }
         }
         if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
-        else { [void]$owner.WaitForExit(750) }
+        elseif ($updateLogCursor.Signals) { $updateLogCursor.Signals.Wait($waitMs) }
+        else { [void]$owner.WaitForExit($waitMs) }
       } while (!$browser.HasExited -and (!$owner.HasExited -or $attemptId))
       # Drain a bounded backlog once more after process exit.
       for ($drain = 0; $drain -lt 16; $drain++) {
@@ -152,7 +211,14 @@ if ($TaskbarWatcherFor) {
         if (!$attemptId -or $updateLogCursor.HasMore) { return }
         Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $attemptId -AcceptedAt $updateLogCursor.AttemptAt -HandoffAt $updateLogCursor.HandoffAt -Launcher $PSCommandPath
       }
-    } finally { $browser.Dispose() }
+    } finally {
+      if ($updateLogCursor -and $updateLogCursor.PendingWindow -and $updateLogCursor.PendingWindow.Notice) {
+        $updateLogCursor.PendingWindow.Notice.Dispose()
+      }
+      if ($updateLogCursor -and $updateLogCursor.Signals) { $updateLogCursor.Signals.Dispose() }
+      if ($updateLogCursor -and $updateLogCursor.ToastProcess) { $updateLogCursor.ToastProcess.Dispose() }
+      $browser.Dispose()
+    }
   } finally { $owner.Dispose() }
   return
 }
@@ -496,6 +562,12 @@ try {
     throw
   }
 
+  # Frame packets are short-lived. Bound only the watcher's young generation,
+  # leaving room for large themes and keeping other Node processes unchanged.
+  $injectorArgs = @('--max-semi-space-size=4', $Injector, '--watch', '--port', "$Port",
+    '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
+    '--pause-file', $themePaths.PauseFile)
+
   if ($ForegroundInjector) {
     $startFailureCategory = 'injector-start-failed'
     $foregroundStopwatch = $null
@@ -512,8 +584,7 @@ try {
       $operationLock = $null
       $foregroundLockReleased = $true
       $foregroundStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-      & $node.Path $Injector --watch --port $Port --browser-id $cdpIdentity.BrowserId `
-        --theme-dir $themePaths.Active --pause-file $themePaths.PauseFile
+      & $node.Path @injectorArgs
       $foregroundExitCode = $LASTEXITCODE
       if ($foregroundExitCode -ne 0) {
         throw "The foreground injector exited during startup (exit code $foregroundExitCode)."
@@ -572,9 +643,6 @@ try {
     # no handle inheritance) so it can never pin this script's stdout/stderr
     # pipes -- a pinned pipe keeps every output-reading caller (bash "| tail",
     # the Manager's PowerShellRunner) blocked until the daemon exits.
-    $injectorArgs = @($Injector, '--watch', '--port', "$Port",
-      '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
-      '--pause-file', $themePaths.PauseFile)
     $daemon = Start-DreamSkinDetachedNodeDaemon -NodePath $node.Path -ArgumentList $injectorArgs `
       -StdoutPath $StdoutPath -StderrPath $StderrPath
     if ($daemon.WaitForExit(100)) { throw "The injector exited during startup. See $StderrPath" }

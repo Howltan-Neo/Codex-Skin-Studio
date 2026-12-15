@@ -1,12 +1,12 @@
 # Codex Skin Studio · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/CodexSkinStudio-Setup-v2.2.0.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.2.0/SHA256SUMS.txt)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.0/CodexSkinStudio-Setup-v2.3.0.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.0/SHA256SUMS.txt)
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.2.0 release notes](../releases/v2.2.0-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.3.0 release notes](../releases/v2.3.0-en.md).
 
-[Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
+[Live scenes](#workspace-230) · [Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 
 <a id="windows"></a>
 
@@ -15,6 +15,21 @@ These screenshots show the Windows edition. See [Windows setup](../../README.en.
 Click a screenshot to see it at full size. With the sidebar collapsed, note the position of the moon and the composer. Compare the [light window](codex-framed.png) and the [bundled theme](codex-preset.png).
 
 [![The moon sits above the title and grass shows through a dark teal composer](codex-moon.png)](codex-moon.png)
+
+<a id="workspace-230"></a>
+
+## The wallpaper workspace in 2.3.0
+
+Open **Appearance → Wallpaper workspace** in Codex. The three panels below were rendered with the Windows 2.3.0 components in an isolated Chromium window. The landscapes and playlist are sample data. Select any image to see it at full size.
+
+| Playback | Appearance | Library |
+| :---: | :---: | :---: |
+| [![Smart mode, frame-rate cap and scene widget switches](workspace-controls-230.png)](workspace-controls-230.png) | [![The sidebar selected on the glass diagram with blur, highlights and transparency controls](workspace-regions-230.png)](workspace-regions-230.png) | [![The locate button at bottom right and a highlighted night scene marked as active](workspace-locate-230.png)](workspace-locate-230.png) |
+
+- **Keep source detail.** Use Quality mode and set a frame-rate cap. Actual frame rates depend on the scene and your hardware.
+- **Reduce load.** Smart mode adapts to the device and current load. Balanced caps scenes at 1080p and 30 FPS. Power saver caps them at 720p and 15 FPS. This preference applies to all live scenes.
+- **Show the time without the audio animation.** Turn off audio response in Scene widgets. Each scene offers its own controls. Studio and the workspace share these per-wallpaper choices.
+- **Find the current wallpaper.** Click the map pin at the lower right of the library. The active card scrolls into view and lights up briefly. Use the wheel or drag to take over.
 
 <a id="looks"></a>
 
@@ -156,4 +171,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. Unchanged views are from 2.0.2, including real blank Codex windows with stills from local scenes. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-[Download Windows 2.2.0](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.2.0) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)
+[Download Windows 2.3.0](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.0) · [Compatibility](../../README.en.md#compatibility-and-resource-use) · [Project home](../../README.en.md)

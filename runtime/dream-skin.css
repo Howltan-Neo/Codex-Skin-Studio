@@ -1739,9 +1739,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   --color-background-primary-soft: var(--ds-auto-raised);
 }
 
-/* Metered settings cards paint their own native panel behind skinned text. */
+/* Identify quota cards by their meter, not the inline style. A [style]
+   condition above the progress rules invalidates the entire moving sidebar
+   and application frame on every native width or glass clip update. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-settings-panel="true"] [class~="rounded-2xl"][style*="--color-background-panel"]:has(> [class~="@container/settings-row"] progress) {
+  [data-settings-panel="true"] .rounded-2xl:has(> .\@container\/settings-row progress) {
   --color-text: var(--ds-wallpaper-ink);
   --color-text-secondary: color-mix(in srgb, var(--ds-wallpaper-ink) 84%, var(--ds-wallpaper-paper));
   --color-text-tertiary: var(--color-text-secondary);
@@ -1775,24 +1777,27 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 /* Keep the settings tabs readable when pinned and stop the native fade from
    painting over the first lines of the scrolling content. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-settings-panel="true"] [class~="group/settings"] >
-  [class~="sticky"][class~="bg-surface"][class~="after:from-surface"][class*="--settings-scroll-padding"] {
+  [data-settings-panel="true"] .group\/settings >
+  .sticky.bg-surface.after\:from-surface[class*="--settings-scroll-padding"] {
+  --ds-settings-tabs: active;
   background-color: var(--ds-wallpaper-paper) !important;
 
   &::after {
     content: none !important;
   }
+}
 
-  & [role="group"] button {
+@container style(--ds-settings-tabs: active) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-settings-panel="true"] [role="group"] button {
     color: var(--ds-wallpaper-ink);
-  }
 
-  & [role="group"] button[class~="bg-segmented-selected"] {
-    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 86%, var(--ds-wallpaper-ink));
-  }
+    &.bg-segmented-selected {
+      background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 86%, var(--ds-wallpaper-ink));
+    }
 
-  & [role="group"] button:not(:disabled):not([aria-disabled="true"]):hover {
-    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 78%, var(--ds-wallpaper-ink));
+    &:not(:disabled):not([aria-disabled="true"]):hover {
+      background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 78%, var(--ds-wallpaper-ink));
+    }
   }
 }
 
@@ -2028,9 +2033,20 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="Composer
   border-radius: var(--composer-surface-border-radius, var(--composer-border-radius, 22px)) !important;
 }
 
+/* A non-inherited marker limits the radius handoff to direct children.
+   Keep the two class-substring checks on their owner: chaining them above
+   [class*] descendants makes every sidebar class change restyle its rows. */
+@property --ds-composer-owns-radius { syntax: "*"; inherits: false; }
+
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [class*="ComposerLayoutRoot"][class*="ComposerSurface"] > [class*="ComposerLayoutBody"] {
-  border-radius: inherit !important;
+  [class*="ComposerLayoutRoot"][class*="ComposerSurface"] {
+  --ds-composer-owns-radius: yes;
+}
+
+@container style(--ds-composer-owns-radius: yes) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="ComposerLayoutBody"] {
+    border-radius: inherit !important;
+  }
 }
 
 /* 26.1111 footer-A8ZvKV paints the transcript fade with two pseudo layers:
@@ -2055,14 +2071,6 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="footer-"
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] nav[class*="Navigation-"] {
   background: transparent !important;
 }
-
-/* The collapsed rail keeps its own native surface too. Same reasoning as the
-   navigation container above: clear the painter and let the single shell alpha
-   show through, otherwise the rail column composites 0.70 over 0.70. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] aside[class*="LeftPanel-"] nav[class*="sidebar-rail"] {
-  background: transparent !important;
-}
-
 
 /* 26.1106 summary panels (the change summary and sub-agent cards that float
    above the thread) still paint bg-surface-elevated-secondary, a token
@@ -2584,7 +2592,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 
 /* User-turn controls sit below the message bubble, directly over the wallpaper. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [class~="group/user-message"] .turn-action-controls {
+  .group\/user-message .turn-action-controls {
   --color-text-secondary: var(--ds-wallpaper-ink);
   --color-text-tertiary: var(--ds-wallpaper-ink);
   --color-codex-description: var(--ds-wallpaper-ink);
@@ -2599,7 +2607,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 
 /* Inline message editing owns the text and action row in the same form. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [class~="group/user-message"] form:has(> div > [data-codex-escape-boundary]) {
+  .group\/user-message form:has(> div > [data-codex-escape-boundary]) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
   --ds-material-base: editing;
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur)))));
@@ -2632,23 +2640,28 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="resource
 
 /* File cards use both actual buttons and button-shaped labels in their action slot. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  :is([class~="group/resource-card"], [class~="group/resource-row"],
-      [data-dot-file-card], [class*="--resource-card-row-padding-x:"])
-  :is(.h-token-button-composer.rounded-lg.border-default,
-      :is(button, a, [role="button"]):is(.bg-background-neutral-soft-alpha, .bg-primary-soft,
-        .bg-secondary-soft, [data-color="secondary"][data-variant="solid"])) {
-  background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
-  color: var(--ds-wallpaper-ink);
+  :is(.group\/resource-card, .group\/resource-row, [data-dot-file-card], [class*="--resource-card-row-padding-x:"]) {
+  --ds-file-actions: active;
+}
 
-  &:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
-    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 80%, var(--ds-wallpaper-ink));
+@container style(--ds-file-actions: active) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+    :is(.h-token-button-composer.rounded-lg.border-default,
+        :is(button, a, [role="button"]):is(.bg-background-neutral-soft-alpha, .bg-primary-soft,
+          .bg-secondary-soft, [data-color="secondary"][data-variant="solid"])) {
+    background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
+    color: var(--ds-wallpaper-ink);
+
+    &:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
+      background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 80%, var(--ds-wallpaper-ink));
+    }
   }
 }
 
 /* The diff action's neutral button tokens may still come from the app's
    native appearance. Pair both button states with the local card foreground. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [class~="group/turn-diff-header"] button.bg-background-neutral-soft-alpha {
+  .group\/turn-diff-header button.bg-background-neutral-soft-alpha {
   --color-background-neutral-soft-alpha: color-mix(in srgb, var(--ds-wallpaper-paper) 87%, var(--ds-wallpaper-ink));
   --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 77%, var(--ds-wallpaper-ink));
   color: var(--ds-wallpaper-ink);
@@ -2729,12 +2742,12 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   [data-app-shell-frame][data-app-shell-application-menu-bar] > :has(> [role="menubar"][data-orientation="horizontal"])::before {
   --ds-material-base: chrome;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity))) !important;
-  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12)));
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.12)));
   box-shadow: inset 0 -1px var(--ds-scrub-shine, var(--ds-glass-highlight));
 }
 
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
-  [data-app-shell-frame][data-app-shell-application-menu-bar] > :has(> [role="menubar"][data-orientation="horizontal"]) {
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-app-shell-frame][data-app-shell-application-menu-bar]:is([data-dream-titlebar-pane], [data-dream-studio-titlebar-glass] *) > :has(> [role="menubar"][data-orientation="horizontal"]) {
   position: relative;
   isolation: isolate;
   background-color: transparent !important;
@@ -2764,8 +2777,17 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-title
   box-shadow: none !important;
 }
 
-/* Keep geometry updates on the frame and pane instead of inheriting them
-   through the entire transcript on each change of window size or DPI. */
+/* The decorative child has no box of its own. Its absolute panes share the
+   frame coordinates without propagating clip changes to the transcript. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-titlebar-layer] {
+  display: none;
+  pointer-events: none;
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-dream-titlebar-pane] > [data-dream-titlebar-layer] {
+  display: contents;
+}
+
 @property --ds-titlebar-pane-top { syntax: "*"; inherits: false; }
 @property --ds-titlebar-pane-height { syntax: "*"; inherits: false; }
 @property --ds-titlebar-pane-base-clip { syntax: "*"; inherits: false; }
@@ -2773,7 +2795,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-title
 
 /* Paint the full workspace header through its native edge spacing in both modes. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-dream-titlebar-pane]::before {
+  [data-dream-titlebar-layer]::before {
   --ds-titlebar-pane-top: inherit;
   --ds-titlebar-pane-height: inherit;
   --ds-titlebar-pane-base-clip: inherit;
@@ -2789,12 +2811,61 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-chrome-opacity)));
 }
 
+/* Suppress motion flicker equally on every frosted chrome surface. The
+   editor and committed material use the same factor, even after splitting. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]:is(:has(#codex-skin-studio-scene[data-ready]), :has(#codex-dream-skin-media))
+  :is([data-dream-titlebar-layer], aside.app-shell-left-panel) {
+  --ds-chrome-transmission: .35;
+}
+
+/* Frosting creates a stacking context. Keep the docked panel's native
+   resize handle above the adjoining workspace, including its 8px overhang.
+   Preserve explicit shell stacking for floating or responsive panels. */
+:where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]
+  [data-app-shell-sidebar-open="true"]:not([data-app-shell-responsive-sidebar="true"], [data-app-shell-docking-peek="true"])
+  [data-app-shell-workspace-row] aside.app-shell-left-panel) {
+  z-index: 1;
+}
+
+/* The resize cursor belongs to the native handle and its capture target.
+   Keep ordinary navigation content from inheriting the panel cursor change
+   through thousands of descendants. Native pointer and text cursors win. */
+:where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-app-shell-sidebar-open="true"]:not([data-app-shell-responsive-sidebar="true"], [data-app-shell-docking-peek="true"])
+  [data-app-shell-workspace-row] aside.app-shell-left-panel > div.flex.overflow-hidden:not([role="separator"])) {
+  cursor: auto;
+}
+
+/* Keep wallpaper rasterization independent of transcript and sidebar scroll
+   damage. Do not switch filters on scroll or transform the native shell:
+   fixed popovers must retain their viewport coordinates. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]:is([data-dream-studio-sidebar-glass], [data-dream-studio-titlebar-glass]) {
+  & body::before,
+  & #codex-skin-studio-scene,
+  & #codex-dream-skin-media {
+    will-change: transform;
+  }
+  & .thread-scroll-container,
+  & [data-app-action-sidebar-scroll] {
+    will-change: scroll-position;
+  }
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]
+  [data-app-shell-sidebar-open="true"] aside.app-shell-left-panel,
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
+  [data-dream-titlebar-layer]::before,
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="menu"]
+  [data-dream-titlebar-layer]::after {
+  will-change: var(--ds-area-hint, backdrop-filter);
+}
+
 /* When glass is enabled, composite the menu and workspace as one surface. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
-  [data-dream-titlebar-pane]::before {
+  [data-dream-titlebar-layer]::before {
   clip-path: var(--ds-titlebar-pane-clip);
   --ds-material-base: chrome;
-  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(12px, var(--ds-glass-blur))) saturate(1.12)));
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.12)));
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-titlebar-glass]
@@ -2962,6 +3033,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 @property --ds-material-base { syntax: "*"; inherits: false; }
 @property --ds-material-target { syntax: "*"; inherits: false; }
 @property --ds-area-opacity { syntax: "*"; inherits: false; }
+@property --ds-sidebar-hover-filter { syntax: "*"; inherits: false; }
+@property --ds-area-hint { syntax: "*"; inherits: false; }
 @property --ds-area-filter { syntax: "*"; inherits: false; }
 @property --ds-area-shine { syntax: "*"; inherits: false; }
 @property --ds-scrub-opacity { syntax: "*"; inherits: false; }
@@ -2980,8 +3053,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   [data-app-shell-frame][data-app-shell-application-menu-bar][data-app-shell-sidebar-open="false"]
   aside.app-shell-left-panel [data-sidebar-navigation-root] [data-slate-sidebar-content] {
   --ds-material-target: sidebar;
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / max(.90, var(--ds-area-opacity))) !important;
-  backdrop-filter: var(--ds-area-filter);
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / max(.92, var(--ds-area-opacity))) !important;
+  /* Hovered projects float over text. Keep the readable default unless
+     the user explicitly chooses a sidebar blur. */
+  backdrop-filter: var(--ds-sidebar-hover-filter, blur(18px) saturate(1.12));
   box-shadow: inset -1px 0 var(--ds-area-shine);
 }
 
@@ -2994,7 +3069,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   z-index: 1;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="menu"]
-  [data-dream-titlebar-pane]::after {
+  [data-dream-titlebar-layer]::after {
   --ds-material-target: menu;
   --ds-titlebar-pane-top: inherit;
   --ds-titlebar-menu-height: inherit;
@@ -3007,16 +3082,22 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   height: var(--ds-titlebar-menu-height);
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
   backdrop-filter: var(--ds-area-filter);
-  box-shadow: inset 0 -1px var(--ds-area-shine);
+  /* Highlight the outside edge, never the joint between the two rows. */
+  box-shadow: inset 0 1px var(--ds-area-shine);
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="titlebar"]
-  [data-dream-titlebar-pane]::before {
+  [data-dream-titlebar-layer]::before {
   --ds-material-target: titlebar;
   --ds-titlebar-menu-height: inherit;
   --ds-titlebar-split-clip: inherit;
-  clip-path: var(--ds-titlebar-split-clip);
+  clip-path: var(--ds-titlebar-pane-clip);
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
   backdrop-filter: var(--ds-area-filter);
+  box-shadow: inset 0 1px var(--ds-area-shine), inset 0 -1px var(--ds-area-shine);
+}
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="titlebar"][data-dream-studio-areas~="menu"]
+  [data-dream-titlebar-layer]::before {
+  clip-path: var(--ds-titlebar-split-clip);
   box-shadow: inset 0 -1px var(--ds-area-shine);
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="titlebar"]
@@ -3046,9 +3127,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 /* A streaming answer can live in an activity window for the whole turn.
    Tint its single outer surface and the final reply with the same controls. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"] [data-turn-transcript]
-  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"]):not(:where([data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)),
+  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"],
+      [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])):not(:where([data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) *, [data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
-  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface]) *)),
+  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
   .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) .message-bubble {
   --ds-material-target: assistant;
@@ -3060,10 +3142,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewpo
   :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
       [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, aside.app-shell-left-panel,
       [data-app-shell-titlebar], [data-slate-sidebar-content], [data-turn-activity-window], [data-history-section],
-      [data-live-response-surface], [class~="group/activity-header"]),
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-pane]::before,
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-pane]::after {
+      [data-live-response-surface], [class~="group/activity-header"], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::before,
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::after {
   --ds-area-filter: none !important;
+  --ds-sidebar-hover-filter: none !important;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing] {
@@ -3086,7 +3169,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   __DREAM_SELECTOR_HOME_ROUTE__
-  :is([class~="horizontal-scroll-fade-mask"] button:has([class*="ComposerDropdownLabelValueContent-"]),
+  :is(.horizontal-scroll-fade-mask button:has([class*="ComposerDropdownLabelValueContent-"]),
       button[data-composer-navigation-target="workspace-project"],
       button[data-composer-navigation-target="permissions"]:has(.text-warning)) {
   background-color: var(--ds-home-reading-surface);
@@ -3112,7 +3195,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface]) *)) {
+  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
   border-radius: .75rem;
   box-shadow: 0 0 0 .375rem rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
@@ -3124,10 +3207,13 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   }
 }
 
-/* A native activity window backs its whole run. Standalone history and
+/* Completed commentary can occupy an open region between commands. Only
+   match rows containing assistant Markdown, leaving sent bubbles clear.
+   A native activity window backs its whole run. Standalone history and
    live rows still get local glass, without paint spilling above or below. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"]):not(:where([data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)) {
+  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"],
+      [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])):not(:where([data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) *, [data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)) {
   --ds-process-paper: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
   --color-text: var(--ds-wallpaper-ink);
   --color-text-secondary: var(--ds-auto-muted, var(--ds-wallpaper-ink));
@@ -3144,19 +3230,19 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
 
 /* Touching top-level activity/history regions use a flush inside edge. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  > :is([data-turn-activity-window], [data-history-section])[data-open="true"]:has(+ :is([data-turn-activity-window], [data-history-section])[data-open="true"]) {
+  > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"]:has(+ :is([data-turn-activity-window], [data-history-section])[data-open="true"], + [data-open="true"] > [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  > :is([data-turn-activity-window], [data-history-section])[data-open="true"] + :is([data-turn-activity-window], [data-history-section])[data-open="true"] {
+  > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] + :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] {
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  :is([data-turn-activity-window], [data-history-section], [data-live-response-surface], [class~="group/activity-header"]) [data-shimmer-visibility-root] {
+  :is([data-turn-activity-window], [data-history-section], [data-live-response-surface], .group\/activity-header) [data-shimmer-visibility-root] {
   color: var(--ds-auto-muted, var(--ds-wallpaper-ink)) !important;
   -webkit-text-fill-color: currentColor;
 }
@@ -3195,6 +3281,70 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   [data-markdown-text-style="assistant-message"] [data-dil-response]
   :is([data-d-component="list"], [data-d-component="table-cell"], [data-d-component="math"]):not(:where([data-d-component="card"] *, [data-d-component="badge"] *)) {
   color: var(--ds-auto-text);
+}
+
+/* Fenced text and syntax blocks share the reply glass. Keep the native
+   scrolling viewport and give the sticky toolbar a solid occluding surface. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  [data-markdown-text-style="assistant-message"]
+  :is([data-markdown-copy="code-block"], [data-code-block], pre):not(:where(
+    :is([data-markdown-copy="code-block"], [data-code-block], pre, [data-d-component="card"], [contenteditable="true"], [data-dot-message]) *)) {
+  --ds-code-paper: color-mix(in srgb, var(--ds-wallpaper-paper) 94%, var(--ds-wallpaper-ink));
+  --codeblock-background-color: var(--ds-code-paper);
+  --color-text: var(--ds-wallpaper-ink);
+  --color-codex-syntax-keyword: color-mix(in srgb, light-dark(#95235e, #ff9bcb) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-literal: color-mix(in srgb, light-dark(#923609, #ffa575) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-string: color-mix(in srgb, light-dark(#126326, #85dc9c) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-variable: color-mix(in srgb, light-dark(#522598, #c7aaff) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-name: color-mix(in srgb, light-dark(#154d92, #84c5ff) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-attribute: color-mix(in srgb, light-dark(#764608, #ffdc78) 78%, var(--ds-wallpaper-ink));
+  --color-codex-syntax-comment: color-mix(in srgb, light-dark(#484a51, #c5c9d2) 78%, var(--ds-wallpaper-ink));
+  box-sizing: border-box;
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-inline: 0 !important;
+  border: 1px solid color-mix(in srgb, var(--ds-wallpaper-ink) 15%, transparent) !important;
+  border-radius: .85rem !important;
+  background: var(--ds-code-paper) !important;
+  color: var(--ds-wallpaper-ink) !important;
+
+  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant],
+             [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
+             [data-live-response-surface], [data-turn-transcript] > [data-open="true"]) *) {
+    background: color-mix(in srgb, var(--ds-code-paper) 56%, transparent) !important;
+  }
+  &:where(:is([data-local-conversation-final-assistant], [data-turn-transcript]) *) {
+    max-width: calc(100% - var(--ds-transcript-start-gutter, .45rem)) !important;
+  }
+  &:where([data-dream-wallpaper-palette="dark"] *) { color-scheme: dark !important; }
+  &:where([data-dream-wallpaper-palette="light"] *) { color-scheme: light !important; }
+  &:is(pre) {
+    padding: .75rem 1rem;
+    overflow-x: auto;
+  }
+  & > [data-markdown-copy="exclude"] {
+    background: var(--ds-code-paper) !important;
+    color: var(--ds-wallpaper-ink) !important;
+  }
+  & > [data-markdown-copy="exclude"] button {
+    color: var(--ds-wallpaper-ink) !important;
+    &:is(:hover, [aria-pressed="true"]) {
+      background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
+    }
+  }
+  & :is(pre, code) {
+    background: transparent !important;
+    color: var(--ds-wallpaper-ink) !important;
+  }
+}
+
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  [data-markdown-text-style="assistant-message"] :is(p, li, td, blockquote) > code:not(:where(
+    :is([data-code-block], [data-markdown-copy="code-block"], pre, [data-d-component="card"], [contenteditable="true"], [data-dot-message]) *)) {
+  background-color: color-mix(in srgb, var(--ds-wallpaper-ink) 9%, transparent) !important;
+  color: var(--ds-wallpaper-ink) !important;
+  overflow-wrap: anywhere;
 }
 
 /* Keep the table aligned with the reply. Wide columns scroll inside the
@@ -3241,7 +3391,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
 
   &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant],
              [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
-             [data-live-response-surface]) *) {
+             [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *) {
     background-color: color-mix(in srgb, var(--ds-auto-raised) 16%, transparent) !important;
   }
 
@@ -3340,11 +3490,4 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     --button-background-color-hover: var(--button-background-color);
     --button-background-color-active: var(--button-background-color);
   }
-}
-
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-sidebar-glass]:not([data-dream-studio-areas~="sidebar"])
-  #root aside.app-shell-left-panel {
-  --ds-material-base: sidebar;
-  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18)));
-  box-shadow: inset -1px 0 var(--ds-scrub-shine, var(--ds-glass-highlight));
 }

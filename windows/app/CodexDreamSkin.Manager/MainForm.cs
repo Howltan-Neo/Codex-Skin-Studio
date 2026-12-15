@@ -526,6 +526,7 @@ internal sealed partial class MainForm : Form
       if (_themesButton.StudioSelected) return;
       CancelSelectionPreview();
       _gallerySelection = null;
+      _refreshSceneWidgets?.Invoke();
       _framingReady = false;
       ClearPreview("选择主题后可应用到 Codex");
       SelectCenterPage(themes, _themesButton);
@@ -544,6 +545,7 @@ internal sealed partial class MainForm : Form
       ReturnToLibrary();
       if (_localLibraryButton.StudioSelected) return;
       _gallerySelection = null;
+      _refreshSceneWidgets?.Invoke();
       CancelSelectionPreview();
       SelectCenterPage(library, _localLibraryButton);
       UpdatePlaylistStatus();
@@ -839,6 +841,7 @@ internal sealed partial class MainForm : Form
       _libraryGrid.SetMode(_libraryGrid.Mode == GalleryMode.Grid ? GalleryMode.List : GalleryMode.Grid, _libraryGrid.Density);
       view.Glyph = _libraryGrid.Mode == GalleryMode.List ? ActionGlyph.Grid : ActionGlyph.List;
     };
+    _libraryGrid.AddLocator(LocateActive);
     var refresh = new ActionButton(ActionGlyph.Refresh) { StudioIconOnly = true };
     ConfigureButton(refresh, "刷新", false);
     refresh.Click += async (_, _) => await ReloadLibraryAsync(refresh: true);
@@ -850,7 +853,7 @@ internal sealed partial class MainForm : Form
       int w = top.ClientSize.Width;
       if (w <= 0) return;
       title.SetBounds(0, 0, Px(96), Px(35));
-      _librarySummary.SetBounds(Px(97), Px(2), Math.Max(0, w - Px(180)), Px(34));
+      _librarySummary.SetBounds(Px(97), Px(2), Math.Max(0, w - Px(220)), Px(34));
       refresh.SetBounds(w - Px(75), 0, Px(34), Px(34));
       view.SetBounds(w - Px(36), 0, Px(34), Px(34));
       int folderWidth = Px(w < Px(378) ? 36 : 116);
@@ -1486,6 +1489,7 @@ internal sealed partial class MainForm : Form
     }
     CancelSelectionPreview();
     _gallerySelection = null;
+    _refreshSceneWidgets?.Invoke();
     _swatches.Clear();
     SetCropEditing(false);
     StartFraming(item.Path);
@@ -1973,6 +1977,7 @@ internal sealed partial class MainForm : Form
     if (_editingCrop) return;
     CancelSelectionPreview();
     _gallerySelection = item;
+    _refreshSceneWidgets?.Invoke();
     _swatches.Clear();
     StartFraming(FramingKey(item));
     _previewDetail = 0;
@@ -2771,6 +2776,7 @@ internal sealed partial class MainForm : Form
   {
     CancelSelectionPreview();
     _gallerySelection = null;
+    _refreshSceneWidgets?.Invoke();
     _hasCropDraft = false;
     _swatches.Clear();
     SetCropEditing(false);

@@ -10,7 +10,7 @@ import {
   applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, prepareImage,
   finishStudioCovers, finishStudioWorkspace, readControlAction, readInstalledCodexUpdate, readStudioPreferences,
   requestStudioCovers, requestStudioWorkspace, requestStudioHint, studioDefaults, studioLooksDirectory,
-  refreshWallpaperLook, studioLookTransition, studioWallpaperIdentity, updateControls,
+  refreshWallpaperLook, studioLookTransition, studioWallpaperIdentity, updateControls, watchStudioWidgets,
 } from "./studio-session.mjs";
 import {
   normalizeThemeColor,
@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.2.0";
+const SKIN_VERSION = "2.3.0";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -2146,6 +2146,7 @@ async function runWatch(options) {
   let codexUpdate = null;
   let nextUpdateRead = 0;
   let controlReceipt = 0;
+  let widgetRevision = 0;
   // Wake the normal, identity-checked loop on input or an atomic theme swap.
   // Remember events received during an audit and coalesce bursts into one pass.
   let signalled = false;
@@ -2180,6 +2181,10 @@ async function runWatch(options) {
       watchSettings(await studioLooksDirectory(options.pauseFile),
         name => name === loadedPayload?.wallpaperIdentity + ".json", invalidateLook);
     } catch { watchedPreferences = false; }
+    try {
+      directoryWatchers.push(await watchStudioWidgets(options.pauseFile,
+        () => loadedPayload?.wallpaperIdentity, () => { widgetRevision++; wake(); }));
+    } catch { /* An open workspace also reconciles on the normal audit cycle. */ }
   }
   let lastPreferencesError = 0;
   async function refreshPreferences() {
@@ -2205,6 +2210,7 @@ async function runWatch(options) {
     sessions: [...sessions.values()],
     paused: paused || preferences.paused || preferences.focused,
     sceneFps: preferences.sceneFps,
+    scenePerformance: preferences.scenePerformance,
   }), () => stopping);
   const stop = () => { stopping = true; wake(); };
   const rejectTarget = (target, baseDelayMs, error = null) => {
@@ -2298,7 +2304,7 @@ async function runWatch(options) {
             .catch(() => studioDefaults);
           const values = () => ({ ...studioControlValues(retained ?? preferences, payload), codexUpdate });
           try {
-            await mountControls(session, controlsSource, values());
+            await mountControls(session, controlsSource, values(), widgetRevision);
             const receipt = ++controlReceipt;
             const pending = await readControlAction(session, receipt);
             if (pending?.hint) requestStudioHint(pending.hint.id);
@@ -2504,7 +2510,7 @@ async function runWatch(options) {
           if (!paused) {
             session.studioPayload = loadedPayload;
             if (controlsSource) {
-              await mountControls(session, controlsSource, { ...studioControlValues(preferences, loadedPayload), codexUpdate })
+              await mountControls(session, controlsSource, { ...studioControlValues(preferences, loadedPayload), codexUpdate }, widgetRevision)
                 .catch(() => {});
             }
           }

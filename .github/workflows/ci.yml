@@ -17,6 +17,8 @@ jobs:
       - run: ./windows/app/build-manager.ps1
       - run: ./windows/tests/installer-static.tests.ps1
       - run: node windows/tests/studio-appearance.browser.test.mjs
+      - run: node windows/tests/thread-switch.browser.test.mjs
+      - run: node --test windows/tests/studio-clock.test.mjs windows/tests/studio-scene-residency.test.mjs windows/studio-scene/scene-widgets.test.mjs windows/studio-scene/media-widgets.test.mjs windows/studio-scene/scene-audio-templates.test.mjs
 
       - run: node --test windows/tests/studio-installed-update.test.mjs windows/tests/studio-regions.test.mjs windows/tests/studio-first-frame.test.mjs windows/tests/payload-template-integrity.test.mjs windows/tests/windows-release-workflow.test.mjs
       - name: Check Windows host identity and update handoff
@@ -24,6 +26,9 @@ jobs:
         run: |
           ./windows/tests/codex-installed-update.tests.ps1
           ./windows/tests/updater-log.tests.ps1 -Root (Resolve-Path windows).Path
+          ./windows/tests/notification-window.tests.ps1
+          ./windows/tests/notification-route.tests.ps1
+          ./windows/tests/runtime-rename.tests.ps1
           ./windows/tests/codex-update-reopen.tests.ps1 -Root (Resolve-Path windows).Path
           ./windows/tests/live-upgrade.tests.ps1
           ./windows/tests/studio-release-check.tests.ps1

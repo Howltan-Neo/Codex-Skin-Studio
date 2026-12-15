@@ -139,6 +139,7 @@ internal sealed class WallpaperWorkspace : IDisposable
         "clear" => "未能确认壁纸已清除。请查看当前壁纸和轮播状态，再重试。",
         "list" or "refresh" => DreamSkinService.GalleryUnavailable,
         "sort" => "排序未能保存，请刷新后重试。",
+        "widget" => "组件未能保存，请确认当前壁纸后重试。",
         "auto" or "favorite-auto" or "favorite-playback" =>
           "未能确认轮播设置已保存。请刷新后查看当前设置，再重试。",
         _ => "壁纸工作区暂时不可用。请刷新重试，或打开 Studio 管理器查看状态。",
@@ -258,6 +259,15 @@ internal sealed class WallpaperWorkspace : IDisposable
           var favoriteId = ReadString(request, "id", 64);
           _rotation.SetFavorite(favoriteId, request.GetProperty("enabled").GetBoolean());
           break;
+        case "widget":
+          var targetId = ReadString(request, "id", 64);
+          var current = _rotation.ResolveCurrent(_service.GetStatus());
+          if (current is null || current.Id != targetId || current.ScenePath is null)
+            throw new WorkspaceError("当前场景已切换，请重新选择组件。");
+          var component = ReadString(request, "key", 24);
+          await _service.SetSceneWidgetAsync(current, component,
+            component == "reset" ? null : request.GetProperty("enabled").GetBoolean(), token);
+          break;
         case "favorite-auto":
           _rotation.SetFavoriteEnabled(request.GetProperty("enabled").GetBoolean());
           break;
@@ -328,12 +338,18 @@ internal sealed class WallpaperWorkspace : IDisposable
     token.ThrowIfCancellationRequested();
     var active = _rotation.ResolveCurrent(status);
     _rotation.RecoverSceneIfNeeded(status, active);
+    SceneWidgetOption[] widgets = [];
+    try { widgets = await _service.GetSceneWidgetsAsync(active, token); }
+    catch (Exception error) when (!token.IsCancellationRequested && error is IOException or InvalidDataException
+      or JsonException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException
+      or System.ComponentModel.Win32Exception) { /* Keep the rest of the workspace usable. */ }
     var mode = active?.ApplyMode;
     return new
     {
       current = new
       {
         id = active?.Id,
+        widgets,
         title = status.ActiveTheme,
         type = active?.TypeLabel,
         mode,
