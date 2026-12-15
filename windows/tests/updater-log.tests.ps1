@@ -152,6 +152,22 @@ try {
   & {
     $pinned = @{ Id=9; StartTime=[DateTime]::Now; Path=$exe; HasExited=$false }
     $state = @{ managedCodexPid=9; managedCodexStartedAt=$pinned.StartTime.ToUniversalTime().ToString('o'); port=1234; browserId='original' }
+    $state.injectorStartedAt=$pinned.StartTime.ToUniversalTime().AddTicks(-1).ToString('o')
+    $original=$state.Clone()
+    $stateFile=Join-Path $scratch 'state.json'
+    Write-DreamSkinState $stateFile $state
+    $state=Read-DreamSkinState $stateFile
+    if ($state.managedCodexStartedAt -isnot [string] -or $state.injectorStartedAt -isnot [string] -or
+        $state.managedCodexStartedAt -cne $original.managedCodexStartedAt -or
+        $state.injectorStartedAt -cne $original.injectorStartedAt -or
+        !(Test-DreamSkinUpdateSessionCurrent $scratch $original)) {
+      throw 'Notification session lost the original process timestamps on JSON round-trip'
+    }
+    foreach ($key in 'managedCodexStartedAt','injectorStartedAt') {
+      $changed=$original.Clone()
+      $changed[$key]=([DateTimeOffset]::Parse($original[$key])).UtcDateTime.AddTicks(1).ToString('o')
+      if (Test-DreamSkinUpdateSessionCurrent $scratch $changed) { throw 'A replaced process timestamp was accepted' }
+    }
     $app = @{ Executable=$exe }
     $probe = @{ pass=0; changeAt=3; page=$true; browser='original' }
     function Get-DreamSkinPortListeners {

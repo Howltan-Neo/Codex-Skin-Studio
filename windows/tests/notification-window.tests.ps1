@@ -48,6 +48,66 @@ try {
   $mainHandle = [IntPtr][long](Wait-ForMarker 'primary.handle')
   $otherHandle = [IntPtr][long](Wait-ForMarker 'toast.handle')
   $type = [CodexDreamSkin.TaskbarWindow]
+  # Exercise the bounded x64 parser even on older Windows where the basic
+  # snapshot is unavailable. PID and image checks use only the live fixture.
+  & {
+    $marshal=[Runtime.InteropServices.Marshal]
+    $read=$type.GetMethod('ReadBasicRelay', [Reflection.BindingFlags]'NonPublic,Static')
+    $fresh=$type.GetMethod('FreshRelay', [Reflection.BindingFlags]'NonPublic,Static')
+    $born=$other.StartTime.ToFileTimeUtc()
+    $session=[uint32]$other.SessionId
+    $label=[IO.Path]::GetFileName($exe)
+    $bytes=[Text.Encoding]::Unicode.GetBytes($label)
+    $mem=$marshal::AllocHGlobal(256)
+    try {
+      $marshal::Copy([byte[]]::new(256),0,$mem,256)
+      # First entry has an unrelated parent, second entry points to its own name.
+      $marshal::WriteInt32($mem,0,64)
+      $marshal::WriteInt64($mem,72,[long]$other.Id)
+      $marshal::WriteInt64($mem,80,[long]$PID)
+      $marshal::WriteInt16($mem,96,[int16]$bytes.Length)
+      $marshal::WriteInt16($mem,98,[int16]$bytes.Length)
+      $marshal::WriteInt64($mem,104,$mem.ToInt64()+112)
+      $marshal::Copy($bytes,0,[IntPtr]::Add($mem,112),$bytes.Length)
+      $valid=[object[]]@($mem,[uint32]256,[uint32]$PID,[int]$other.Id,$session,$exe.psobject.BaseObject,$label.psobject.BaseObject,[long]$born,$true)
+      if ($read.Invoke($null,$valid) -ne $born) { throw 'Verified tray preflight failed' }
+      $relayArgs=$valid.Clone()
+      $relayArgs[3]=[int]$main.Id
+      $relayArgs[8]=$false
+      if ($read.Invoke($null,$relayArgs) -ne $born) { throw 'Live service relay not recognized' }
+      foreach ($case in 'short','large','parent','client','session','path','name','recycled') {
+        $bad=$relayArgs.Clone()
+        switch ($case) {
+          'short' { $bad[1]=[uint32]47 }
+          'large' { $bad[1]=[uint32]262145 }
+          'parent' { $bad[2]=[uint32]$main.Id }
+          'client' { $bad[3]=[int]$other.Id }
+          'session' { $bad[4]=[uint32]($session+1) }
+          'path' { $bad[5]=$exe+'.other' }
+          'name' { $bad[6]='not-an-app.exe' }
+          'recycled' { $bad[7]=[long]($born-1) }
+        }
+        if ($read.Invoke($null,$bad)) { throw "Untrusted basic snapshot accepted: $case" }
+      }
+      foreach ($delta in -8,8,49,216,264) {
+        $marshal::WriteInt32($mem,0,$delta)
+        if ($read.Invoke($null,$relayArgs)) { throw 'Invalid next record offset' }
+      }
+      $marshal::WriteInt32($mem,0,64)
+      foreach ($delta in -2,48,110,113,254,256) {
+        $marshal::WriteInt64($mem,104,$mem.ToInt64()+$delta)
+        if ($read.Invoke($null,$relayArgs)) { throw 'Out-of-range name pointer' }
+      }
+      $marshal::WriteInt64($mem,104,$mem.ToInt64()+112)
+      $marshal::WriteInt16($mem,98,[int16]2)
+      if ($read.Invoke($null,$relayArgs)) { throw 'Truncated process name' }
+      foreach ($ms in -17,-16,0,419,420) {
+        $validAge=$fresh.Invoke($null,[object[]]@([long]$born,[long]($born+$ms*10000L)))
+        if ($validAge -ne ($ms -ge -16 -and $ms -lt 420)) { throw "Relay age limit at $ms" }
+      }
+    } finally { $marshal::FreeHGlobal($mem) }
+    'PASS basic relay snapshot bounds, pinned process, file identity and freshness'
+  }
   $logs = Join-Path $scratch 'logs'
   $day = Join-Path $logs (Get-Date).ToString('yyyy/MM/dd')
   [void][IO.Directory]::CreateDirectory($day)
@@ -530,7 +590,8 @@ try {
   $state.injectorPath=Join-Path $engine.Scripts 'injector.mjs'
   $state.port=5555
   $selection=${function:Invoke-DreamSkinToastSelection}
-  function Get-DreamSkinToastTags { return @{} }
+  $tagHistory=@{tags=@{}}
+  function Get-DreamSkinToastTags { return $tagHistory.tags.Clone() }
   function Invoke-DreamSkinNative {
     param($FilePath,$ArgumentList,[switch]$DiscardStderr)
     $dispatch.calls++
@@ -628,8 +689,21 @@ try {
           throw "Unsafe foreground change for $case"
         }
         [void](Wait-ForMarker "toast.restored.$n")
+        # A rollback must retire the missing tag. Otherwise the next offer
+        # appears to add and remove tags at once and loses its destination.
+        if ($cursor.PendingWindow) { Resolve-DreamSkinToastWindow @params }
+        if ($cursor.PendingWindow -or $cursor.ToastTargets.Count -or $cursor.ToastTags.Count) {
+          throw "Canceled notification blocked the next offer for $case"
+        }
+        $tagHistory.tags=@{'900'=$true}
+        $cursor.OfferProof=New-DreamSkinToastTarget $sampleOffer
+        $nextProof=$cursor.OfferProof
+        $cursor.NewOffers=1
+        Sync-DreamSkinToastTags $cursor 'fixture'
+        $tagHistory.tags=@{}
+        if (!$nextProof -or (Sync-DreamSkinToastTags $cursor 'fixture' -Activated) -cne $nextProof -or
+            (Sync-DreamSkinToastTags $cursor 'fixture' -Activated)) { throw "Second notification lost or replayed for $case" }
         $notice.Dispose()
-        $cursor.PendingWindow=$null
         $machine.Wait(35)
         if ($machine.HasShow) { throw "A rollback became a second activation for $case" }
         Remove-FixtureShow $n
