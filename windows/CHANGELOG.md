@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.6
+
+[中文](../docs/releases/v2.3.6.md) · [English](../docs/releases/v2.3.6-en.md)
+
+- 修复 Dot 问答卡的玻璃衬底未覆盖全部选项的问题。提交答案后，已选项和其他选项仍能看清。
+- 修复回复中的文件变更卡和整行输出贴住右边缘的问题，左右留白对齐，卡片宽度保持不变。
+
 ## 2.3.5
 
 [中文](../docs/releases/v2.3.5.md) · [English](../docs/releases/v2.3.5-en.md)

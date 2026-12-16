@@ -1592,7 +1592,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] {
   --ds-wallpaper-popup: color-mix(in srgb, var(--color-token-dropdown-background, var(--ds-wallpaper-paper)) 90%, var(--ds-wallpaper-paper));
   --ds-wallpaper-glass-opacity: max(var(--ds-wallpaper-min-opacity, 0), .66 + var(--ds-user-surface-alpha, .38) * .20);
   --ds-wallpaper-reading-opacity: max(.86, var(--ds-wallpaper-glass-opacity));
-  --ds-transcript-start-gutter: .45rem;
+  --ds-transcript-gutter: .45rem;
   --ds-wallpaper-editor-opacity: max(var(--ds-wallpaper-min-opacity, 0), .52 + var(--ds-user-surface-alpha, .38) * .39);
   --ds-wallpaper-chrome-opacity: max(var(--ds-wallpaper-min-opacity, 0), .40 + var(--ds-user-surface-alpha, .38) * .43);
   --ds-wallpaper-separator: color-mix(in srgb, var(--ds-wallpaper-ink) 15%, transparent);
@@ -1895,9 +1895,31 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] div[aria-hidden="
 /* Pet and messaging conversations use their own message rows. The inner
    markdown marker is shared by both speakers and cannot identify the bubble. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] .messaging-root.messaging-embedded:not([data-floating])
-  .message-row[data-message-id]:not(.self) .message-bubble {
+  .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
   color: var(--ds-wallpaper-ink) !important;
+}
+
+/* Dot renders questions and their answers outside the Markdown bubble.
+   Keep the whole card readable, including alternatives after submission. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] .messaging-root.messaging-embedded:not([data-floating])
+  [data-dot-request-card] {
+  --color-text: var(--ds-wallpaper-ink);
+  --color-codex-description: var(--ds-auto-muted, var(--ds-wallpaper-ink));
+  & [data-markdown-text-tone="inherit"] { color: inherit !important; }
+  & [data-option-picker-choice] {
+    color: var(--ds-wallpaper-ink) !important;
+    background-color: color-mix(in srgb, currentColor 5%, transparent) !important;
+    &:is(:disabled, [aria-disabled="true"]) {
+      opacity: 1;
+      color: color-mix(in srgb, var(--ds-wallpaper-ink) 87%, var(--ds-wallpaper-paper)) !important;
+      background-color: transparent !important;
+    }
+    &:is([aria-pressed="true"], [aria-selected="true"], :enabled:not([aria-disabled="true"]):is(:hover, :focus-visible)) {
+      color: var(--ds-wallpaper-ink) !important;
+      background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
+    }
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] .messaging-root.messaging-embedded:not([data-floating])
@@ -3159,7 +3181,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
   :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
-  .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) .message-bubble {
+  .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)) {
   --ds-material-target: assistant;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
   backdrop-filter: var(--ds-area-filter);
@@ -3167,7 +3189,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
   :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
-      [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, aside.app-shell-left-panel,
+      [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, [data-dot-request-card], aside.app-shell-left-panel,
       [data-app-shell-titlebar], [data-slate-sidebar-content], [data-turn-activity-window], [data-history-section],
       [data-live-response-surface], [class~="group/activity-header"], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::before,
@@ -3228,8 +3250,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   box-shadow: 0 0 0 .375rem rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
 
   &:is([data-local-conversation-final-assistant], [data-turn-transcript] *) {
-    margin-inline-start: calc(0px - var(--ds-transcript-start-gutter));
-    padding-inline-start: var(--ds-transcript-start-gutter);
+    margin-inline: calc(0px - var(--ds-transcript-gutter));
+    padding-inline: var(--ds-transcript-gutter);
     box-shadow: none;
   }
 }
@@ -3249,8 +3271,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   color: var(--ds-wallpaper-ink);
   box-shadow: none;
   border-radius: .65rem;
-  margin-inline-start: calc(0px - var(--ds-transcript-start-gutter));
-  padding-inline-start: var(--ds-transcript-start-gutter);
+  margin-inline: calc(0px - var(--ds-transcript-gutter));
+  padding-inline: var(--ds-transcript-gutter);
   --ds-material-base: reading;
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur)))));
 }
@@ -3341,9 +3363,6 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
              [data-live-response-surface], [data-turn-transcript] > [data-open="true"]) *) {
     background: color-mix(in srgb, var(--ds-code-paper) 56%, transparent) !important;
   }
-  &:where(:is([data-local-conversation-final-assistant], [data-turn-transcript]) *) {
-    max-width: calc(100% - var(--ds-transcript-start-gutter, .45rem)) !important;
-  }
   &:where([data-dream-wallpaper-palette="dark"] *) { color-scheme: dark !important; }
   &:where([data-dream-wallpaper-palette="light"] *) { color-scheme: light !important; }
   &:is(pre) {
@@ -3420,11 +3439,6 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
              [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
              [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *) {
     background-color: color-mix(in srgb, var(--ds-auto-raised) 16%, transparent) !important;
-  }
-
-  /* The native final answer already extends the glass at its leading edge. */
-  &:where([data-local-conversation-final-assistant] *) {
-    max-width: calc(100% - var(--ds-transcript-start-gutter)) !important;
   }
 
   & table {

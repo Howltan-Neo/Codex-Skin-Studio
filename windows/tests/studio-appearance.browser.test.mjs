@@ -1410,6 +1410,18 @@ try {
           </div></div>
         </div>
       </article>
+      <article class="message-row grouped-next" data-message-id="request" data-dot-message>
+        <div class="message-surface"><div class="message-content-presentation">
+          <div id="dot-question" data-dot-request-card="true" style="background:rgba(255,255,255,.05);padding:10px;border-radius:18px">
+            <p data-markdown-text-tone="inherit" style="color:white">Choose a source for the report</p>
+            <div role="group">
+              <button data-dot-request-action data-option-picker-choice aria-pressed="true" disabled>Selected ✓</button>
+              <button data-dot-request-action data-option-picker-choice aria-pressed="false" disabled>Other answer</button>
+            </div>
+          </div>
+        </div></div>
+        <style>[data-dot-request-card] button:disabled[aria-pressed="false"] {opacity:.4}</style>
+      </article>
       <article class="message-row self" data-message-id="user">
         <div id="pet-user" class="message-bubble" style="background:#7c9cc3;color:white">
           <div class="message-text"><div data-markdown-text-tone="inherit" style="color:white">User message</div></div>
@@ -1419,6 +1431,11 @@ try {
     </section>`;
   await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(messagingFixture)})`);
   const messagingChecks = [["#pet-reply p", "#pet-reply"], ["#pet-reply pre", "#pet-reply pre"],
+    ["#dot-question p", "#dot-question"],
+    ...["true", "false"].map(value => {
+      const row = '#dot-question button[aria-pressed="' + value + '"]';
+      return [row, ["#dot-question", row]];
+    }),
     ["#pet-user [data-markdown-text-tone]", "#pet-user"], ["#pet-time", "#pet-time"]];
   const processFixture = `
     <div id="process-fixture" data-turn-transcript>
@@ -1442,7 +1459,15 @@ try {
         <div class="group/activity-header"><span id="process-status" data-shimmer-visibility-root style="color:transparent">正在检查</span></div>
       </div>
       <div id="process-standalone" class="group/activity-header">运行了命令</div>
-      <div id="process-reply" data-local-conversation-final-assistant><div id="process-reply-text">检查已完成</div></div>
+      <div id="process-reply" data-local-conversation-final-assistant>
+        <div id="process-reply-text">检查已完成</div>
+        <div style="display:flex;flex-direction:column;width:100%">
+          <div id="change-card" style="overflow:hidden;border:1px solid;border-radius:12px">
+            <div class="group/turn-diff-header">已编辑 9 个文件</div>
+            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">windows/tests/studio-appearance.browser.test.mjs</div>
+          </div>
+        </div>
+      </div>
     </div>`;
   await evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(processFixture)})`);
   await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
@@ -1473,6 +1498,8 @@ try {
         Math.abs(bounds("process-history-note").left - bounds("process-fixture").left) < 1,
       replyGutter: Math.abs(bounds("process-reply").left - frame.left) < 1 &&
         Math.abs(bounds("process-reply").right - frame.right) < 1 &&
+        Math.abs(bounds("change-card").left - frame.left - (frame.right - bounds("change-card").right)) < 1 &&
+        Math.abs(bounds("change-card").right - bounds("process-fixture").right) < 1 &&
         Math.abs(bounds("process-reply-text").left - bounds("process-fixture").left) < 1,
       standaloneReply: style("assistant").boxShadow !== "none",
     };
@@ -2088,7 +2115,7 @@ try {
       assert.ok(values.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, tableContrast: values }));
     }
     if (index < 2) {
-      // Match the extra leading glass gutter of desktop final responses.
+      // Match the symmetric glass gutters of desktop final responses.
       // Zoom a real scroller with an inner wrapper, leaving its action rail still.
       const layouts = await evaluate(`(() => {
         const shell = document.createElement("div");
@@ -2140,6 +2167,13 @@ try {
     assert.ok(nativeRatios.every((ratio) => ratio >= 4.5), `${palette} native control contrast: ${nativeRatios}`);
     const featureRatios = await evaluate(`(${contrastOf})(${JSON.stringify(featureChecks)}, ${palette === "light" ? 0 : 255})`);
     for (const backdrop of [0, 255]) {
+      assert.deepEqual(await evaluate(`(() => {
+        const card = document.getElementById("dot-question");
+        const [chosen, other] = card.querySelectorAll("button");
+        const fill = n => getComputedStyle(n).backgroundColor;
+        return [fill(card) === fill(document.getElementById("pet-reply")), fill(chosen) !== fill(other),
+          chosen.disabled && other.disabled, getComputedStyle(other).opacity];
+      })()`), [true, true, true, "1"], "Dot answers retain selection and readability after submission");
       const messagingRatios = await evaluate(`(${contrastOf})(${JSON.stringify([...messagingChecks, ...processChecks])}, ${backdrop})`);
       assert.ok(messagingRatios.every(ratio => ratio >= 4.5), JSON.stringify({ palette, backdrop, messagingRatios }));
       const approvalRatios = await evaluate(`(${contrastOf})(${JSON.stringify(approvalChecks)}, ${backdrop})`);
