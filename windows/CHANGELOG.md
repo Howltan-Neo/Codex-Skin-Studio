@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.5
+
+[中文](../docs/releases/v2.3.5.md) · [English](../docs/releases/v2.3.5-en.md)
+
+- 修复加号菜单首次打开时缺少玻璃衬底的问题。关闭玻璃时使用不透明背景。分组标题和说明的对比度更高，滚动时的渐隐范围更小。
+- 改善输入框 @ 提及、/ 命令列表及相关浮动选择器的背景和文字可读性。
+
 ## 2.3.4
 
 [中文](../docs/releases/v2.3.4.md) · [English](../docs/releases/v2.3.4-en.md)

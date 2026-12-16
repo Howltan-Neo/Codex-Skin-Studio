@@ -1,6 +1,6 @@
 # Windows 安装与使用
 
-[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.3.4.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt)
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.3.5.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/SHA256SUMS.txt)
 
 ## 下载、安装、双击图标
 
@@ -15,6 +15,8 @@
 [查看工作区与外观示例](showcase/README.md#workspace) · [查看内置主题](showcase/themes.png)
 
 <a id="wallpaper-engine"></a>
+
+安装 2.3.5 后，可以在 Codex 空白新聊天页点输入框左下角的 **＋**。默认开启玻璃时，菜单会遮住后方的壁纸细节。关闭玻璃后，菜单会换成不透明底色。按 **Esc** 即可收起。[查看菜单实拍](showcase/README.md#composer-235)
 
 ## 把 Wallpaper Engine 的壁纸和播单用在 Codex 里
 
@@ -67,11 +69,11 @@ Windows 仍可能短暂显示额外窗口。Studio 无法确认这次激活时�
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **从旧版升级到 2.3.4** 时，1.9.5 至 2.3.3 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
+- **从旧版升级到 2.3.5** 时，1.9.5 至 2.3.4 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
 - **查看更新内容**时，版本窗口会先显示本版摘要。点击「查看详情」可在原窗口里滚动阅读完整说明。[查看控件示例](showcase/README.md#studio-details-234)
 - **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消。安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **更新官方 Codex** 仍从 Codex 自身入口进行。两个产品的版本互相独立。
 - **顶栏没有「外观」时**，请从管理器选择 **启动 Codex** 或 **重新应用**，也可从开始菜单选择 **Codex - 带壁纸启动**。等工作界面加载后再看顶栏。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览时**，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者时**，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.3.4.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.3.5.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

@@ -825,7 +825,7 @@ export async function runRendererRuntimeTest(assetRoot) {
     && /--color-text-primary:\s*var\(--ds-text\)/.test(rule[2]));
   assert.ok(popupNeutral && /color:\s*var\(--ds-text\)/.test(popupNeutral[2]),
     "Themed menu/code backgrounds must be paired with skin foreground tokens");
-  const attachmentPopup = '[data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area])';
+  const attachmentPopup = '[data-composer-overlay-floating-ui="true"] :is([class*="--radius-suggestion-menu"], :has(> [data-mention-list-scroll-area]))';
   const popupBlur = popupRules.find((rule) => rule[1].includes(attachmentPopup)
     && /backdrop-filter:\s*blur\(24px\)\s*!important/.test(rule[2]));
   assert.ok(popupBlur, "Attachment suggestions must blur the backdrop on their painted list container");

@@ -185,7 +185,11 @@ try {
       .text-mode-toggle-primary{color:var(--color-text-mode-toggle-primary,var(--color-text-primary-ghost))}
       .text-mode-toggle-inactive{color:var(--color-text-mode-toggle-inactive,#303030)}
       .text-codex-description{color:var(--color-codex-description,#343434)}
-      #add-menu [data-mention-section-id] > header{background:var(--suggestion-menu-header-background,#6b151e)}
+      #add-menu [data-mention-section-id] > header{position:sticky;top:0;background:var(--suggestion-menu-header-background,#6b151e)}
+      [data-mention-section-id] button{display:block;height:32px}
+      .menu-row-opacity{opacity:.75}
+      [data-list-navigation-item]:is(:hover,:focus,.bg-secondary-ghost-hover){background-color:var(--color-background-secondary-ghost-hover,#ddd)}
+      [data-list-navigation-item]{background:transparent}
       #add-menu .text-secondary{color:var(--color-text-secondary,#343434)}
       .text-default{color:var(--color-text)}
       .text-warning{color:var(--color-text-warning,#e25507)}
@@ -1523,22 +1527,42 @@ try {
   const nativeControlFixture = `
     <div id="native-control-fixture">
       ${questionCardFixture}
-      <div data-composer-overlay-floating-ui="true">
-        <div id="add-menu" class="bg-surface-elevated-secondary">
-          <div data-mention-list-scroll-area>
+      <div data-composer-overlay-floating-ui="true" id="add-anchor" style="--color-codex-description:rgb(26 28 31 / .49)">
+        <div class="contents" style="display:contents">
+        <div id="add-menu" class="bg-surface-elevated-secondary rounded-[var(--radius-suggestion-menu,var(--radius-2xl))]"
+          style="border-radius:16px;overflow:hidden;padding:6px">
+          <div data-mention-list-scroll-area class="vertical-scroll-fade-mask"
+            style="height:88px;overflow:auto;--top-fade:16px;--bottom-fade:16px">
             <div data-mention-section-id="context-actions">
               <header class="text-codex-description">添加</header>
-              <button type="button" class="text-default" data-list-navigation-item="true">
+              <button type="button" class="text-default bg-secondary-ghost-hover" data-list-navigation-item="true">
                 绘图 <span class="text-codex-description">绘制草图</span>
+              </button>
+              <button type="button" class="text-default menu-row-opacity" data-list-navigation-item="true">
+                文件 <span class="text-tertiary">上传文件</span>
               </button>
             </div>
             <div data-mention-section-id="plugins">
               <header class="text-codex-description">插件</header>
-              <button type="button" class="text-default" data-list-navigation-item="true">
+              <button type="button" class="text-default menu-row-opacity" data-list-navigation-item="true">
                 Calendar <span class="text-secondary">管理日历活动</span>
               </button>
+              <button disabled class="menu-row-opacity" data-list-navigation-item="true">Unavailable</button>
+              <div class="text-tertiary">没有匹配的结果</div>
             </div>
           </div>
+        </div>
+        </div>
+      </div>
+      <div data-composer-overlay-floating-ui="true">
+        <div id="legacy-mention" class="bg-surface-elevated-secondary">
+          <div data-mention-list-scroll-area role="listbox"><div class="text-codex-description">Mention</div></div>
+        </div>
+        <div id="unrelated-surface" class="bg-surface-elevated-secondary"></div>
+      </div>
+      <div data-radix-popper-content-wrapper>
+        <div id="floating-picker" data-slot="popover-content" class="bg-surface-elevated-secondary/90">
+          <div role="listbox"><div class="text-codex-description">选择项目</div></div>
         </div>
       </div>
       <div class="group/resource-card">
@@ -1696,7 +1720,12 @@ try {
         <p class="text-codex-description">此操作需要确认。</p>
       </div>
     </div>`;
-  await evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(nativeControlFixture)})`);
+  assert.deepEqual(await evaluate(`(() => {
+    document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(nativeControlFixture)});
+    // Read synchronously, before the structural predicate cache sees the list.
+    const panel = getComputedStyle(document.getElementById("add-menu"));
+    return [panel.backgroundColor !== "rgba(0, 0, 0, 0)", panel.backdropFilter.includes("blur")];
+  })()`), [true, true], "The + menu must have a painted first frame inside display:contents");
   await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
   assert.deepEqual(await evaluate(`(() => {
     const editor = document.getElementById("message-edit");
@@ -1752,8 +1781,12 @@ try {
   const addMenuChecks = [
     ["#add-menu [data-mention-section-id='context-actions'] header", "#add-menu [data-mention-section-id='context-actions'] header"],
     ["#add-menu [data-mention-section-id='plugins'] header", "#add-menu [data-mention-section-id='plugins'] header"],
-    ["#add-menu button", "#add-menu"], ["#add-menu button .text-codex-description", "#add-menu"],
+    ["#add-menu button", ["#add-menu", "#add-menu button"]],
+    ["#add-menu button .text-codex-description", ["#add-menu", "#add-menu button"]],
+    ["#add-menu button .text-tertiary", "#add-menu"], ["#add-menu div.text-tertiary", "#add-menu"],
     ["#add-menu button .text-secondary", "#add-menu"],
+    ["#legacy-mention .text-codex-description", "#legacy-mention"],
+    ["#floating-picker .text-codex-description", "#floating-picker"],
   ];
   const nativeControlChecks = [
     ...fileCardChecks,
@@ -2184,6 +2217,7 @@ try {
     ["#home-permissions span", "#home-permissions"],
   ];
   const { root: { nodeId: rootNode } } = await command("DOM.getDocument");
+  const { nodeId: menuRow } = await command("DOM.querySelector", { nodeId: rootNode, selector: "#add-menu button.menu-row-opacity" });
   const fileCardNodes = await Promise.all(fileCardChecks.map(async ([selector], index) => {
     const { nodeId } = await command("DOM.querySelector", { nodeId: rootNode, selector });
     return { nodeId, forcedPseudoClasses: [index === 0 ? "focus-visible" : "hover"] };
@@ -2281,19 +2315,87 @@ try {
     assert.equal(palette[0], palette[1], "Normal and persistent effort highlights use the wallpaper palette");
     assert.notEqual(palette[2], "rgb(2, 133, 255)");
     effortColors.push(palette);
-    assert.deepEqual(await evaluate(`(() => {
+    for (const pseudo of ["hover", "focus"]) {
+      await command("CSS.forcePseudoState", {nodeId: menuRow, forcedPseudoClasses: [pseudo]});
+      const row = "#add-menu button.menu-row-opacity";
+      const checks = [[row, ["#add-menu", row]], [row + " .text-tertiary", ["#add-menu", row]]];
+      assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), "rgba(0, 0, 0, 0)");
+      for (const backdrop of [0, 255]) {
+        const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(checks)}, ${backdrop})`);
+        assert.ok(ratios.every(ratio => ratio >= 4.5), `${shell} ${pseudo} suggestion contrast: ${ratios}`);
+      }
+      await command("CSS.forcePseudoState", {nodeId: menuRow, forcedPseudoClasses: []});
+    }
+    const menus = await evaluate(`(() => {
+      const state = ${active};
+      const prefs = {enabled:true, sidebar:true, titlebar:true, blur:15, gloss:90};
+      const anchor = document.getElementById('add-anchor');
       const panel = document.getElementById('add-menu');
-      const scrollArea = panel.firstElementChild;
-      const paper = getComputedStyle(panel).backgroundColor;
+      const scroll = panel.firstElementChild;
       const ctx = document.createElement('canvas').getContext('2d');
-      ctx.fillStyle = paper;
-      ctx.fillRect(0, 0, 1, 1);
-      const headersMatch = [...panel.querySelectorAll('header')].every(header => getComputedStyle(header).backgroundColor === paper);
-      scrollArea.setAttribute('role', 'listbox');
-      const innerPaper = getComputedStyle(scrollArea).backgroundColor;
-      scrollArea.removeAttribute('role');
-      return [ctx.getImageData(0, 0, 1, 1).data[3], headersMatch, innerPaper];
-    })()`), [255, true, "rgba(0, 0, 0, 0)"]);
+      const paint = n => {
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle = getComputedStyle(n).backgroundColor;
+        ctx.fillRect(0,0,1,1);
+        return [...ctx.getImageData(0,0,1,1).data];
+      };
+      const clear = n => !paint(n)[3] && getComputedStyle(n).backdropFilter === 'none';
+      const result = [];
+      try {
+        for (const enabled of [true, false, true]) {
+          state.setStudioGlass({...prefs, enabled});
+          for (const zoom of [1.1, 1.2, ...Array.from({length:26}, (_, i) => (i + 5) / 10), 1]) {
+            anchor.style.zoom = zoom;
+            scroll.scrollTop = 0;
+            const top = scroll.getBoundingClientRect().top;
+            scroll.scrollTop = 18;
+            const paper = paint(panel);
+            const surfaces = [panel, document.getElementById('legacy-mention'), document.getElementById('floating-picker')];
+            const headers = [...panel.querySelectorAll('header')];
+            const row = panel.querySelector('.menu-row-opacity');
+            const checks = {
+              surface: surfaces.every(n => paint(n)[3] === (enabled ? 240 : 255)
+                && getComputedStyle(n).backdropFilter.includes('blur') === enabled),
+              single: [anchor, anchor.firstElementChild, scroll, document.getElementById('unrelated-surface'),
+                ...document.querySelectorAll('#legacy-mention [role=listbox], #floating-picker [role=listbox]')].every(clear),
+              clipped: getComputedStyle(panel).borderRadius === '16px' && getComputedStyle(panel).overflow === 'hidden',
+              sticky: scroll.scrollTop > 0 && Math.abs(headers[0].getBoundingClientRect().top - top) < 1
+                && headers.every(h => paint(h)[3] === 255 && paint(h).slice(0,3).every((v,i) => Math.abs(v-paper[i]) <= 1)),
+              fade: getComputedStyle(scroll).maskImage.includes('4px'),
+              emphasis: getComputedStyle(row).opacity === '1' && paint(panel.querySelector('.bg-secondary-ghost-hover'))[3] > 0
+                && getComputedStyle(panel.querySelector('button:disabled')).opacity === '0.75',
+            };
+            if (!Object.values(checks).every(Boolean)) result.push({enabled,zoom,paper,checks});
+          }
+        }
+      } finally {
+        anchor.style.removeProperty('zoom');
+        scroll.scrollTop = 0;
+        state.setStudioGlass(prefs);
+      }
+      return result;
+    })()`);
+    assert.deepEqual(menus, [], shell + " suggestion and floating menu glass");
+    assert.deepEqual(await evaluate(`(async () => {
+      const copy = document.getElementById("add-anchor").cloneNode(true);
+      const panel = copy.querySelector("#add-menu");
+      const list = panel.firstElementChild;
+      const inner = document.createElement("div");
+      // A fresh in-pane tree must not inherit the original cached predicates.
+      for (const node of [copy, ...copy.querySelectorAll("*")]) {
+        node.removeAttribute("id");
+        for (const key of node.getAttributeNames()) if (key.startsWith("data-dream-has-")) node.removeAttribute(key);
+      }
+      panel.append(inner);
+      inner.append(list);
+      document.querySelector("main[data-app-shell-main-surface]").append(copy);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 110));
+        return [getComputedStyle(panel).backgroundColor !== 'rgba(0, 0, 0, 0)',
+          getComputedStyle(panel).backdropFilter.includes("blur"),
+          getComputedStyle(inner).backgroundColor, getComputedStyle(inner).backdropFilter];
+      } finally { copy.remove(); }
+    })()`), [true, true, "rgba(0, 0, 0, 0)", "none"], "In-pane menu has one surface across nested wrappers");
     const normalFills = await evaluate(fileCardFills);
     await Promise.all(fileCardNodes.map(node => command("CSS.forcePseudoState", node)));
     const activeFills = await evaluate(fileCardFills);
@@ -2352,12 +2454,27 @@ try {
   assert.equal(await evaluate("getComputedStyle(document.getElementById('feature-fixture'), '::before').content"), "none");
   await evaluate("document.getElementById('feature-fixture').remove();document.querySelector('[data-sidebar-destination=\\'builtin:automations\\']').remove()");
   const themed = await makePayload("full-appearance", "bg.png", Buffer.from(await picture("#56c452"), "base64"),
-    { opacity: 0.5 }, { ui: "full" });
+    { opacity: 0.5 }, { ui: "full", colors: { panelAlt: "#10272ccd" } });
   await applyToSession(session, themed);
   assert.ok(await evaluate(`(() => {
     const art = document.documentElement.style.getPropertyValue("--dream-skin-art");
     return art.startsWith("-webkit-cross-fade") && CSS.supports("background-image", art);
   })()`));
+  assert.deepEqual(await evaluate(`(() => {
+    const overlay = document.createElement("div");
+    overlay.dataset.composerOverlayFloatingUi = "true";
+    overlay.innerHTML = '<div style="display:contents"><div class="bg-surface-elevated-secondary rounded-[var(--radius-suggestion-menu)]" ' +
+      'style="background:var(--color-surface-elevated-secondary)"><div data-mention-list-scroll-area></div></div></div>';
+    document.body.append(overlay);
+    try {
+      const panel = overlay.firstElementChild.firstElementChild;
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.fillStyle = getComputedStyle(panel).backgroundColor;
+      ctx.fillRect(0,0,1,1);
+      return [getComputedStyle(overlay).backdropFilter, getComputedStyle(panel).backdropFilter,
+        getComputedStyle(panel.firstElementChild).backdropFilter, ctx.getImageData(0,0,1,1).data[3]];
+    } finally { overlay.remove(); }
+  })()`), ["none", "blur(24px)", "none", 205], "Full themes keep the uploaded panel alpha with a single blur");
   await applyToSession(session, blueAlt);
   // Two 1×1 frames with a looping GIF animation. Sample rendered pixels
   // rather than assuming an accepted image URL animated.

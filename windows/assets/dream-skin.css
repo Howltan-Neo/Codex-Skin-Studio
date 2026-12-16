@@ -1849,6 +1849,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="off"] {
   --ds-wallpaper-editor-opacity: 1;
+  --ds-popup-opacity: 1;
   --ds-glass-highlight: transparent;
   --ds-glass-blur: 0px;
 }
@@ -2275,7 +2276,8 @@ html[data-dream-skin="active"][data-dream-ui="full"][data-dream-upload-alpha="tr
 /* These three native popup families can overlap conversation text. Blur the
    backdrop of the painted popup, retaining the uploaded background alpha. */
 html[data-dream-skin="active"][data-dream-ui="full"][data-dream-upload-alpha="true"]
-  :is([role="menu"], [data-ds-part="dialog"], [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area])) {
+  :is([role="menu"], [data-ds-part="dialog"],
+      [data-composer-overlay-floating-ui="true"] :is([class*="--radius-suggestion-menu"], :has(> [data-mention-list-scroll-area])):not([data-composer-overlay-floating-ui="true"] .bg-surface-elevated-secondary *)) {
   backdrop-filter: blur(24px) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="full"] [data-markdown-copy="code-block"] > [data-markdown-copy="exclude"] {
@@ -2359,7 +2361,9 @@ html[data-dream-skin="active"][data-dream-ui="full"] [role="dialog"]:has([data-t
    around them. Clear the nested painters instead of re-applying the alpha, so
    every row of the thread shows the same single layer. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"]) [class*="bg-surface"]:not(button):not(a):not(input):not(textarea):not(select),
+  main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"]) [class*="bg-surface"]:not(button):not(a):not(input):not(textarea):not(select):not(:where(
+    [data-composer-overlay-floating-ui="true"] *, [data-slot="popover-content"], [role="dialog"], [role="menu"], [role="listbox"]
+  )),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"]) [class*="bg-token-surface"]:not(button):not(a):not(input):not(textarea):not(select) {
   background-color: transparent !important;
@@ -2525,18 +2529,40 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   }
 }
 
-/* Composer suggestions use a separate popup with sticky section headings. */
+/* The +, mention and command lists can sit below display:contents wrappers.
+   Paint the rounded panel on its first frame, with the scroll owner as a
+   fallback for older shells. Never blur the positioning or clipping layers.
+   Some floating pickers also use a surface class without a dialog role. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area]) {
+  :is([data-composer-overlay-floating-ui="true"] :is([class*="--radius-suggestion-menu"], :has(> [data-mention-list-scroll-area])):not([data-composer-overlay-floating-ui="true"] .bg-surface-elevated-secondary *),
+      [data-slot="popover-content"][class*="bg-surface"]:not([role]):not(:where([data-composer-overlay-floating-ui="true"] *))) {
   --suggestion-menu-header-background: var(--ds-wallpaper-paper);
-  --color-text-secondary: color-mix(in srgb, var(--ds-wallpaper-ink) 86%, var(--ds-wallpaper-paper));
+  --color-text: var(--ds-wallpaper-ink);
+  --color-text-secondary: color-mix(in srgb, var(--ds-wallpaper-ink) 88%, var(--ds-wallpaper-paper));
   --color-text-tertiary: var(--color-text-secondary);
   --color-codex-description: var(--color-text-secondary);
-  background-color: var(--ds-wallpaper-paper) !important;
+  --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-ink) 10%, transparent);
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-popup-opacity, .94)) !important;
+  backdrop-filter: var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.12)) !important;
+  border-color: var(--ds-wallpaper-separator);
   color: var(--ds-wallpaper-ink);
 
-  & > [data-mention-list-scroll-area][role="listbox"] {
+  & :is([data-mention-list-scroll-area], [role="listbox"]) {
     background-color: transparent !important;
+  }
+}
+
+/* Keep the native scrolling cue within the padding. The original 16px
+   mask also fades sticky headings and the last visible line of text. */
+html[data-dream-skin="active"]:is([data-dream-ui="wallpaper-only"], [data-dream-ui="full"][data-dream-upload-alpha="true"])
+  [data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area] {
+  &.vertical-scroll-fade-mask {
+    mask-image: linear-gradient(transparent, black min(4px, var(--top-fade, 0px)),
+      black calc(100% - min(4px, var(--bottom-fade, 0px))), transparent);
+  }
+
+  & [data-list-navigation-item].menu-row-opacity:not(:disabled):not([aria-disabled="true"]) {
+    opacity: 1;
   }
 }
 
@@ -2680,7 +2706,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     [data-codex-approval-surface]:not([data-codex-approval-surface] *),
     [data-codex-composer-request-navigation],
     [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full,
-    [data-composer-overlay-floating-ui="true"] > :has(> [data-mention-list-scroll-area])
+    [data-composer-overlay-floating-ui="true"] :is([class*="--radius-suggestion-menu"], :has(> [data-mention-list-scroll-area])),
+    [data-slot="popover-content"]:not([role])
   )) {
   background-color: transparent !important;
 }

@@ -1,12 +1,12 @@
 <h1 align="center">Codex Skin Studio · Screenshot gallery</h1>
 
-<p align="center"><a href="../../README.en.md">Project home</a> · <a href="README.md">中文</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe">⬇ Windows EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><a href="../../README.en.md">Project home</a> · <a href="README.md">中文</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe">⬇ Windows EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/SHA256SUMS.txt">SHA-256</a></p>
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install) or the [2.3.4 release notes](../releases/v2.3.4-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install) or the [2.3.5 release notes](../releases/v2.3.5-en.md).
 
-<p align="center"><a href="#workspace-230">Live scenes</a> · <a href="#looks">Per-wallpaper settings</a> · <a href="#tables">Reply tables</a> · <a href="#windows">In Codex</a> · <a href="#library">Library</a> · <a href="#frame">Framing</a> · <a href="#order">Playlists</a> · <a href="#workspace">Workspace</a> · <a href="#regions">Glass</a> · <a href="#appearance">Appearance</a> · <a href="#restart">Startup</a></p>
+<p align="center"><a href="#composer-235">Composer menu</a> · <a href="#workspace-230">Live scenes</a> · <a href="#looks">Per-wallpaper settings</a> · <a href="#tables">Reply tables</a> · <a href="#windows">In Codex</a> · <a href="#library">Library</a> · <a href="#frame">Framing</a> · <a href="#order">Playlists</a> · <a href="#workspace">Workspace</a> · <a href="#regions">Glass</a> · <a href="#appearance">Appearance</a> · <a href="#restart">Startup</a></p>
 
 <a id="windows"></a>
 
@@ -17,6 +17,16 @@ This Codex window shows [Blue sea](https://steamcommunity.com/sharedfiles/filede
 <p align="center"><a href="codex-ocean.png"><img src="codex-ocean.png" alt="A new Codex chat with a blue ocean wallpaper, the horizon below the heading and a navy glass composer over the water"></a></p>
 
 <p align="center"><a href="codex-framed.png">Sunset in light mode</a> · <a href="codex-moon.png">Moonlit meadow</a> · <a href="codex-preset.png">Bundled theme</a> · <a href="codex-menu-live.png">Appearance menu</a></p>
+
+<a id="composer-235"></a>
+
+## Composer menus in 2.3.5
+
+Click **+** at the bottom left of the composer. The menu opens with a glass background, so headings and descriptions stay readable over the wallpaper. As you scroll, only the very edges of the list fade. Type `@` to mention a file or `/` to find a command. Those menus use the same background.
+
+<p align="center"><a href="composer-menu-235.png"><img src="composer-menu-235.png" alt="The Add menu over blue water, showing files and folders, goals, planning and drawing with readable descriptions"></a></p>
+
+<p align="center"><sub>Captured in Codex with Studio 2.3.5 on Windows. Local tabs, projects and plug-in entries are hidden for privacy.</sub></p>
 
 <a id="workspace-230"></a>
 
@@ -237,4 +247,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The Blue sea screenshot shows a blank Codex window running Studio 2.3.4 on Windows. The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. The meadow, valley and bundled theme screenshots show real blank Codex windows from 2.0.2. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.4">Download Windows 2.3.4</a> · <a href="../../README.en.md#media-support">Compatibility</a> · <a href="../../README.en.md">Project home</a></p>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.5">Download Windows 2.3.5</a> · <a href="../../README.en.md#media-support">Compatibility</a> · <a href="../../README.en.md">Project home</a></p>
