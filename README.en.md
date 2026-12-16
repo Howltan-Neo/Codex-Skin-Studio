@@ -3,16 +3,16 @@
 <p align="center"><strong>Bring Wallpaper Engine into Codex.</strong></p>
 
 <p align="center">
-  <a href="docs/install-windows.md"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/badge/Win_10%2F11-x64-2862A7?style=flat-square"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></picture></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3&amp;label="><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></picture></a>
+  <a href="docs/install-windows.md"><picture><source media="(max-width: 359px)" srcset="https://img.shields.io/badge/Win-x64-2862A7?style=flat-square"><source media="(max-width: 480px)" srcset="https://img.shields.io/badge/Win_10%2F11-x64-2862A7?style=flat-square"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></picture></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3&amp;label="><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></picture></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=Downloads&amp;color=21675C" alt="Total release asset downloads"></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;label=Stars&amp;color=965E12"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></picture></a>
 </p>
 
 <a id="downloads"></a>
 
 <p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe"><strong>↓ Download for Windows · v2.3.4 EXE</strong></a><br>
-  <sub>Requires Codex from the Microsoft Store · Chinese UI · <a href="LICENSE">MIT</a></sub></p>
+  <sub>Requires Microsoft Store Codex · Chinese UI · <a href="LICENSE">MIT</a></sub></p>
 
-<p align="center"><a href="#install">Setup</a> · <a href="#install-with-an-agent">Agent setup</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt">SHA-256</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="#install">Setup</a> · <a href="#install-with-an-agent">Agent setup</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt">SHA-256</a> · <a href="README.md">中文</a></p>
 
 <p align="center"><a href="docs/showcase/codex-ocean.png"><img src="docs/showcase/codex-ocean.png" alt="A new Codex chat with a blue ocean wallpaper, the horizon below the heading and a navy glass composer over the water"></a></p>
 
@@ -31,7 +31,7 @@ Open **Appearance → Wallpaper workspace** in Codex. Under **Playback**, pick a
 
 <div align="center">
 
-| Playback · Clock and audio | Appearance · Glass by region | Library · Find the current wallpaper |
+| Clock and audio | Glass by region | Find the current wallpaper |
 | :---: | :---: | :---: |
 | [![Smart rendering with time, date and audio response enabled](docs/showcase/workspace-controls-230.png)](docs/showcase/workspace-controls-230.png) | [![Sidebar using the default blur, highlights and transparency](docs/showcase/workspace-regions-230.png)](docs/showcase/workspace-regions-230.png) | [![Locate button at bottom right with the current wallpaper framed in the middle](docs/showcase/workspace-locate-230.png)](docs/showcase/workspace-locate-230.png) |
 

@@ -1,9 +1,9 @@
 <h1 align="center"><img src="docs/showcase/studio-banner.svg" width="100%" alt="Codex Skin Studio · Wallpaper Engine × Codex"></h1>
 
-<p align="center"><strong>把 Wallpaper Engine 动态壁纸带进 Codex。</strong></p>
+<p align="center"><strong>把 Wallpaper Engine 壁纸带进 Codex。</strong></p>
 
 <p align="center">
-  <a href="docs/install-windows.md"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/badge/Win_10%2F11-x64-2862A7?style=flat-square"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></picture></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3&amp;label="><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></picture></a>
+  <a href="docs/install-windows.md"><picture><source media="(max-width: 359px)" srcset="https://img.shields.io/badge/Win-x64-2862A7?style=flat-square"><source media="(max-width: 480px)" srcset="https://img.shields.io/badge/Win_10%2F11-x64-2862A7?style=flat-square"><img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows_10_%2F_11-x64-2862A7?style=flat-square"></picture></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3&amp;label="><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;color=7153A3"></picture></a>
   <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;color=21675C" alt="历次发布附件累计下载次数"></a>&nbsp;<a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><picture><source media="(max-width: 480px)" srcset="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;label=Stars&amp;color=965E12"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></picture></a>
 </p>
 
@@ -12,13 +12,13 @@
 <p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe"><strong>↓ 下载 Windows 安装包 · v2.3.4 EXE</strong></a><br>
   <sub>需要 Microsoft Store 版 Codex · 中文界面 · <a href="LICENSE">MIT</a></sub></p>
 
-<p align="center"><a href="docs/install-windows.md">安装指南</a> · <a href="#让-agent-帮你安装">Agent 安装</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt">SHA-256</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="docs/install-windows.md">安装指南</a> · <a href="#让-agent-帮你安装">Agent 安装</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt" title="SHA-256">校验值</a> · <a href="README.en.md">English</a></p>
 
 <p align="center"><a href="docs/showcase/codex-ocean.png"><img src="docs/showcase/codex-ocean.png" alt="蓝海壁纸下的 Codex 新聊天窗口，海平线在标题下方，深蓝色玻璃输入框浮在海面上"></a></p>
 
 <p align="center"><sub>新聊天页实拍 · 壁纸 <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3303639991">Blue sea</a> · 作者 Meow.<br><a href="docs/showcase/codex-framed.png">浅色山谷</a> · <a href="docs/showcase/codex-preset.png">内置主题</a> · <a href="docs/showcase/codex-menu-live.png">外观菜单</a></sub></p>
 
-Studio 能直接读取 Wallpaper Engine（壁纸引擎）已下载的项目和播单，无需逐张导出。你可以在 Codex 里播放兼容的视频和实时场景，调整取景让主体避开侧栏和输入框。每张壁纸的配色、取景和玻璃设置都会单独保存。
+Studio 能直接读取 Wallpaper Engine（壁纸引擎）已下载的动态壁纸和播单，无需逐张导出。你可以在 Codex 里播放兼容的视频和实时场景，调整取景让主体避开侧栏和输入框。每张壁纸的配色、取景和玻璃设置都会单独保存。
 
 <p align="center"><a href="#workspace-230">实时场景</a> · <a href="#looks">壁纸设置</a> · <a href="#wallpaper-engine">迁移</a> · <a href="#playback">播单</a> · <a href="#adjust-glass">玻璃</a><br>
   <a href="#install">快速上手</a> · <a href="docs/showcase/README.md">图册</a> · <a href="docs/releases/v2.3.4.md">更新</a> · <a href="#从源码构建">源码构建</a> · <a href="#赞赏支持">赞赏</a></p>
