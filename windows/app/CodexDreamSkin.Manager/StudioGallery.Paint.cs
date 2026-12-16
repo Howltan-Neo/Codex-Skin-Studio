@@ -6,7 +6,8 @@ namespace CodexDreamSkin.Manager;
 internal sealed partial class StudioGallery
 {
   private const TextFormatFlags Line = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
-    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
+    TextFormatFlags.PreserveGraphicsTranslateTransform | TextFormatFlags.PreserveGraphicsClipping;
 
   private void ReleaseIcons()
   {
@@ -40,10 +41,30 @@ internal sealed partial class StudioGallery
 
   protected override void OnPaint(PaintEventArgs e)
   {
-    var g = e.Graphics;
+    PaintGallery(e.Graphics, e.ClipRectangle, true);
+    // The locator is a separate HWND. Refresh its sampled background when
+    // anything underneath changes, including scroll and thumbnail decoding.
+    if (_locate is { Visible: true } && e.ClipRectangle.IntersectsWith(_locate.Bounds))
+      _locate.Invalidate();
+    base.OnPaint(e);
+  }
+
+  internal void PaintLocatorBackground(Graphics g, Rectangle bounds)
+  {
+    var state = g.Save();
+    try
+    {
+      g.TranslateTransform(-bounds.X, -bounds.Y);
+      PaintGallery(g, bounds, false);
+    }
+    finally { g.Restore(state); }
+  }
+
+  private void PaintGallery(Graphics g, Rectangle clip, bool requestCovers)
+  {
     var theme = StudioTheme.Current;
     if (!ReferenceEquals(theme, _iconTheme)) { ReleaseIcons(); _iconTheme = theme; }
-    using (var background = new SolidBrush(theme.Surface)) g.FillRectangle(background, e.ClipRectangle);
+    using (var background = new SolidBrush(theme.Surface)) g.FillRectangle(background, clip);
     if (_disposed || _paused || Width < 4 || Height < 4) return;
     g.SmoothingMode = SmoothingMode.AntiAlias;
     g.InterpolationMode = InterpolationMode.Bilinear;
@@ -53,13 +74,12 @@ internal sealed partial class StudioGallery
     for (int i = first; i < limit; i++)
     {
       var rect = ItemBounds(i);
-      if (rect.Width < 4 || !Rectangle.Inflate(rect, Px(4), Px(4)).IntersectsWith(e.ClipRectangle)) continue;
+      if (rect.Width < 4 || !Rectangle.Inflate(rect, Px(4), Px(4)).IntersectsWith(clip)) continue;
       DrawCell(g, theme, i, rect, _items[i]);
     }
     if (Thumb is { IsEmpty: false } thumb)
       FillRound(g, thumb, thumb.Width, StudioTheme.Mix(theme.Surface, theme.Muted, _dragBar ? .90f : _overBar ? .65f : .32f));
-    RequestCovers();
-    base.OnPaint(e);
+    if (requestCovers) RequestCovers();
   }
 
   private void DrawCell(Graphics g, StudioTheme t, int index, Rectangle r, WallpaperEngineGalleryItem item)

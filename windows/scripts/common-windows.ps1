@@ -2302,10 +2302,12 @@ namespace CodexDreamSkin {
       private bool requested, restoring, waitingForOffer;
       private uint restoreTick, requestedTick;
       private int shellChecks, redisplays;
+      private bool subscribed;
+      private ShellNotification.Arrival arrival;
       // Event 3055 is stamped at removal but can be readable nearly a second
       // later. Retry this one SHOW, not the event channels in the background.
       // Match() still checks the original timestamps to the millisecond.
-      private static readonly int[] ShellChecksAt = { 0, 35, 105, 265, 515, 800, 1060 };
+      private static readonly int[] ShellChecksAt = { 0, 35, 105, 218, 515, 800, 1060 };
       private const int LookupLimit = 1210, ReturnLimit = 1320;
       private bool StillCurrent(int limit) {
         double age = (DateTimeOffset.UtcNow - Shown).TotalMilliseconds;
@@ -2313,6 +2315,30 @@ namespace CodexDreamSkin {
       }
       public bool AwaitingShell {
         get { lock (gate) return !WindowsActivation && shellChecks < ShellChecksAt.Length && StillCurrent(LookupLimit); }
+      }
+      public int ShellWait {
+        get {
+          lock (gate) {
+            if (!AwaitingShell || shellChecks == 0) return 65;
+            double age = (DateTimeOffset.UtcNow - Shown).TotalMilliseconds;
+            return Math.Max(8, Math.Min(65, (int)Math.Ceiling(ShellChecksAt[shellChecks] - age)));
+          }
+        }
+      }
+      internal void ListenOnce(uint service, System.Threading.AutoResetEvent wake) {
+        lock (gate) {
+          if (subscribed || AlreadyVisible || delayed || !AwaitingShell) return;
+          subscribed = true;
+          int remaining = LookupLimit - (int)(DateTimeOffset.UtcNow - Shown).TotalMilliseconds;
+          if (remaining < 1 || remaining > LookupLimit) return;
+          try { arrival = new ShellNotification.Arrival(Shown, service, remaining, wake); }
+          catch (Exception) { /* Missing or restricted channel: keep the existing timed fallback. */ }
+        }
+      }
+      internal void StopListening() {
+        lock (gate) {
+          if (arrival != null) { arrival.Dispose(); arrival = null; }
+        }
       }
       public bool CanReturn {
         get { lock (gate) return WindowsActivation && StillCurrent(ReturnLimit) &&
@@ -2329,7 +2355,10 @@ namespace CodexDreamSkin {
         lock (gate) {
           if (!AwaitingShell) return false;
           double age = (DateTimeOffset.UtcNow - Shown).TotalMilliseconds;
-          if (age < ShellChecksAt[shellChecks]) return false;
+          // Bring the next scheduled read forward once. Keep the last fallback
+          // and the seven-read ceiling even for a stale or ambiguous signal.
+          bool signal = arrival != null && shellChecks < ShellChecksAt.Length - 1 && arrival.Take();
+          if (age < ShellChecksAt[shellChecks] && !signal) return false;
           // A busy event pump may have missed slots. Never replay missed reads.
           do { shellChecks++; } while (shellChecks < ShellChecksAt.Length && age >= ShellChecksAt[shellChecks]);
           return true;
@@ -2370,6 +2399,7 @@ namespace CodexDreamSkin {
               IsIconic(original) || InputStamp() != inputAtShow) return false;
           finished = true;
           if (timeout != null) timeout.Dispose();
+          StopListening();
           if (delayed && previous != null) previous.Remove(ProcessId);
           return true;
         }
@@ -2420,6 +2450,7 @@ namespace CodexDreamSkin {
           if (!ReturnToOriginal(managed, ProcessId, Handle, true, delayed)) return false;
           finished = true;
           if (timeout != null) timeout.Dispose();
+          StopListening();
           return true;
         }
       }
@@ -2428,6 +2459,7 @@ namespace CodexDreamSkin {
           if (finished) return;
           finished = true;
           if (timeout != null) timeout.Dispose();
+          StopListening();
           uint pid;
           if (delayed && GetWindowThreadProcessId(Handle, out pid) != 0 && pid == ProcessId && BrowserFrame(Handle)) {
             restoreTick = unchecked((uint)Environment.TickCount);
@@ -2584,6 +2616,61 @@ namespace CodexDreamSkin {
     // metadata for this activation. No persistent log subscription or toast
     // contents. Neither record alone is a click receipt or permission to close.
     public static class ShellNotification {
+      // One bounded wake-up for a tray relay that exited before SHOW. Windows
+      // publishes the launch and removal channels independently. Neither the
+      // subscription nor the callbacks can authorize a window operation.
+      internal sealed class Arrival : IDisposable {
+        private readonly System.Threading.AutoResetEvent wake;
+        private EventLogWatcher listener;
+        private System.Threading.Timer lifetime;
+        private int launch, removal, ready, ended;
+        internal Arrival(DateTimeOffset shown, uint service, int lifetimeMs,
+                         System.Threading.AutoResetEvent signal) {
+          wake = signal;
+          var bounds = " and TimeCreated[@SystemTime&gt;='" + Stamp(shown.AddMilliseconds(-805)) +
+            "' and @SystemTime&lt;='" + Stamp(shown.AddMilliseconds(71)) + "']";
+          var expression = "<QueryList><Query Id='0'>" +
+            "<Select Path='Microsoft-Windows-AppModel-Runtime/Admin'>*[System[EventID=201" + bounds +
+            "] and EventData[Data[@Name='ApplicationName']='OpenAI.Codex_2p2nqsd0c76g0!App']]</Select>" +
+            "<Select Path='Microsoft-Windows-PushNotification-Platform/Operational'>*[System[EventID=3055" +
+            " and Execution[@ProcessID=" + service.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+            "]" + bounds + "]]</Select></Query></QueryList>";
+          try {
+            // Read existing records within the same narrow time range, too.
+            // One of the channels may have arrived before we subscribed.
+            listener = new EventLogWatcher(new EventLogQuery(null, PathType.LogName, expression), null, true);
+            listener.EventRecordWritten += Written;
+            listener.Enabled = true;
+            lifetime = new System.Threading.Timer(delegate(object state) { Dispose(); }, null, -1, -1);
+            lifetime.Change(lifetimeMs, -1);
+          } catch (Exception) { Dispose(); throw; }
+        }
+        private void Written(object sender, EventRecordWrittenEventArgs args) {
+          try {
+            using (var record = args.EventRecord) {
+              if (record == null || System.Threading.Volatile.Read(ref ended) != 0) return;
+              Observe(record.Id, record.ProviderName);
+            }
+          } catch (Exception) { /* The timed reads remain available. */ }
+        }
+        private void Observe(int id, string provider) {
+          if (System.Threading.Volatile.Read(ref ended) != 0) return;
+          if (id == 201 && provider == AppSource) System.Threading.Interlocked.Exchange(ref launch, 1);
+          else if (id == 3055 && provider == PushSource) System.Threading.Interlocked.Exchange(ref removal, 1);
+          else return;
+          if (System.Threading.Volatile.Read(ref launch) != 0 &&
+              System.Threading.Volatile.Read(ref removal) != 0 &&
+              System.Threading.Interlocked.CompareExchange(ref ready, 1, 0) == 0) wake.Set();
+        }
+        internal bool Take() { return System.Threading.Interlocked.CompareExchange(ref ready, 2, 1) == 1; }
+        public void Dispose() {
+          if (System.Threading.Interlocked.Exchange(ref ended, 1) != 0) return;
+          if (lifetime != null) lifetime.Dispose();
+          if (listener == null) return;
+          try { listener.EventRecordWritten -= Written; listener.Dispose(); }
+          catch (Exception) { /* Never keep a window hidden on cleanup failure. */ }
+        }
+      }
       private const string AppSource = "Microsoft-Windows-AppModel-Runtime";
       private const string PushSource = "Microsoft-Windows-PushNotifications-Platform";
       private static string Stamp(DateTimeOffset at) {
@@ -2700,7 +2787,7 @@ namespace CodexDreamSkin {
       private string packageName, appId, imageName;
       private long offered, lastShell;
       private IntPtr preparedHandle;
-      private long preparedClick;
+      private long preparedClick, preparedRelay;
       private uint preparedInput;
       private DateTimeOffset preparedAt;
       public void SetApplication(string package, string app, string image, long lastOffer) {
@@ -2806,8 +2893,9 @@ namespace CodexDreamSkin {
       }
       public void Disarm() {
         serviceId = 0; relayPath = null;
-        preparedClick = 0;
+        preparedClick = preparedRelay = 0;
         preparedHandle = IntPtr.Zero;
+        if (observed != null) observed.StopListening();
         if (pendingShow != null) { pendingShow.Dispose(); pendingShow = null; }
       }
       public bool HasShow { get { return pendingShow != null; } }
@@ -2842,6 +2930,17 @@ namespace CodexDreamSkin {
               !BrowserFrame(hwnd) || IsWindowVisible(hwnd)) return;
           preparedAt = DateTimeOffset.UtcNow;
           preparedInput = InputStamp();
+          // A single-instance relay can exit between CREATE and SHOW. Pin
+          // only a live, verified service child for this exact, still-hidden
+          // frame. The snapshot itself cannot hide a window or switch focus.
+          preparedRelay = 0;
+          if (preparedInput != 0 && offered > baseline && offered <= preparedAt.UtcTicks &&
+              preparedAt.UtcTicks - offered <= TimeSpan.TicksPerHour &&
+              (preparedAt.UtcDateTime - clientProcess.StartTime.ToUniversalTime()).TotalMilliseconds >= ColdLaunchMs) {
+            preparedRelay = CaptureRelay();
+            if (relayPath == null)
+              preparedRelay = Activation(clientProcess, serviceId, serviceCreated, preparedAt);
+          }
           preparedClick = RecentClick(preparedAt);
           preparedHandle = hwnd;
         } catch (Exception) { preparedHandle = IntPtr.Zero; }
@@ -2881,7 +2980,16 @@ namespace CodexDreamSkin {
           item.NoteOffer(offered);
           if (!item.CanReadShell()) return;
           long shell = ReadShell(item.Shown);
-          if (shell == 0 || !item.InFlight || !ArmedFor(item)) return;
+          if (!item.InFlight || !ArmedFor(item)) return;
+          if (shell == 0) {
+            if (appId == "OpenAI.Codex_2p2nqsd0c76g0!App" && !String.IsNullOrEmpty(packageName) &&
+                (imageName == "ChatGPT.exe" || imageName == "Codex.exe") && offered <= item.Shown.UtcTicks &&
+                item.Shown.UtcTicks - offered <= TimeSpan.TicksPerHour &&
+                (item.Shown.UtcDateTime - clientProcess.StartTime.ToUniversalTime()).TotalMilliseconds >= ColdLaunchMs)
+              item.ListenOnce(serviceId, launched);
+            return;
+          }
+          item.StopListening();
           lastShell = shell;
           item.ShellTicks = shell;
           lastActivation = Math.Max(lastActivation, item.Shown.UtcDateTime.ToFileTimeUtc());
@@ -2916,11 +3024,14 @@ namespace CodexDreamSkin {
         if (!existing) pendingShow = notice;
         try {
           if (!ArmedFor(notice)) return;
-          var click = preparedHandle == hwnd && preparedClick > consumedClick && preparedClick > baseline &&
-            preparedInput != 0 && preparedInput == InputStamp() && notice.Shown >= preparedAt &&
+          bool sameFrame = !existing && preparedHandle == hwnd && preparedInput != 0 &&
+            preparedInput == InputStamp() && notice.Shown >= preparedAt;
+          long pendingRelay = sameFrame && CanReuseRelay(preparedRelay, offered, notice.Shown) ? preparedRelay : 0;
+          var click = sameFrame && preparedClick > consumedClick && preparedClick > baseline &&
             notice.Shown.UtcTicks - preparedClick <= TimeSpan.TicksPerMillisecond * 320L
             ? preparedClick : RecentClick(notice.Shown);
           preparedHandle = IntPtr.Zero;
+          preparedRelay = 0;
           if (existing) {
             RefreshActivation(notice, offered);
             if (notice.WindowsActivation || offered > baseline) pendingShow = notice;
@@ -2931,6 +3042,7 @@ namespace CodexDreamSkin {
           // leave the tray window visible while the journals catch up.
           var proof = click != 0 ? 0 :
             FreshRelay(earlyRelay, notice.Shown.UtcDateTime.ToFileTimeUtc()) ? earlyRelay :
+            pendingRelay != 0 ? pendingRelay :
             Activation(clientProcess, serviceId, serviceCreated, notice.Shown);
           if ((click != 0 || proof > lastActivation) && !managedProcess.HasExited &&
               !hostProcess.HasExited && !clientProcess.HasExited && notice.InputUnchanged) {
@@ -2952,6 +3064,13 @@ namespace CodexDreamSkin {
           // Process exit or inaccessible metadata: leave the window visible.
           // A later verified click can still use the normal return path.
         }
+      }
+
+      private bool CanReuseRelay(long relay, long lastOffer, DateTimeOffset shown) {
+        return lastOffer > baseline && relay > lastActivation && lastOffer <= shown.UtcTicks &&
+          shown.UtcTicks - lastOffer <= TimeSpan.TicksPerHour &&
+          FreshRelay(relay, shown.UtcDateTime.ToFileTimeUtc()) &&
+          DateTime.FromFileTimeUtc(relay).Ticks >= lastOffer;
       }
 
       public NotificationSignals(uint browserId, string logRoot) {

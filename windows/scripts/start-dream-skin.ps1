@@ -110,6 +110,11 @@ if ($TaskbarWatcherFor) {
         # shortcut checks, or the shell's taskbar property sweep.
         $enabled = $codex -and !(Test-DreamSkinPaused -StateRoot $root)
         $urgent = $enabled -and $updateLogCursor.Signals -and $updateLogCursor.Signals.HasShow
+        # An event-log wake can arrive between two regular sweeps. Resolve the
+        # current handoff first instead of enumerating windows, shortcuts and
+        # packages on every short retry. The bounded log read below still runs.
+        $returning = $enabled -and $updateLogCursor.PendingWindow -and $updateLogCursor.PendingWindow.Notice -and
+          ($updateLogCursor.PendingWindow.Notice.CanReturn -or $updateLogCursor.PendingWindow.Notice.AwaitingShell)
         # Identify a new client before a scheduled package or shortcut check
         # can block its first SHOW. Still read updater transitions as usual.
         $attaching = $false
@@ -122,8 +127,8 @@ if ($TaskbarWatcherFor) {
             } catch { Write-Verbose 'New notification client could not be confirmed.' }
           }
         }
-        $rotate = !$urgent -and $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
-        if (!$urgent -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead -or
+        $rotate = !$urgent -and !$returning -and $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
+        if (!$urgent -and !$returning -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead -or
             ($enabled -and $updateLogCursor.Signals -and (Test-DreamSkinNewToastOffer $updateLogCursor)))) {
           $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
           if (!$attaching -and [DateTime]::UtcNow -ge $nextLogRead) {
@@ -131,7 +136,7 @@ if ($TaskbarWatcherFor) {
             $nextLogRead = [DateTime]::UtcNow.AddSeconds(5)
           }
         }
-        if (!$urgent -and !$attaching -and [DateTime]::UtcNow -ge $nextUpdateCheck) {
+        if (!$urgent -and !$returning -and !$attaching -and [DateTime]::UtcNow -ge $nextUpdateCheck) {
           $nextUpdateCheck = [DateTime]::UtcNow.AddMinutes(1)
           try {
             $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs @(Get-DreamSkinRegisteredCodexInstalls)
@@ -143,7 +148,7 @@ if ($TaskbarWatcherFor) {
           } catch { Write-Verbose 'Unable to write Codex update status.' }
         }
         if ($enabled) {
-          if ($urgent) {
+          if ($urgent -or $returning) {
             [CodexDreamSkin.TaskbarWindow]::ResetToastCandidate()
           } elseif ('CodexDreamSkin.TaskbarWindow' -as [type]) {
             [void][CodexDreamSkin.TaskbarWindow]::UpdateWindows([uint32]$browser.Id, $codex.AppUserModelId, $codex.Executable, $false)
@@ -201,7 +206,7 @@ if ($TaskbarWatcherFor) {
           $notice = $updateLogCursor.PendingWindow.Notice
           if ($age -lt 120) { $waitMs = 12 }
           elseif ($notice -and ($notice.CanReturn -or ($updateLogCursor.OfferedTicks -and $notice.AwaitingShell))) {
-            $waitMs = if ($notice.CanReturn) { 16 } else { 65 }
+            $waitMs = if ($notice.CanReturn) { 16 } else { $notice.ShellWait }
           } elseif ($age -lt 500) { $waitMs = 80 }
         }
         if ($owner.HasExited) { Start-Sleep -Milliseconds 750 }
