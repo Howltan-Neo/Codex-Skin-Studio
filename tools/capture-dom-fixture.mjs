@@ -1,23 +1,22 @@
 #!/usr/bin/env node
 /**
- * Codex Dream Skin · DOM 结构快照工具（macOS / Windows 双端通用）
+ * Codex Dream Skin · Windows DOM 结构快照工具
  * ================================================================
  * 从一个正在运行、带本机 CDP 调试端口的官方 Codex 桌面端导出
  * 「脱敏 DOM 结构快照」（fixture），用于：
- *   1. 对比 macOS / Windows 同版本 DOM 是否同源（结构 / data-testid / CSS Modules 类名）
- *   2. 离线回归：Codex 升级后在快照上批量验证皮肤选择器（doctor / CI）
+ *   离线回归：Codex 升级后在快照上批量验证皮肤选择器（doctor / CI）
  *
- * 用法（两端完全相同，需 Node >= 22）：
+ * 用法（需 Node >= 22）：
  *   node capture-dom-fixture.mjs                     # 单次快照：抓当前屏幕状态
  *   node capture-dom-fixture.mjs --watch             # 巡游模式：挂着脚本，你在 app 里点一圈，
  *                                                    #   每个新状态（路由/菜单/明暗…）自动抓一份，
  *                                                    #   Ctrl+C 结束并写盘
- *   node capture-dom-fixture.mjs --port 9341         # 指定端口
+ *   node capture-dom-fixture.mjs --port 9335         # 指定端口
  *   node capture-dom-fixture.mjs --out fixture.json  # 指定输出文件
  *   node capture-dom-fixture.mjs --wait 45           # 等待 Codex 就绪的秒数（默认 30）
  *
  * 前提：Codex 需带 --remote-debugging-port 启动（Dream Skin 启动器默认如此；
- *       mac 默认端口 9341，Windows 默认 9335，被占用时会自动偏移，本脚本会扫描）。
+ *       Windows 默认端口 9335，被占用时会自动偏移，本脚本会扫描）。
  *
  * 隐私边界（脚本对页面只读，不写入任何内容）：
  *   - 不采集任何文本内容（仅记录「该节点是否含直接文本」的布尔值）
@@ -343,12 +342,10 @@ async function fetchJson(port, pathname, timeoutMs = 900) {
   }
 }
 
-/** 读取双端 Dream Skin 状态文件里记录的实际端口（端口被占用时会偏移）。 */
+/** 读取 Dream Skin 状态文件里记录的实际端口（端口被占用时会偏移）。 */
 async function stateFilePorts() {
   const files = [];
-  if (process.platform === "darwin") {
-    files.push(path.join(os.homedir(), "Library/Application Support/CodexDreamSkinStudio/state.json"));
-  } else if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
     const root = path.join(process.env.LOCALAPPDATA, "CodexDreamSkin");
     files.push(path.join(root, "state.json"));
     try {
@@ -378,7 +375,6 @@ async function candidatePorts(options) {
   const envPort = Number(process.env.CODEX_DREAM_SKIN_PORT);
   if (Number.isInteger(envPort) && envPort >= 1024) list.push(envPort);
   list.push(...(await stateFilePorts()));
-  for (let offset = 0; offset < 5; offset += 1) list.push(9341 + offset);
   for (let offset = 0; offset < 5; offset += 1) list.push(9335 + offset);
   list.push(9222);
   return [...new Set(list)];
@@ -682,9 +678,8 @@ async function main() {
   if (!found) {
     console.error(
       "未发现可用的 CDP 端口。请先用 Dream Skin 启动器启动 Codex：\n" +
-      "  macOS   : ~/.codex/codex-dream-skin-studio/scripts/start-dream-skin-macos.sh（或仓库 macos/scripts/ 下同名脚本）\n" +
       "  Windows : powershell -File .\\windows\\scripts\\start-dream-skin.ps1\n" +
-      "或手动: <Codex 可执行文件> --remote-debugging-address=127.0.0.1 --remote-debugging-port=9341\n" +
+      "或手动: <Codex 可执行文件> --remote-debugging-address=127.0.0.1 --remote-debugging-port=9335\n" +
       "然后重跑本脚本（可用 --port 指定端口，--wait 延长等待）。",
     );
     process.exit(2);

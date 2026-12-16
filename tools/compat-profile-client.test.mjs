@@ -1,7 +1,6 @@
 // Tests for the shared remote compat-profile client (dreamskin-compat-profile/1).
 //
-// Everything runs against a 127.0.0.1 node:http mock (the same technique as
-// macos/tests/bounded-community-http.test.mjs); the fixed-origin rule is
+// Everything runs against a 127.0.0.1 node:http mock. The fixed-origin rule is
 // exercised through fetchCompatProfile's `allowedOrigin` override so no test
 // ever leaves loopback. Key pairs are generated per run — the repository must
 // never carry a real signing key.
@@ -260,6 +259,14 @@ test("expired profiles and high minClient versions are dropped", async () => {
   });
 });
 
+test("an absent override keeps the Windows selector contract intact", async () => {
+  const keys = [...LOCAL_CONTRACT];
+  await withServer(jsonHandler("Not Found", { status: 404 }), async (origin) => {
+    assert.equal(await fetchCompatProfile(fetchOptions(origin)), null);
+  });
+  assert.deepEqual([...LOCAL_CONTRACT], keys);
+});
+
 test("transport rejections: wrong origin, redirects, non-text content types", async () => {
   const reasons = [];
   const wrongOrigin = await fetchCompatProfile({
@@ -377,9 +384,5 @@ test("exported endpoint constants and per-platform cache paths", () => {
     "C:\\Users\\t\\AppData\\Local\\CodexSkinStudio\\compat-profile.json",
   );
   assert.equal(compatProfileCachePath("win32", {}), null);
-  assert.equal(
-    compatProfileCachePath("darwin", { HOME: "/Users/t" }),
-    "/Users/t/Library/Application Support/CodexDreamSkin/compat-profile.json",
-  );
   assert.equal(compatProfileCachePath("linux", {}), null);
 });

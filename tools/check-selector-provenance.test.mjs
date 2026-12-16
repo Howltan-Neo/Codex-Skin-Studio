@@ -14,7 +14,7 @@ const BASE = {
     codexVersions: [
       {
         version: "26.727.40816",
-        platform: "macos",
+        platform: "windows",
         evidence: "maintainer: live app:// renderer",
       },
     ],
@@ -82,7 +82,7 @@ test("a brand new contract only has to satisfy the shape rules", () => {
 test("a base predating the provenance rules is compared, not validated", () => {
   const legacyBase = {
     schema: BASE.schema,
-    verifiedAgainst: { date: "2026-07-31", codexVersionMac: "26.727.40816" },
+    verifiedAgainst: { date: "2026-07-31", codexVersionWindows: "26.727.40816" },
     selectors: clone(BASE.selectors),
   };
   const head = clone(BASE);

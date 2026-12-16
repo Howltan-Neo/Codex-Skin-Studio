@@ -2,8 +2,8 @@
 Thanks for contributing! Please complete this template.
 感谢贡献！请填完本模板后再提交。
 
-Docs: README.md · macos/README.md · windows/SKILL.md · docs/platforms.md
-Security: loopback CDP only — do not patch official .app / asar / WindowsApps; do not rewrite API keys.
+Docs: README.md · windows/SKILL.md
+Security: loopback CDP only — do not patch the official app, app.asar or WindowsApps; do not rewrite API keys.
 安全：仅本机 CDP；勿改官方安装包；勿静默改写 API。
 -->
 
@@ -24,9 +24,7 @@ Security: loopback CDP only — do not patch official .app / asar / WindowsApps;
 
 ## Platform / 平台
 
-- [ ] macOS
 - [ ] Windows
-- [ ] Both / 双平台
 - [ ] Docs / repo only / 仅文档或仓库元数据
 
 ## Self-check / 自测
@@ -38,13 +36,6 @@ Check what you actually ran. Skip items that do not apply and say so under Notes
 
 - [ ] Links and wording reviewed / 已检查链接与表述
 
-### macOS (when code under `macos/` changes)
-
-- [ ] `macos/tests/run-tests.sh` passed / 已通过
-- [ ] Doctor (optional): `macos/scripts/doctor-macos.sh`
-- [ ] Live verify (if inject/CSS/start path): `verify-dream-skin-macos.sh` or Desktop **Verify**
-- [ ] Restore / re-apply smoke (if install/restore/start changed) / 若改了安装恢复启动则做过恢复再应用
-
 ### Windows (when code under `windows/` changes)
 
 - [ ] Relevant `install` / `start` / `verify` / `restore` scripts exercised / 已按改动跑过对应脚本
@@ -52,7 +43,7 @@ Check what you actually ran. Skip items that do not apply and say so under Notes
 
 ### User-facing / 用户可见变更
 
-- [ ] Updated `macos/CHANGELOG.md` (and `macos/VERSION` if release-worthy) / 已更新 changelog（发版时再 bump VERSION）
+- [ ] Updated `windows/CHANGELOG.md` / 已更新 changelog（发版时再 bump VERSION）
 - [ ] N/A — no user-facing change / 无用户可见变更
 
 ## Security / 安全

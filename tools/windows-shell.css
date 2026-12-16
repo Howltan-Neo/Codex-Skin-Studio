@@ -7,8 +7,7 @@ html[data-dream-skin="active"] #application-menu-content[role="menu"][data-side=
 }
 
 /* Windows 26.930 application-menu chrome already overlays the painted main.
-   The macOS titlebar extension instead paints at y=0, doubling the Windows
-   menu scrim and ending mid-header. Keep only the existing native surfaces.
+   Avoid a duplicate menu scrim ending mid-header; keep the native surfaces.
    Verified on Gothic Void Crusade; no theme colors/alpha or controls changed. */
 html[data-dream-skin="active"][data-dream-ui="full"][data-codex-os="win32"][data-codex-window-chrome="application-menu"]
   [data-app-shell-titlebar="true"][data-app-shell-application-menu-bar="true"]::after {

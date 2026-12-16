@@ -1012,8 +1012,7 @@ function Get-DreamSkinNodeRuntime {
   # metadata limits and the injector must not be redirectable: anyone able to
   # write HKCU\Environment (no admin needed) could otherwise point every
   # validator at their own node.exe and bypass all of them at once. So there is
-  # no environment-variable override -- macOS pins the same way, see
-  # require_signed_node_runtime in macos/scripts/common-macos.sh.
+  # no environment-variable override.
   #
   # The installed engine must use its own Node.js. The repository and the
   # portable manager retain the signature-checked PATH fallback.

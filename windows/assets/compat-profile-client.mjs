@@ -1,13 +1,10 @@
 // Shared client for the signed remote compat profile (dreamskin-compat-profile/1).
 //
-// tools/sync-runtime-assets.mjs stages this file verbatim into both platform
-// asset trees (macos/assets, windows/assets) and both platform injectors import
-// it from there, so the fetch/verify/merge logic exists exactly once. Keep this
-// module pure and stdlib-only: it runs on the ChatGPT-bundled Node runtime,
-// whose version we do not control, so no fetch()/AbortController and no APIs
-// newer than what the injectors already require.
+// tools/sync-runtime-assets.mjs stages this file into the Windows asset tree;
+// the injector imports it there. Keep this module dependency-free so the
+// packaged Node runtime can load it without installing additional modules.
 //
-// Contract: docs/compat-profile-design.md. Everything here is fail-closed —
+// Contract: compat/README.md. Everything here is fail-closed —
 // any rejection drops the WHOLE profile; nothing is partially applied and the
 // caller keeps the built-in selector contract from assets/selectors.json.
 
@@ -15,7 +12,6 @@ import { createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "nod
 import fs from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
-import os from "node:os";
 import path from "node:path";
 
 export const COMPAT_PROFILE_SCHEMA = "dreamskin-compat-profile/1";
@@ -31,7 +27,7 @@ export const COMPAT_PROFILE_USER_AGENT = "CodexDreamSkin-CompatProfile/1";
 // Trusted ed25519 public keys (base64 DER SPKI). A profile is accepted when ANY
 // listed key verifies it, so key rotation ships a client with both old and new
 // keys while previously signed profiles stay valid. Rotation runbook:
-// docs/compat-profile-runbook.md (append the new key, ship, retire the old one
+// compat/README.md (append the new key, ship, retire the old one
 // in a later release).
 export const COMPAT_PROFILE_PUBLIC_KEYS = [
   "MCowBQYDK2VwAyEAGMTdXzS1zKlphJw+v5aNUBRR05lw40LdTkwIwacrcRg=",
@@ -209,12 +205,6 @@ export function compatProfileCachePath(platform = process.platform, env = proces
       ? env.LOCALAPPDATA : null;
     return localAppData
       ? path.win32.join(localAppData, "CodexSkinStudio", "compat-profile.json") : null;
-  }
-  if (platform === "darwin") {
-    const home = env && typeof env.HOME === "string" && env.HOME ? env.HOME : os.homedir();
-    return path.posix.join(
-      home, "Library", "Application Support", "CodexDreamSkin", "compat-profile.json",
-    );
   }
   return null;
 }

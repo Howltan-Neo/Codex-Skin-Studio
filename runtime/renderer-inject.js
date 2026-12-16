@@ -1,4 +1,4 @@
-// Canonical cross-platform renderer. Run tools/sync-runtime-assets.mjs after editing.
+// Windows renderer source. Run tools/sync-runtime-assets.mjs after editing.
 ((cssText, artDataUrl, themeConfig) => {
   const SELECTOR_CONTRACT = __DREAM_SKIN_SELECTORS_JSON__;
   // Remote compat-profile selector overrides (dreamskin-compat-profile/1).
@@ -595,7 +595,7 @@
   const applyTheme = (root, shell) => {
     const declaredColors = THEME.colors && typeof THEME.colors === "object" ? THEME.colors : {};
     const legacyPalette = THEME.palette && typeof THEME.palette === "object" ? THEME.palette : {};
-    // macOS themes use the full `colors` contract; older Windows themes used
+    // Some themes use the full `colors` contract; older Windows themes used
     // `palette.accent`. Accept both while keeping one renderer source.
     const colors = Object.keys(declaredColors).length ? declaredColors : legacyPalette;
     const hasExplicitKeyList = Array.isArray(THEME.explicitColorKeys);
@@ -2336,8 +2336,7 @@
       state: overlay ? "overlay" : baseState,
       baseState,
       overlay,
-      // Settings replaces (or partially replaces) the app shell on macOS and
-      // can retain a shell on Windows.  It is therefore always an L0 scope;
+      // Settings may replace or retain the app shell. It is always an L0 scope;
       // never treat the absence of the home/thread L1 anchors as a failure.
       level: baseState === "settings" || missingL1.length ? "L0" : "L1",
       missingL1,

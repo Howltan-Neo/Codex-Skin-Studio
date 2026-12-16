@@ -103,7 +103,7 @@ function parseArguments(argv) {
   for (const key of ["source", "stage", "platform", "client-version"]) {
     if (!values[key]) fail(`Missing --${key}`);
   }
-  if (!new Set(["macos", "windows"]).has(values.platform)) {
+  if (values.platform !== "windows") {
     fail(`Unsupported platform: ${values.platform}`);
   }
   return values;
@@ -360,6 +360,7 @@ function validateManifest(value, platform, clientVersion) {
   const platforms = assertStringSet(manifest.platforms, "manifest.platforms", {
     min: 1,
     max: 2,
+    // Legacy packages may declare a second target. Windows is still required below.
     allowed: new Set(["macos", "windows"]),
   });
   if (!platforms.has(platform)) fail(`Theme package does not support ${platform}`);

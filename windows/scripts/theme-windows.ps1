@@ -1244,7 +1244,7 @@ function Initialize-DreamSkinThemeStore {
   }
   Assert-DreamSkinNoReparseComponents -Path $presetTheme
   Copy-DreamSkinPresetIfChanged -Source (Join-Path $assetRoot 'theme.json') -Destination $presetTheme
-  # Bundled Gothic Void Crusade (same pack as macOS presets/).
+  # Bundled Gothic Void Crusade.
   $gothicSource = Join-Path $SkillRoot 'presets\preset-gothic-void-crusade'
   $gothicDirectory = Join-Path $paths.Saved 'preset-gothic-void-crusade'
   $gothicTheme = Join-Path $gothicDirectory 'theme.json'
@@ -3580,7 +3580,7 @@ function Show-DreamSkinOperationUi {
   }
 }
 
-# Mirror macOS pause: mark paused, show in-app loading, then strip the live skin over CDP.
+# Mark paused, show in-app loading, then strip the live skin over CDP.
 # Writing only the pause file leaves CSS in the renderer until the watcher polls.
 function Invoke-DreamSkinLiveRemove {
   param(

@@ -394,7 +394,7 @@ test("home composer must fit completely inside the viewport", async () => {
 
 // Regression for #256. The previous version of this test asserted that a
 // -32000 "no window with given target found" reply must fail verification, and
-// went further than macOS by demanding the same for -32601. Codex 26.721.x
+// also demanded the same for -32601. Codex 26.721.x
 // (Chrome/150) answers -32000 for the app's real, focused, on-screen window --
 // confirmed live over CDP: the error is byte-identical before and after
 // actually activating the window, while documentVisibility correctly flips

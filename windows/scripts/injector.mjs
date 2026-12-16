@@ -60,7 +60,7 @@ const SKIN_VERSION = "2.3.4";
 // statement rather than an inline `export const`.
 export { SKIN_VERSION };
 // --- Remote compat profile (dreamskin-compat-profile/1) ----------------------
-// Mirror of the macOS wiring: the signed profile fetch runs asynchronously and
+// The signed profile fetch runs asynchronously and
 // never blocks skinning; until it lands — and whenever it fails closed — the
 // built-in contract from assets/selectors.json serves every session. A
 // verified result only replaces selector strings of keys already present in
@@ -120,7 +120,7 @@ let posterTransport = process.env.CODEX_DREAM_SKIN_POSTER === "1";
 export function setPosterTransport(enabled) {
   posterTransport = enabled === true;
 }
-// Shared with macOS: in-renderer progress for pause/apply so both platforms feel the same.
+// In-renderer progress for pause and apply.
 const OPERATION_UI_CSS = `
   :host {
     all: initial;
@@ -830,7 +830,7 @@ export async function loadTheme(themeDir, preferenceOptions = {}) {
   const legacyColors = raw.colors && typeof raw.colors === "object" && !Array.isArray(raw.colors)
     ? raw.colors : {};
   if (palette.accent === undefined && legacyColors.accent !== undefined) {
-    // macOS Theme v1 packs name this field `colors`; Windows renders the same value as `palette`.
+    // Theme v1 packs may name this field `colors`; normalize it to `palette`.
     palette.accent = legacyColors.accent;
   } else if (typeof palette.accent === "string" && typeof legacyColors.accent === "string"
     && palette.accent.trim() !== legacyColors.accent.trim()) {
@@ -1175,7 +1175,7 @@ function unavailableNativeWindow(error) {
   // this build never resolves a window for our target, so -32000 is exactly as
   // uninformative here as -32601 elsewhere. Treat both the same way and lean on
   // documentVisible, which stays a hard requirement in windowPass below, as the
-  // real visibility signal. Matches macOS classifyNativeWindowError. See #256.
+  // real visibility signal. See #256.
   const windowNotFound = cdpCode === -32000
     || /\(-32000\)\s*$/.test(message)
     || /^browser window not found$/i.test(withoutCode)
@@ -1866,8 +1866,7 @@ export async function verifySession(
     // both as unsupported; in that case fall back to the renderer's own
     // visibility evidence instead of failing every install. documentPass and
     // viewportPass below stay hard requirements, so a genuinely hidden or
-    // collapsed window still fails closed. Mirrors the macOS
-    // assessRendererVerification fallbackWindowPass. See #256.
+    // collapsed window still fails closed. See #256.
     const fallbackWindowPass = result.nativeWindow?.unsupported === true;
     const windowPass = nativeWindowPass || fallbackWindowPass;
     const expectedThemeId = ${JSON.stringify(expectedThemeId)};

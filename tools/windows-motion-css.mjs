@@ -1,7 +1,7 @@
 // In Windows reduced-motion sessions a nonzero transition duration on every
 // element still creates Blink transition work during inherited style changes.
 // Disable transitions completely in this existing accessibility rule. Keep
-// animation timing (and its completion events), normal motion and macOS intact.
+// animation timing (and its completion events), normal motion intact.
 export function adaptWindowsReducedMotionCss(source) {
   const rule = /(@layer dreamskin-accessibility\s*\{\s*@media \(prefers-reduced-motion: reduce\)\s*\{[^{}]*\{[^{}]*)transition-duration: \.01ms !important;/g;
   let count = 0;

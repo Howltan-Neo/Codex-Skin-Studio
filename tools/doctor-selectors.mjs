@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -154,9 +153,7 @@ async function fetchJson(port, pathname, timeoutMs = 900) {
 
 async function stateFilePorts() {
   const files = [];
-  if (process.platform === "darwin") {
-    files.push(path.join(os.homedir(), "Library/Application Support/CodexDreamSkinStudio/state.json"));
-  } else if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
     files.push(path.join(process.env.LOCALAPPDATA, "CodexDreamSkin", "state.json"));
   }
   const ports = [];
@@ -178,7 +175,6 @@ async function candidatePorts(options) {
   const envPort = Number(process.env.CODEX_DREAM_SKIN_PORT);
   if (Number.isInteger(envPort) && envPort >= 1024 && envPort <= 65535) ports.push(envPort);
   ports.push(...await stateFilePorts());
-  for (let offset = 0; offset < 5; offset += 1) ports.push(9341 + offset);
   for (let offset = 0; offset < 5; offset += 1) ports.push(9335 + offset);
   ports.push(9222);
   return [...new Set(ports)];
