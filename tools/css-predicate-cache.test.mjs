@@ -65,7 +65,7 @@ test("malformed or nested predicates fail compilation", () => {
 });
 
 test("current expanded platform CSS is supported and executable has predicates are fully replaced", async () => {
-  const css = await fs.readFile(new URL("../macos/assets/dream-skin.css", import.meta.url), "utf8");
+  const css = await fs.readFile(new URL("../windows/assets/dream-skin.css", import.meta.url), "utf8");
   const manifest = cssPredicateManifest(css);
   assert.ok(manifest.length > 0);
   let optimized = css;

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
@@ -193,6 +193,9 @@ foreach ($requiredBuilderContract in @(
   'Get-FileHash -LiteralPath $archivePath -Algorithm SHA256',
   'Copy-ZipEntry -Archive $zip -EntryName "$($manifest.nodeEntry)"',
   'Copy-ZipEntry -Archive $zip -EntryName "$($manifest.licenseEntry)"',
+  "Join-Path `$repositoryRoot 'LICENSE'",
+  "Join-Path `$windowsRoot 'NOTICE.md'",
+  "Join-Path `$windowsRoot 'presets'",
   '$publicPresetImageSha256',
   '$publicPresetThemeSha256',
   '$innoChineseLanguageSha256',

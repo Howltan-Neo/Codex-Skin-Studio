@@ -302,21 +302,21 @@ try {
   assert.notEqual(escapedReference.code, 0);
   assert.match(escapedReference.stderr, /remain inside|relative path/i);
 
-  const macPaletteDirectory = path.join(temporary, "mac-palette");
-  await fs.mkdir(macPaletteDirectory);
-  await fs.copyFile(videoPath, path.join(macPaletteDirectory, "loop.mp4"));
-  await fs.writeFile(path.join(macPaletteDirectory, "theme.json"), JSON.stringify({
+  const legacyColorsDirectory = path.join(temporary, "legacy-colors");
+  await fs.mkdir(legacyColorsDirectory);
+  await fs.copyFile(videoPath, path.join(legacyColorsDirectory, "loop.mp4"));
+  await fs.writeFile(path.join(legacyColorsDirectory, "theme.json"), JSON.stringify({
     schemaVersion: 1,
-    id: "mac-palette-fixture",
+    id: "legacy-colors-fixture",
     image: "loop.mp4",
     colors: { accent: "#c93d4c" },
     media: { type: "video" },
   }));
-  const macPaletteChecked = await runInjector(macPaletteDirectory);
-  assert.equal(macPaletteChecked.code, 0, macPaletteChecked.stderr);
-  const macPaletteSummary = JSON.parse(macPaletteChecked.stdout);
-  assert.deepEqual(macPaletteSummary.palette, { accent: "#c93d4c" },
-    "Windows must map the macOS colors.accent field to its palette contract.");
+  const legacyColorsChecked = await runInjector(legacyColorsDirectory);
+  assert.equal(legacyColorsChecked.code, 0, legacyColorsChecked.stderr);
+  const legacyColorsSummary = JSON.parse(legacyColorsChecked.stdout);
+  assert.deepEqual(legacyColorsSummary.palette, { accent: "#c93d4c" },
+    "Windows must map the legacy colors.accent field to its palette contract.");
 
   const expressions = [];
   const session = {

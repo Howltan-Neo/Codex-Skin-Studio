@@ -13,9 +13,7 @@
 
 | 参考界面 | Studio 中采用的做法 |
 | --- | --- |
-| [macOS 壁纸设置](https://support.apple.com/guide/mac-help/choose-your-desktop-picture-mchlp3013/mac) | 把完整壁纸库作为默认入口，当前壁纸和轮播设置一眼能找到。 |
 | [iPhone 壁纸图库](https://support.apple.com/guide/iphone/change-the-wallpaper-iph3d267104/ios) | 预览从壁纸选择延续到构图和应用。 |
-| [macOS 照片图库](https://support.apple.com/guide/photos/browse-your-photo-library-pht53854a251/mac) | 图片是浏览主角，按窗口宽度安排缩略图。 |
 | [Lightroom 图库](https://helpx.adobe.com/lightroom/desktop/organize-photos/organize-photos.html) | 同一区域切换缩略图与列表，并保留当前项目。 |
 | [Lightroom 编辑](https://helpx.adobe.com/lightroom/desktop/edit-photos/edit-photos.html) | 将构图与画面滤镜分组，滑块旁显示具体数值。 |
 | [Figma 右侧属性区](https://help.figma.com/hc/en-us/articles/360039832014-Design-prototype-and-explore-layer-properties-in-the-right-sidebar) | 在固定位置切换右侧设置分类，与选中内容共享上下文。 |

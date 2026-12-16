@@ -1,7 +1,5 @@
-**/.DS_Store
 *.log
 *.tmp
-.DS_Store
 .idea/
 .vscode/
 README.preview.html
@@ -12,7 +10,7 @@ windows/app/**/bin/
 windows/app/**/obj/
 windows/dist/
 # Keep the large captured DOM/screenshot fixtures local, but version the
-# canonical renderer sources that generate both platform assets.
+# canonical renderer sources that generate Windows assets.
 runtime/*
 !runtime/
 !runtime/dream-skin.css

@@ -1,10 +1,10 @@
 # Codex Skin Studio · Screenshot gallery
 
-[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe) · [⬇ Mac DMG](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt)
+[Project home](../../README.en.md) · [中文](README.md) · [⬇ Windows EXE](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/CodexSkinStudio-Setup-v2.3.4.exe) · [SHA-256](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.4/SHA256SUMS.txt)
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install), the [Mac menu bar guide](../../macos/README.md#english) or the [2.3.4 release notes](../releases/v2.3.4-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install) or the [2.3.4 release notes](../releases/v2.3.4-en.md).
 
 [Live scenes](#workspace-230) · [Per-wallpaper settings](#looks) · [Reply tables](#tables) · [In Codex](#windows) · [Library](#library) · [Framing](#frame) · [Playlists](#order) · [Workspace](#workspace) · [Glass](#regions) · [Appearance](#appearance) · [Startup](#restart)
 

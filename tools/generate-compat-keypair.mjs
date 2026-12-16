@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Maintainer-side key generation for the remote compat profile
-// (schema dreamskin-compat-profile/1, see docs/compat-profile-design.md).
+// (schema dreamskin-compat-profile/1, see compat/README.md).
 //
 // Generates the ed25519 keypair used to sign selector profiles:
 //   compat-profile-private.pem  — PKCS8 PEM, NEVER committed, never printed

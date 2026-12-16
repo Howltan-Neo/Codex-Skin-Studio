@@ -627,7 +627,7 @@ html[data-dream-skin="active"][data-dream-ui="full"][data-dream-shell="light"]
   text-shadow: none;
 }
 
-/* Windows keeps this native bar outside main; macOS simply has no match. */
+/* The native bar sits outside main. */
 html[data-dream-skin="active"][data-dream-ui="full"][data-dream-shell="dark"]
   :is([class~="group/application-menu-top-bar"], [class*="_ApplicationMenuTopBar_"]) {
   color: var(--ds-text) !important;

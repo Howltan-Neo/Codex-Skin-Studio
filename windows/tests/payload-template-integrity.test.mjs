@@ -178,7 +178,7 @@ test("an ordinary theme name is unaffected by the fix", async () => {
   );
 });
 
-test("Windows payload uses the same compiled Safe CSS cascade as macOS", async () => {
+test("Windows payload uses the compiled Safe CSS cascade", async () => {
   const themeDir = await fs.mkdtemp(path.join(os.tmpdir(), "dream-skin-safe-css-payload-"));
   try {
     await fs.copyFile(

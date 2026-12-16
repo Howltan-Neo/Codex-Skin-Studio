@@ -10,7 +10,7 @@ import { adaptWindowsReducedMotionCss } from "./windows-motion-css.mjs";
 
 const toolsRoot = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(toolsRoot, "..");
-const windowsOnly = process.argv.slice(2).includes("--windows-only");
+// --windows-only remains accepted for existing callers; Windows is the sole target.
 const checkOnly = process.argv.slice(2).includes("--check");
 const unknown = process.argv.slice(2).filter((arg) => arg !== "--check" && arg !== "--windows-only" && arg !== "--print-shared-css");
 if (unknown.length) throw new Error(`Unknown argument: ${unknown[0]}`);
@@ -85,8 +85,8 @@ function compileSafeCssFileValidator(source) {
   return source.replace(canonicalImport, 'from "../assets/safe-css-validator.mjs"');
 }
 
-// Both injectors enforce the 16384px / 50MP decode limits through this parser,
-// so the two platform copies must not drift. Windows additionally needs a tiny
+// The injector enforces the 16384px / 50MP decode limits through this parser.
+// The theme store also needs a tiny
 // CLI so theme-windows.ps1 can shell out to it; that entry point is appended
 // here instead of being maintained as a second hand-edited copy of the parser.
 const WINDOWS_IMAGE_METADATA_CLI = `
@@ -159,36 +159,25 @@ const sourceImageMetadata = await fs.readFile(
 const outputs = [
   {
     content: await fs.readFile(path.join(projectRoot, "runtime", "theme-preferences.mjs"), "utf8"),
-    paths: ["macos/assets/theme-preferences.mjs", "windows/assets/theme-preferences.mjs"],
+    paths: ["windows/assets/theme-preferences.mjs"],
   },
   {
     // The injector runs from a packaged platform tree, so stage the same
     // contract beside the renderer assets while keeping tools/selectors.json
     // as the only editable source.
     content: selectorSource,
-    paths: ["macos/assets/selectors.json", "windows/assets/selectors.json"],
+    paths: ["windows/assets/selectors.json"],
   },
   {
-    // Shared remote compat-profile client (fetch + fail-closed verification +
-    // override merge). Staged verbatim so both platform injectors import one
-    // implementation instead of drifting copies; tools/ stays the only source.
+    // Remote compat-profile client: fetch, fail-closed verification and override merge.
     content: sourceCompatProfileClient,
     paths: [
-      "macos/assets/compat-profile-client.mjs",
       "windows/assets/compat-profile-client.mjs",
     ],
   },
   {
-    content: expandedCss,
-    paths: ["macos/assets/dream-skin.css"],
-  },
-  {
     content: windowsCss,
     paths: ["windows/assets/dream-skin.css"],
-  },
-  {
-    content: compileRuntime(sourceRuntime, expandedCss),
-    paths: ["macos/assets/renderer-inject.js"],
   },
   {
     content: compileRuntime(sourceRuntime, windowsCss),
@@ -197,34 +186,26 @@ const outputs = [
   {
     content: sourceThemePackageValidator,
     paths: [
-      "macos/assets/theme-package-validator.mjs",
       "windows/assets/theme-package-validator.mjs",
     ],
   },
   {
     content: sourceSafeCssValidator,
     paths: [
-      "macos/assets/safe-css-validator.mjs",
       "windows/assets/safe-css-validator.mjs",
     ],
   },
   {
     content: sourceSafeCssPolicy,
     paths: [
-      "macos/assets/safe-css-policy.json",
       "windows/assets/safe-css-policy.json",
     ],
   },
   {
     content: compileSafeCssFileValidator(sourceSafeCssFileValidator),
     paths: [
-      "macos/scripts/validate-safe-css-file.mjs",
       "windows/scripts/validate-safe-css-file.mjs",
     ],
-  },
-  {
-    content: sourceImageMetadata,
-    paths: ["macos/scripts/image-metadata.mjs"],
   },
   {
     content: compileWindowsImageMetadata(sourceImageMetadata),
@@ -237,7 +218,6 @@ if (printSharedCss) process.stdout.write(Buffer.from(expandedCss).toString("base
 let mismatches = 0;
 for (const output of printSharedCss ? [] : outputs) {
   for (const relativePath of output.paths) {
-    if (windowsOnly && !relativePath.startsWith("windows/")) continue;
     const outputPath = path.join(projectRoot, relativePath);
     if (checkOnly) {
       const current = await fs.readFile(outputPath, "utf8").catch(() => null);

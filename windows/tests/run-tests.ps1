@@ -1294,7 +1294,7 @@ try {
   $releaseFixturePresetDirectory = Join-Path $releaseFixturePresets 'preset-gothic-void-crusade'
   $releaseFixtureState = Join-Path $temporaryRoot 'release-theme-state'
   $repositoryRoot = Split-Path -Parent $Root
-  $publicPresetRoot = Join-Path $repositoryRoot 'macos\presets\preset-gothic-void-crusade'
+  $publicPresetRoot = Join-Path $repositoryRoot 'windows\presets\preset-gothic-void-crusade'
   New-Item -ItemType Directory -Path $releaseFixtureAssets, $releaseFixtureScripts, $releaseFixturePresetDirectory -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $Root 'VERSION') -Destination $releaseFixtureRoot -Force
   foreach ($releaseAsset in @(
@@ -1749,7 +1749,7 @@ try {
     -not $traySource.Contains("Set-DreamSkinPaused -Paused `$true") -or
     -not $traySource.Contains("Set-DreamSkinPaused -Paused `$false") -or
     -not $traySource.Contains('[System.Windows.Forms.Application]::Exit()')) {
-    throw 'Tray pause/resume no longer mirrors macOS live-remove and re-apply semantics.'
+    throw 'Tray pause/resume no longer preserves live-remove and re-apply semantics.'
   }
   $themeWindowsSource = Read-DreamSkinUtf8File -Path (Join-Path $Root 'scripts\theme-windows.ps1')
   foreach ($requiredLiveRemoveToken in @(
@@ -1880,7 +1880,7 @@ try {
   if (-not $startSource.Contains('Invoke-DreamSkinCodexWindowActivation -Codex $codex') -or
     -not $startSource.Contains("'--once'") -or
     -not $startSource.Contains("'--timeout-ms', '15000'")) {
-    throw 'Start no longer mirrors macOS by activating Codex and force-injecting once after an initial visible-verification miss.'
+    throw 'Start no longer activates Codex and force-injects once after an initial visible-verification miss.'
   }
   if (-not (Get-Command Invoke-DreamSkinCodexWindowActivation -CommandType Function -ErrorAction SilentlyContinue)) {
     throw 'The Windows Codex activation helper is missing from common-windows.ps1.'

@@ -12,4 +12,4 @@ Studio 支持浅色、深色和跟随系统。点击顶栏版本号可查看更�
 
 [安装与使用](../docs/install-windows.md) · [高清图册](../docs/showcase/README.md) · [源码构建](../README.md#从源码构建) · [2.3.4 更新日志](../docs/releases/v2.3.4.md)
 
-[⬇ Mac 版 · CodexDreamSkin-v2.0.4.dmg](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.4/CodexDreamSkin-v2.0.4.dmg) · [Mac 菜单栏指南](../macos/README.md) · [返回项目首页](../README.md)
+[返回项目首页](../README.md)

@@ -4,18 +4,14 @@ Codex Dream Skin Studio is an **unofficial** customization project and is **not 
 
 ## Software license
 
-The MIT License in `LICENSE` applies to the **software source code** in this repository (scripts, CSS, injectors, docs that describe the software, and the abstract demo asset generated for this repo).
+The MIT License in the repository root (`LICENSE.txt` in the installation folder) applies to the **software source code** in this repository (scripts, CSS, injectors, and documentation).
 
 It does **not** grant rights to:
 
 - OpenAI or Codex trademarks, product names, logos, or trade dress
-- Official Codex / ChatGPT application binaries, `.app` bundles, or `app.asar`
+- Official Codex / ChatGPT application binaries or `app.asar`
 - Any user-supplied images or third-party artwork you drop into a theme
 - Character likenesses, franchise art, or celebrity imagery
-
-## Demo artwork
-
-`assets/portal-hero.png` is original abstract geometric art generated for this open-source repository (no characters). Replace it with your own image before shipping a branded theme to customers.
 
 ## Gothic Void Crusade
 
@@ -23,7 +19,7 @@ It does **not** grant rights to:
 by [seansong-ideogram](https://github.com/seansong-ideogram) through pull request
 [#134](https://github.com/Fei-Away/Codex-Dream-Skin/pull/134) for inclusion in
 this MIT-licensed project. It is the redistributable default artwork included in
-the public macOS and Windows installers. Its name and artwork do not imply
+the public Windows installer. Its name and artwork do not imply
 OpenAI/Codex affiliation or endorsement.
 
 ## Excluded reference material
@@ -32,9 +28,6 @@ Private portrait presets and historic user screenshots are excluded from this in
 
 ## Runtime
 
-- The macOS package does not redistribute Node.js. It validates and uses the
-  Node.js executable already signed and bundled inside the user's official
-  Codex desktop application.
 - The Windows Setup.exe redistributes only `node.exe` and `LICENSE` from the
   pinned official Node.js v22.23.1 win-x64 archive after verifying its published
   SHA-256. Node.js is distributed under its own license; that license is kept

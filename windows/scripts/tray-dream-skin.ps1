@@ -339,7 +339,7 @@ try {
     $null = Add-DreamSkinTrayItem -Items $menu.Items -Text (Get-DreamSkinTrayText -Key 'Apply') -Action {
       Start-DreamSkinVerifiedTrayApply
     }
-    # Match macOS menubar: pause = mark + live remove; resume lets the serialized
+    # Pause marks the state and removes the live skin; resume lets the serialized
     # start path clear pause only after its safety checks and any restart consent.
     if ($paused) {
       $null = Add-DreamSkinTrayItem -Items $menu.Items -Text (Get-DreamSkinTrayText -Key 'Resume') -Action {
@@ -347,7 +347,7 @@ try {
       }
     } else {
       $null = Add-DreamSkinTrayItem -Items $menu.Items -Text (Get-DreamSkinTrayText -Key 'Pause') -Action {
-        # Match macOS pause: marker + live remove with in-window loading / result.
+        # Pause sets the marker and removes the live skin with in-window feedback.
         $pauseNoSessionMessage = Get-DreamSkinTrayText -Key 'PauseNoSession'
         $pauseSucceededMessage = Get-DreamSkinTrayText -Key 'PauseSucceeded'
         $pauseFailedMessage = Get-DreamSkinTrayText -Key 'PauseFailed'
