@@ -9,10 +9,10 @@
 
 <a id="downloads"></a>
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe"><strong>↓ 下载 Windows 安装包 · v2.3.5 EXE</strong></a><br>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.6/CodexSkinStudio-Setup-v2.3.6.exe"><strong>↓ 下载 Windows 安装包 · v2.3.6 EXE</strong></a><br>
   <sub>需要 Microsoft Store 版 Codex · 中文界面 · <a href="LICENSE">MIT</a></sub></p>
 
-<p align="center"><a href="docs/install-windows.md">安装指南</a> · <a href="#让-agent-帮你安装">Agent 安装</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/SHA256SUMS.txt" title="SHA-256">校验值</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="docs/install-windows.md">安装指南</a> · <a href="#让-agent-帮你安装">Agent 安装</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.6/SHA256SUMS.txt" title="SHA-256">校验值</a> · <a href="README.en.md">English</a></p>
 
 <p align="center"><a href="docs/showcase/codex-ocean.png"><img src="docs/showcase/codex-ocean.png" alt="蓝海壁纸下的 Codex 新聊天窗口，海平线在标题下方，深蓝色玻璃输入框浮在海面上"></a></p>
 
@@ -21,9 +21,9 @@
 Studio 能直接读取 Wallpaper Engine（壁纸引擎）已下载的动态壁纸和播单，无需逐张导出。你可以在 Codex 里播放兼容的视频和实时场景，调整取景让主体避开侧栏和输入框。每张壁纸的配色、取景和玻璃设置都会单独保存。
 
 <p align="center"><a href="#workspace-230">实时场景</a> · <a href="#looks">壁纸设置</a> · <a href="#wallpaper-engine">迁移</a> · <a href="#playback">播单</a> · <a href="#adjust-glass">玻璃</a><br>
-  <a href="#install">快速上手</a> · <a href="docs/showcase/README.md">图册</a> · <a href="docs/releases/v2.3.5.md">更新</a> · <a href="#从源码构建">源码构建</a> · <a href="#赞赏支持">赞赏</a></p>
+  <a href="#install">快速上手</a> · <a href="docs/showcase/README.md">图册</a> · <a href="docs/releases/v2.3.6.md">更新</a> · <a href="#从源码构建">源码构建</a> · <a href="#赞赏支持">赞赏</a></p>
 
-**2.3.5 更新**　点击输入框左下角的 **＋**，菜单一打开就有玻璃衬底，分组标题和选项说明在复杂壁纸上也能看清。[查看加号菜单实拍](docs/showcase/README.md#composer-235)
+**2.3.6 更新**　Dot 问答卡在作答前后都有玻璃衬底，选项更清楚。回复中的文件变更卡和铺满整行的输出左右留白一致。
 
 <a id="workspace-230"></a>
 
@@ -165,11 +165,11 @@ Studio 能直接读取 Wallpaper Engine（壁纸引擎）已下载的动态壁�
 
 ## ⚡ 安装与更新
 
-**从旧版升级**　1.9.5 至 2.3.4 安装版可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
+**从旧版升级**　1.9.5 至 2.3.5 安装版可以直接点 Studio 顶栏的版本号，检查后选择 **一键更新**。更早的版本请在原目录运行新版安装程序。
 
 <a id="三步换一张壁纸"></a>
 
-1. 下载 [CodexSkinStudio-Setup-v2.3.5.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/SHA256SUMS.txt) 核对文件。
+1. 下载 [CodexSkinStudio-Setup-v2.3.6.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.6/CodexSkinStudio-Setup-v2.3.6.exe)，按向导选择安装位置。可用同版 [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.6/SHA256SUMS.txt) 核对文件。
 2. 双击桌面 **Codex Skin Studio**，点 **启动 Codex**。若已打开普通 Codex，请先完成任务并保存草稿，再选 **重启并应用**。让[「尝试回到当前会话」](docs/showcase/restart.png)保持开启，链接留空，Studio 会尝试打开原来的本地会话。正在执行的任务不会自动续跑。
 3. 打开 **WE 壁纸**，选中已下载的壁纸，点 **应用到 Codex**。没有 Wallpaper Engine 也能用。点 **添加壁纸** 导入本地图片、视频，或在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。要恢复官方外观，用左下角 **更多设置** 或系统托盘。
 
@@ -249,7 +249,7 @@ Codex Skin Studio 持续维护中，采用 [MIT 许可证](LICENSE)。共享渲�
 <a id="activity"></a>
 <h2 align="center">📊 项目统计</h2>
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;color=21675C" alt="历次发布附件累计下载次数"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe"><img alt="Windows installer downloads for v2.3.5" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.3.5/CodexSkinStudio-Setup-v2.3.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=v2.3.5%20EXE&amp;color=21675C"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a></p>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;color=21675C" alt="历次发布附件累计下载次数"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.6/CodexSkinStudio-Setup-v2.3.6.exe"><img alt="Windows installer downloads for v2.3.6" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.3.6/CodexSkinStudio-Setup-v2.3.6.exe?displayAssetName=false&amp;style=flat-square&amp;label=v2.3.6%20EXE&amp;color=21675C"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a></p>
 
 <p align="center"><sub>累计下载统计所有版本的发布附件，包含校验文件和重复下载。EXE 仅统计本版安装包。Stars 表示给仓库点星的人数。</sub></p>
 
@@ -260,7 +260,7 @@ Codex Skin Studio 持续维护中，采用 [MIT 许可证](LICENSE)。共享渲�
   </picture>
 </a></p>
 
-<p align="center"><a href="https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">Star 增长曲线</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases">全部版本</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.5">当前发布页</a></p>
+<p align="center"><a href="https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">Star 增长曲线</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases">全部版本</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.6">当前发布页</a></p>
 
 <a id="contributors"></a>
 <h2 align="center">👥 贡献者</h2>
