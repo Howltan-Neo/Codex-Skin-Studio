@@ -43,6 +43,14 @@ internal sealed partial class DreamSkinService : IDisposable
     _runner = new PowerShellRunner(runtime);
   }
 
+  private static void CheckStartupPrerequisites(ProcessResult result)
+  {
+    if (result.StandardError.Contains("STUDIO_CODEX_PACKAGE_INVALID", StringComparison.Ordinal))
+      throw new SkinConnectionException("无法确认 Microsoft Store 版 Codex 的主入口。请先在商店确认已安装并完成更新，再重新应用皮肤。");
+    if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
+      throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
+  }
+
   public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null, bool openWindow = false)
   {
     // Both the title-bar action and applying an item come through here.
@@ -67,14 +75,15 @@ internal sealed partial class DreamSkinService : IDisposable
       timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds);
     if (result.ExitCode != 0)
     {
+      CheckStartupPrerequisites(result);
       if (candidate is not null)
         throw new SkinConnectionException("未能确认当前窗口的连接。窗口已保留，请稍后再点「重新连接」。");
+      if (result.StandardError.Contains("A regular ChatGPT session is already running", StringComparison.Ordinal))
+        throw new SkinConnectionException("普通 ChatGPT 已在运行。请保存草稿后在 Studio 点「重启并应用」。若窗口已收进托盘，请先从托盘打开它。");
       if (result.StandardError.Contains("Codex must be closed by the user", StringComparison.Ordinal))
         throw new SkinConnectionException(openWindow
           ? "无法确认现有窗口的启动方式，已保留原窗口。请检查其他配置或调试窗口。"
           : "当前窗口还没有加载皮肤。点击 Studio 顶部的蓝色按钮，即可打开带皮肤的 Codex。");
-      if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
-        throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
     }
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
@@ -110,9 +119,8 @@ internal sealed partial class DreamSkinService : IDisposable
       timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds);
     if (result.ExitCode != 0)
     {
+      CheckStartupPrerequisites(result);
       var stillOpen = await Task.Run(() => CodexClientViewport.SingleWindow() == expected, token);
-      if (result.StandardError.Contains("SOURCE_CODE_ERROR", StringComparison.Ordinal))
-        throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
       if (!stillOpen && await Task.Run(() => CodexClientViewport.SingleWindow() is { } current &&
           BindingFor(current) == WindowBinding.Recoverable, token))
         throw new SkinConnectionException("Codex 已打开，皮肤还未连接。点击上方「重新连接」即可保留当前会话。");

@@ -205,7 +205,24 @@ test("normal L1 renderer requires and records the exact target window binding", 
   ]);
 });
 
-test("visible settings is the only L0 structure exception", async () => {
+test("compact windows require an active native page, closed sidebar and matching visible controls", async () => {
+  for (const omit of ["none", "frame", "toggle", "input", "composer", "pane", "extra"]) {
+    const shell = makeElement(), composer = makeElement();
+    const row = { closest: sel => omit !== "frame" && sel.includes('data-app-shell-sidebar-open="false"') ? {} : null };
+    const page = { closest: () => row, querySelector: () => omit === "toggle" ? null : makeElement() };
+    shell.closest = sel => sel === '[data-app-shell-active-page="true"]' ? page : null;
+    const pane = makeElement();
+    shell.contains = node => node === pane || (node === composer && omit !== "composer");
+    shell.querySelector = () => makeElement({ rect: makeRect(100, 40, 0, -3165) });
+    composer.closest = selector => selector === "[data-app-shell-main-pane]" && omit !== "pane" ? pane : null;
+    composer.querySelector = () => omit === "input" ? null : makeElement();
+    const { result } = await verify({ dom: makeDomFixture({ shell, composer, sidebar: null, viewportWidth: 771,
+      scope: { level: "L0", baseState: "thread", missingL1: omit === "extra" ? ["left-panel", "other"] : ["left-panel"] } }) });
+    assert.equal(result.pass, omit === "none", omit);
+  }
+});
+
+test("generic L0 structure still requires a visible settings or shell anchor", async () => {
   const settings = await verify({
     dom: makeDomFixture({
       scope: { level: "L0", baseState: "settings" },

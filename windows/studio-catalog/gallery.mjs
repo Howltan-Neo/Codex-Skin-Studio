@@ -65,6 +65,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     throw new Error('Expected an absolute Steam library path');
   }
   const catalog = await createCatalog(args.length ? { steamRoots: [args[1]], autoDiscover: false } : {});
-  const [items, playlists] = await Promise.all([buildGallery(catalog), catalog.playlists()]);
-  console.log(JSON.stringify({ items, playlists }));
+  const [items, snapshot] = await Promise.all([buildGallery(catalog), catalog.playlistSnapshot()]);
+  const { playlists, status, unresolvedCount } = snapshot;
+  console.log(JSON.stringify({ items, playlists, playlistSnapshot: { status, unresolvedCount } }));
 }

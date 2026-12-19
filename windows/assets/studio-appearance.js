@@ -241,14 +241,55 @@
         min-height: 2.6em; padding: .42em .8em; border-radius: .66em;
         background: var(--field); transition: background-color .13s, color .13s, scale .13s var(--curve);
       }
-      .surface:not(.settings) .item {
-        width: 100%; min-height: 2.85em; text-align: start; justify-content: start;
-        gap: .86em; padding-inline: .9em; background: transparent;
+      .surface:not(.settings) {
+        width: 16.75em; padding: .38em; border-radius: 1em; font-weight: 400;
+        box-shadow: inset 0 1px 0 #ffffff12, 0 .18em .42em #060c1810, 0 .85em 2.5em #060c1826;
       }
-      .surface:not(.settings) .item svg { color: var(--muted); }
+      :host([data-studio-workspace-glass=on]) .surface[data-wallpaper]:not(.settings) {
+        background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%),
+          color-mix(in srgb, var(--lift) 87%, transparent);
+        backdrop-filter: blur(18px) saturate(1.22);
+        border-color: color-mix(in srgb, var(--ink) 13%, transparent);
+      }
+      @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+        :host([data-studio-workspace-glass=on]) .surface[data-wallpaper]:not(.settings) {
+          background: var(--paper); backdrop-filter: none;
+        }
+      }
+      .surface:not(.settings) .item {
+        display: flex; width: 100%; min-height: max(28px, 2.52em); justify-content: start;
+        text-align: start; gap: .68em; padding: .32em .76em; border-radius: .64em; background: transparent;
+      }
+      .surface:not(.settings) .item > svg {
+        width: 1.3em; height: 1.3em; margin-inline: .25em;
+        color: color-mix(in srgb, var(--ink) 45%, var(--muted));
+      }
+      .surface:not(.settings) .item:is([data-nav],[data-icon=studio]) { min-height: 2.72em; }
+      .surface:not(.settings) .item:is([data-nav],[data-icon=studio]) > svg {
+        width: 1.8em; height: 1.8em; margin: 0; padding: .25em; border-radius: .55em;
+        background: var(--wash); color: var(--accent);
+      }
+      .surface:not(.settings) .separator { margin: .3em .76em; }
       .surface:not(.settings) .item[data-nav]::after {
-        content: ""; width: .55em; height: .55em; border: solid var(--muted); border-width: 1.5px 1.5px 0 0;
-        rotate: 45deg; margin-inline-start: auto;
+        content: ""; flex: none; width: .48em; height: .48em; border: solid var(--muted);
+        border-width: 1.4px 1.4px 0 0; rotate: 45deg; margin-inline: auto .24em;
+      }
+      .surface:not(.settings) .item[data-icon=studio]::after {
+        content: ""; flex: none; width: .96em; height: .96em; margin-inline-start: auto;
+        background: var(--muted);
+        clip-path: polygon(22% 13%, 87% 13%, 87% 78%, 76% 78%, 76% 32%, 20% 88%, 12% 80%, 68% 24%, 22% 24%);
+      }
+      .surface:not(.settings) .item[data-icon=focus]::after {
+        content: ""; flex: none; margin-inline-start: auto; width: 2em; height: 1.14em; border-radius: 2em;
+        background: radial-gradient(circle, white 66%, transparent 72%) .15em center / .84em .84em no-repeat,
+          color-mix(in srgb, var(--muted) 55%, transparent);
+        box-shadow: inset 0 0 0 1px var(--line); transition: background-position .16s var(--curve), background-color .14s;
+      }
+      .surface:not(.settings) .item[data-icon=focus][aria-pressed=true]::after {
+        background-position: calc(100% - .15em) center; background-color: var(--tone);
+      }
+      .surface:not(.settings) .item:not(:disabled):is(:hover,:focus-visible) {
+        color: var(--ink); background: var(--wash); outline-offset: -2px;
       }
       .surface .item:not(:disabled):is(:hover,:focus-visible), .surface:not(.settings) .item:hover svg {
         background-color: var(--wash); color: var(--accent);
@@ -588,7 +629,7 @@
       .studio-rotation .studio-list-tools > select[aria-label="播放列表"] { min-width: min(10em, 100%); flex: 1; }
       .studio-rotation form.studio-list-tools { margin-block-start: .65em; }
       .studio-rotation .studio-management { padding: .62em 0 0; border-top: 1px solid var(--line); margin-top: .66em; }
-      .studio-rotation .studio-management select { flex: none; }
+      .studio-management output { flex: 1 0 100%; font-size: .9em; color: inherit; }
       .studio-rotation .studio-management .item { color: var(--muted); background: transparent; }
       .studio-rotation form > select { flex: 1 1 7em; }
       .studio-gallery {
@@ -772,7 +813,6 @@
         .studio-current strong { font-size: 1em; }
         .studio-current small { margin-top: .15em; }
         .studio-tabs .item { gap: .28em; }
-        .studio-rotation .studio-management select { flex: 1 0 8em; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) > select { grid-column: 1 / -1; }
         .studio-rotation form > button[type=submit] { flex: 1 1 auto; }
@@ -924,7 +964,7 @@
       play: "M7 4.5 19 12 7 19.5Z",
       next: "M18.5 5v14M5.5 5.5 15 12l-9.5 6.5Z",
       focus: "M9 3H5a2 2 0 0 0-2 2v4m12-6h4a2 2 0 0 1 2 2v4M9 21H5a2 2 0 0 1-2-2v-4m12 6h4a2 2 0 0 0 2-2v-4m-5-3a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
-      reset: "M3 5v5h5M3 10a9 9 0 1 1 1.5 7",
+      reset: "M3.5 4.5v5h5M3.7 9.1a8.6 8.6 0 1 1 .9 7.2",
       back: "m10 5-7 7 7 7M3 12h18",
       close: "M6 6l12 12M18 6 6 18",
       clear: "M3 6h18M9 6V3h6v3M5.5 6l1 13q.1 2 2.1 2h6.8q2 0 2.1-2l1-13M10 10v7m4-7v7",
@@ -1034,7 +1074,7 @@
     let coverTail = Promise.resolve();
     let deferredError = "";
     const persistentActions = new Set(["favorite","auto","favorite-auto","playlist-playback","favorite-playback",
-      "save","import","select","sort","widget"]);
+      "save","sync-lists","select","sort","widget"]);
     function reportDeferredError(error) {
       deferredError = error?.message || "部分修改未保存，请刷新工作区重试。";
       if (!menu.hidden) {
@@ -1758,6 +1798,25 @@
       ]) {
         if (dockHost.style.getPropertyValue(name) !== value) dockHost.style.setProperty(name, value);
       }
+      // A chat share action can sit in a separate, larger capsule. Balance
+      // the hit target between its two neighbours without moving either one.
+      // Measure the unshifted host so repeated layout passes never accumulate.
+      const group = toolbarToggle.closest('[data-app-shell-header-slot="end"], [data-app-shell-header-toolbar]');
+      const share = group?.querySelector("button[data-chat-share-button]");
+      let offset = 0;
+      if (share) {
+        const left = share.getBoundingClientRect();
+        const slot = dockHost.getBoundingClientRect();
+        const center = rect => rect.left + rect.width / 2;
+        const delta = (center(left) + center(buttonBox)) / 2 - center(slot);
+        if (left.width && slot.width && left.right <= slot.left && slot.right <= buttonBox.left &&
+            Math.abs(left.top + left.height / 2 - buttonBox.top - buttonBox.height / 2) < 2 &&
+            Math.abs(delta) <= slot.width / 3) {
+          offset = Math.max(left.right - slot.left, Math.min(buttonBox.left - slot.right, delta));
+        }
+      }
+      const shift = localPixels(dockHost, offset);
+      if (dockTrigger.style.left !== shift) dockTrigger.style.left = shift;
     };
     const getRightDock = () => {
       if (!topLayer || !document.querySelector) return null;
@@ -1773,12 +1832,62 @@
       return null;
     };
 
+    // The native menu often precedes the toolbar. Cached pages can also swap
+    // titlebars without replacing the menu. Watch header content and only the
+    // direct shell edges above it, never the streaming conversation subtree.
+    let dockFrame = null;
+    const scheduleDock = () => {
+      if (destroyed || dockFrame !== null || document.hidden) return;
+      dockFrame = ownerWindow.requestAnimationFrame(() => {
+        dockFrame = null;
+        if (!destroyed && host.isConnected) refreshDock();
+      });
+    };
+    const dockChanges = topLayer && document.defaultView?.MutationObserver
+      ? new document.defaultView.MutationObserver(records => {
+        // Skip animated status icons, hover classes and title text updates.
+        if (records.some(change => change.type === "childList"
+          ? [...change.addedNodes, ...change.removedNodes].some(node => node.nodeType === 1 &&
+            (node === dockHost || node === toolbarToggle || node.contains(toolbarToggle) ||
+              node.matches(dockParts) || node.querySelector(dockParts)))
+          : change.attributeName === "data-app-shell-active-page" ||
+            change.attributeName === "data-app-shell-workspace-layout-toggle" ||
+            change.target.contains(toolbarToggle) || change.target.querySelector("button[data-app-shell-workspace-layout-toggle]"))) {
+          scheduleDock();
+        }
+      }) : null;
+    const dockParts = "[data-app-shell-titlebar], [data-app-shell-active-page], [data-app-shell-page-surface], " +
+      "[data-app-shell-workspace-row], [data-app-shell-workspace-layout-toggle], [data-chat-share-button]";
+    function watchDock() {
+      if (!dockChanges) return;
+      const frame = anchor.closest('[data-app-shell-frame]') ?? document.body;
+      const edges = new Set([frame, ...frame.querySelectorAll(
+        '[data-app-shell-workspace-row], [data-app-shell-active-page], [data-app-shell-active-page] > [data-app-shell-page-surface]')]);
+      for (const bar of frame.querySelectorAll('[data-app-shell-titlebar="true"]')) {
+        dockChanges.observe(bar, { childList: true, subtree: true, attributes: true,
+          attributeFilter: ["data-app-shell-workspace-layout-toggle", "inert", "aria-hidden", "hidden", "style", "class"] });
+        for (let edge = bar.parentElement; edge && edge !== frame; edge = edge.parentElement) edges.add(edge);
+      }
+      for (const edge of edges) dockChanges.observe(edge, { childList: true, attributes: true,
+        attributeFilter: ["data-app-shell-active-page", "inert", "aria-hidden", "hidden"] });
+    }
+
     function refreshDock() {
+      // Ignore our own button insertion and sizing writes.
+      dockChanges?.disconnect();
       const found = getRightDock();
       dockRow = found?.row ?? null;
-      const nextToggle = topLayer && document.querySelectorAll ? [...document.querySelectorAll(
-        '[data-app-shell-titlebar="true"] [data-app-shell-header-slot="end"] button[data-app-shell-workspace-layout-toggle]'
-      )].find(control => control.getBoundingClientRect().width > 0) ?? null : null;
+      // Recent clients keep an empty end slot and put the action group inside
+      // the header toolbar. Anchor to the native toggle in either titlebar.
+      const toggles = topLayer && document.querySelectorAll ? [...document.querySelectorAll(
+        '[data-app-shell-titlebar="true"] button[data-app-shell-workspace-layout-toggle]'
+      )].filter(control => {
+        const box = control.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && !control.closest('[inert], [aria-hidden="true"], [data-app-shell-active-page="false"]') &&
+          document.defaultView.getComputedStyle(control).visibility === "visible";
+      }) : [];
+      const nextToggle = toggles.find(control => control.getAttribute("data-app-shell-workspace-layout-toggle") === "main")
+        ?? toggles[0] ?? null;
       if (nextToggle !== toolbarToggle) {
         if (toolbarToggle) observer?.unobserve(toolbarToggle);
         toolbarToggle = nextToggle;
@@ -1795,7 +1904,7 @@
         }
       }
       const nextAnchor = toolbarToggle ?? found?.strip ?? null;
-      if (nextAnchor !== dockAnchor || (nextAnchor && !dockHost?.isConnected)) {
+      if (nextAnchor !== dockAnchor || (nextAnchor && (!dockHost?.isConnected || dockHost.nextElementSibling !== nextAnchor))) {
         dismissToolbarHint?.();
         dismissToolbarHint = null;
         positionToolbarHint = null;
@@ -1823,7 +1932,7 @@
               button:active svg { scale: .83; transition-duration: .06s; }
             }
             :host([data-studio-toolbar]) { position: relative; margin-inline-end: 0; }
-            :host([data-studio-toolbar]) button { display: grid; place-items: center;
+            :host([data-studio-toolbar]) button { position: relative; display: grid; place-items: center;
               width: var(--studio-toolbar-size, 1.75rem); height: var(--studio-toolbar-size, 1.75rem);
               padding: 0; border-radius: var(--studio-toolbar-radius, 9999px);
               color: var(--color-text, currentColor); background: transparent; border-color: transparent; }
@@ -1935,6 +2044,7 @@
       }
       if (!dockTarget && dockMode && !floatingWorkspace) setView("closed");
       dockTrigger?.setAttribute("aria-pressed", String(dockMode && !panel.hidden));
+      watchDock();
     }
 
     function panelLayout(docked) {
@@ -2099,6 +2209,10 @@
         const id = snapshot.current?.id;
         if (!snapshot.items?.some(item => item.id === id)) return;
         stopLocating();
+        if (!(favoritesOnly && marked.has(id)) && selectedMembers() && !selectedMembers().includes(id)) {
+          feedback.textContent = "当前壁纸不在此列表中，请切换到「全部」后定位。";
+          return;
+        }
         if (!favoritesOnly || !marked.has(id)) setTab("library");
         showingProperties = false;
         clearTimeout(locateTimer);
@@ -2354,8 +2468,19 @@
       rotation.appendChild(management);
       const newList = button(management, "新建", () => startEdit(null), "plus");
       const edit = button(management, "编辑", () => startEdit(snapshot.lists?.find(list => list.id === lists.value)), "edit");
-      const imports = choose(management, "导入 WE 播放列表", [["", "导入 WE 播放列表"]]);
-      imports.addEventListener("change", () => { if (imports.value) void operation("import", { id: imports.value }); });
+      const syncLists = button(management, "同步全部 WE 列表", async () => {
+        syncLists.disabled = true;
+        syncStatus.hidden = false;
+        syncStatus.textContent = "正在读取 Wallpaper Engine…";
+        try {
+          const ok = await operation("sync-lists");
+          if (!closed) syncStatus.textContent = ok ? snapshot.syncMessage || "已同步" : workspaceError || "同步未完成";
+        } finally { syncLists.disabled = false; }
+      }, "refresh");
+      syncLists.title = "按 Wallpaper Engine 最新列表更新，移除失效的导入副本。保留本地列表和收藏。";
+      const syncStatus = element("output");
+      syncStatus.hidden = true;
+      management.append(syncStatus);
       const rendering = group(play, "实时渲染", [performanceMode, fps], "scene");
       performanceMode.control.setAttribute("aria-describedby", performanceHint.id);
       fps.control.setAttribute("aria-describedby", performanceHint.id);
@@ -3015,7 +3140,7 @@
           if (!searchText.has(item)) searchText.set(item, item.title.toLocaleLowerCase());
           return searchText.get(item).includes(filter);
         });
-        const located = locatedId && (!favoritesOnly || marked.has(locatedId)) && !editing && locatedId === snapshot.current?.id
+        const located = locatedId && (!members || members.has(locatedId)) && (!favoritesOnly || marked.has(locatedId)) && !editing && locatedId === snapshot.current?.id
           ? snapshot.items?.find(item => item.id === locatedId) : null;
         if (located && !matched.some(item => item.id === located.id)) matched.push(located);
         selectedIndex = matched.findIndex(item => item.canApply && item.id === previousId);
@@ -3050,7 +3175,6 @@
         const choice = queued.get("select")?.fields.id ?? snapshot.selected;
         syncOptions(lists, snapshot.lists, choice);
         syncOptions(galleryList, snapshot.lists, choice);
-        syncOptions(imports, snapshot.imported, "");
         allWallpapers.hidden = !choice;
         auto.checked = queued.get("auto")?.fields.enabled ?? Boolean(snapshot.rotating);
         autoText.data = snapshot.favoriteRotating ? "切换到列表轮播" : "自动轮播";
@@ -3423,7 +3547,7 @@
       }
       if (topLayer) surface.style.width = surface.style.height = "";
       surface.style.maxWidth = local(Math.max(0, width - inset * 2));
-      surface.style.top = topLayer ? local(anchorBox.bottom) : "";
+      surface.style.top = topLayer ? local(anchorBox.bottom + (surface === menu ? 4 : 0)) : "";
       const below = Math.max(0, bottomEdge - surface.getBoundingClientRect().top - inset);
       const above = Math.max(0, anchorBox.top - topEdge - inset * 2);
       const useAbove = surface.scrollHeight * (surface.currentCSSZoom || 1) > below && above > below;
@@ -3557,6 +3681,7 @@
       decorate(pauseButton, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause");
       pauseButton.disabled = busy || !actions.includes(pauseAction);
       decorate(focusButton, state.focused ? "退出专注模式" : "开启专注模式", "focus");
+      focusButton.setAttribute("aria-pressed", String(Boolean(state.focused)));
       focusButton.disabled = busy || !actions.includes(focusAction);
       restoreButton.disabled = busy || !actions.includes("restore");
       for (const [item, kind, stored, fallback] of [
@@ -3663,6 +3788,7 @@
     }
     root.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
+    if (dockChanges) document.addEventListener("visibilitychange", scheduleDock);
     document.defaultView?.addEventListener("resize", scheduleSurfacePosition);
     viewport?.addEventListener("resize", scheduleSurfacePosition);
     viewport?.addEventListener("scroll", scheduleSurfacePosition);
@@ -3697,10 +3823,13 @@
         livePreviews.clear();
         dockWorkspace?.destroy();
         document.removeEventListener("pointerdown", onPointerDown);
+        if (dockChanges) document.removeEventListener("visibilitychange", scheduleDock);
         document.defaultView?.removeEventListener("resize", scheduleSurfacePosition);
         viewport?.removeEventListener("resize", scheduleSurfacePosition);
         viewport?.removeEventListener("scroll", scheduleSurfacePosition);
         if (positionFrame !== null) ownerWindow?.cancelAnimationFrame(positionFrame);
+        if (dockFrame !== null) ownerWindow?.cancelAnimationFrame(dockFrame);
+        dockChanges?.disconnect();
         observer?.disconnect();
         zoomObserver?.disconnect();
         artObserver?.disconnect();

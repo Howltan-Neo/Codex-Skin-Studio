@@ -72,6 +72,9 @@ internal sealed partial class MainForm : Form
   private readonly ActionButton _inspectPlaylist = new(ActionGlyph.Playlist);
   private readonly Label _libraryPathLabel = new();
   private readonly ToolStripMenuItem _autoStartItem = new("开机启动管理器");
+  private readonly ToolStripMenuItem _loginCodexItem = new("开机打开带皮肤的 Codex");
+  private readonly bool _windowsLogin;
+  private bool _loginHandled;
   private readonly WallpaperPreview _preview = new();
   private readonly StudioStage _previewSlot = new();
   private readonly Label _previewHeading = new();
@@ -113,8 +116,9 @@ internal sealed partial class MainForm : Form
   private bool _disposed;
   private bool _pauseRequested;
 
-  public MainForm(DreamSkinService service, SettingsStore settingsStore, bool minimized)
+  public MainForm(DreamSkinService service, SettingsStore settingsStore, bool minimized, bool windowsLogin = false)
   {
+    _windowsLogin = windowsLogin;
     _service = service;
     _settingsStore = settingsStore;
     _settings = settingsStore.Load();
@@ -245,7 +249,8 @@ internal sealed partial class MainForm : Form
     if (_disposed || _shown) return;
     _shown = true;
     _workspace ??= new WallpaperWorkspace(_service, _rotation,
-      SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager, OpenManagedCodex, CanExitForUninstall, TryExitForUninstall);
+      SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(), _lifetime.Token, ShowManager,
+      OpenManagedCodex, HandleWindowsLogin, CanExitForUninstall, TryExitForUninstall);
     _rotation.ListsChanged += RefreshStatus;
     UpdatePreviewPlayback();
     RefreshStatus();
@@ -253,6 +258,26 @@ internal sealed partial class MainForm : Form
     SyncUsage();
     StartReleaseChecks();
     _rotation.Restart();
+    if (_windowsLogin) BeginInvoke((Action)HandleWindowsLogin);
+  }
+
+  private async void HandleWindowsLogin()
+  {
+    if (_disposed || _loginHandled || !_settings.OpenCodexAtLogin) return;
+    _loginHandled = true;
+    var token = _lifetime.Token;
+    try
+    {
+      // Login can race an existing tray instance or a manual launch.
+      // Never open Studio's window, request a restart or override a live session.
+      while (_busy && !_disposed) await Task.Delay(250, token);
+      if (_disposed || !_settings.OpenCodexAtLogin) return;
+      var status = await Task.Run(() => _service.GetStatus(), token);
+      if (_disposed || _busy || !_settings.OpenCodexAtLogin || status.SkinActive) return;
+      await StartFromStudioAsync(allowClose: false);
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    catch (Exception error) { if (!_disposed) ShowError(error); }
   }
 
   private void OnSystemPreferenceChanged(object? sender, EventArgs args)
@@ -468,22 +493,27 @@ internal sealed partial class MainForm : Form
     _favoritesButton.AccessibleName = "查看收藏的壁纸";
     _favoritesButton.Click += (_, _) => ShowWallpaperEngine(favorites: true);
 
-    _autoStartItem.Click += (_, _) =>
+    void ToggleLogin(bool codex)
     {
       try
       {
-        var enabled = !_autoStartItem.Checked;
-        AutoStartManager.SetEnabled(enabled);
-        _autoStartItem.Checked = enabled;
-        _settings.StartWithWindows = enabled;
-        _settingsStore.Save(_settings);
-        ShowMessage(enabled ? "已开启开机启动。" : "已关闭开机启动。", false);
+        if (!AutoStartManager.TryReadEnabled(out var enabled))
+          throw new InvalidOperationException("无法读取 Windows 启动项。请稍后重试。");
+        var current = LoginOptions.Read(_settings, enabled);
+        var next = codex ? current with { Codex = !current.Codex } : current with { Tray = !current.Tray };
+        LoginOptions.Apply(_settings, enabled, next, AutoStartManager.SetEnabled, _settingsStore.Save);
+        _autoStartItem.Checked = next.Tray;
+        _loginCodexItem.Checked = next.Codex;
+        ShowMessage(next.Codex ? "登录 Windows 后将自动打开带皮肤的 Codex。" :
+          next.Tray ? "登录后仅在托盘启动管理器。" : "已关闭开机启动。", false);
       }
       catch (Exception exception)
       {
         ShowError(exception);
       }
-    };
+    }
+    _autoStartItem.Click += (_, _) => ToggleLogin(false);
+    _loginCodexItem.Click += (_, _) => ToggleLogin(true);
     var preview = BuildPreviewPanel();
     var library = BuildLibraryPanel();
     var center = new StudioSurface { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(7) };
@@ -558,22 +588,26 @@ internal sealed partial class MainForm : Form
     };
     var libraryOptions = new ActionButton(ActionGlyph.MoreSettings);
     ConfigureButton(libraryOptions, "更多设置", false);
-    _managementMenu.Items.Add("更换壁纸库", null, async (_, _) => await ChooseLibraryAsync());
-    _managementMenu.Items.Add("打开壁纸库文件夹", null, async (_, _) => await OpenLibraryFolderAsync());
+    _managementMenu.Items.Add("更换壁纸库", null, async (_, _) => await ChooseLibraryAsync()).Tag = ActionGlyph.ChangeLibrary;
+    _managementMenu.Items.Add("打开壁纸库文件夹", null, async (_, _) => await OpenLibraryFolderAsync()).Tag = ActionGlyph.OpenFolder;
     _managementMenu.Opening += (_, _) =>
     {
       _autoStartItem.Enabled = AutoStartManager.TryReadEnabled(out var enabled);
-      _autoStartItem.Checked = enabled;
+      var options = LoginOptions.Read(_settings, enabled);
+      _autoStartItem.Checked = options.Tray;
+      _loginCodexItem.Enabled = _autoStartItem.Enabled;
+      _loginCodexItem.Checked = options.Codex;
+      _loginCodexItem.ToolTipText = "登录 Windows 后自动打开 Codex 并应用当前壁纸，Studio 留在托盘。";
       _autoStartItem.Text = _autoStartItem.Enabled ? "开机启动管理器" : "开机启动管理器不可用";
       _autoStartItem.ToolTipText = _autoStartItem.Enabled ? string.Empty : "Windows 限制了对启动项的读取。可以照常打开并使用 Studio。";
     };
     _managementMenu.Items.Add(_autoStartItem);
-    _managementMenu.Items.Add("检查 Studio 更新", null, (_, _) => ShowReleaseWindow());
+    _managementMenu.Items.Add(_loginCodexItem);
+    _managementMenu.Items.Add("检查 Studio 更新", null, (_, _) => ShowReleaseWindow()).Tag = ActionGlyph.Refresh;
     _managementMenu.Items.Add(new ToolStripSeparator());
     _managementMenu.Items.Add(_restoreItem);
-    _managementMenu.Items[0].Tag = ActionGlyph.ChangeLibrary;
-    _managementMenu.Items[1].Tag = ActionGlyph.OpenFolder;
-    _managementMenu.Items[3].Tag = ActionGlyph.Refresh;
+    _autoStartItem.Tag = ActionGlyph.Window;
+    _loginCodexItem.Tag = ActionGlyph.Power;
     _restoreItem.Tag = ActionGlyph.Reset;
     _restoreItem.Click += async (_, _) => await RestoreAsync();
     libraryOptions.AccessibleRole = AccessibleRole.ButtonDropDown;
@@ -1534,6 +1568,9 @@ internal sealed partial class MainForm : Form
       {
         case WallpaperKind.Video:
           _preview.ShowVideo(item.Path);
+          var localPoster = _libraryGrid.Poster(WallpaperRotation.MediaIdentity(item.Path));
+          if (localPoster is not null) _swatches.Sample(localPoster, token);
+          else _ = SampleVideoPosterAsync(item.Path, token);
           break;
         case WallpaperKind.Scene:
           if (!_preview.DeferImage(() => RestoreScenePreview(item, token)))
@@ -2006,9 +2043,9 @@ internal sealed partial class MainForm : Form
         token.ThrowIfCancellationRequested();
         if (video is null) { _preview.ShowStatus("视频文件不可用，请刷新壁纸库"); return; }
         _preview.ShowVideo(video, _focusPreview || _editingCrop ? null : proxy);
-        if (poster is not null) _swatches.Sample(poster, token);
-        else if (!_previewSuspended && item.PreviewPath is not null && !string.Equals(item.PreviewPath, video, StringComparison.OrdinalIgnoreCase))
-          _ = SampleGalleryPosterAsync(item, token);
+        if (poster is not null && !string.Equals(Path.GetExtension(item.PreviewPath), ".gif", StringComparison.OrdinalIgnoreCase))
+          _swatches.Sample(poster, token);
+        else _ = SampleGalleryPosterAsync(item, video, token);
       }
       else if (item.ScenePath is not null)
       {
@@ -2035,14 +2072,39 @@ internal sealed partial class MainForm : Form
     }
   }
 
-  private async Task SampleGalleryPosterAsync(WallpaperEngineGalleryItem item, CancellationToken token)
+  private async Task SampleGalleryPosterAsync(WallpaperEngineGalleryItem item, string video, CancellationToken token)
   {
     try
     {
-      var poster = await Task.Run(() => DecodeGalleryPreview(item, null, 128), token);
+      var poster = await Task.Run(() =>
+      {
+        if (string.Equals(Path.GetExtension(item.PreviewPath), ".gif", StringComparison.OrdinalIgnoreCase) &&
+            WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.PreviewPath, 10 * 1024 * 1024) is { } gif)
+        {
+          using var stream = File.OpenRead(gif);
+          return StudioSwatches.GifSample(stream, token);
+        }
+        return DecodeGalleryPreview(item, null, 128);
+      }, token);
+      if (poster is not null && !token.IsCancellationRequested && !IsDisposed) _swatches.Sample(poster, token);
+      else if (!token.IsCancellationRequested) await SampleVideoPosterAsync(video, token);
+    }
+    catch (Exception) when (!token.IsCancellationRequested) { await SampleVideoPosterAsync(video, token); }
+    catch (Exception) when (token.IsCancellationRequested) { }
+  }
+
+  private async Task SampleVideoPosterAsync(string path, CancellationToken token)
+  {
+    try
+    {
+      var poster = await Task.Run(() =>
+      {
+        using var image = ShellThumbnail.Get(path, 512, 512);
+        return image is Bitmap bitmap ? WallpaperMediaView.DecodeSceneFrame(bitmap) : null;
+      }, token);
       if (poster is not null && !token.IsCancellationRequested && !IsDisposed) _swatches.Sample(poster, token);
     }
-    catch (Exception) { /* An optional poster may be missing or unreadable. */ }
+    catch (Exception) { /* Video thumbnails are optional and may not be available. */ }
   }
 
   private async Task RestoreGalleryImageAsync(WallpaperEngineGalleryItem item, CancellationToken token)
@@ -2339,7 +2401,7 @@ internal sealed partial class MainForm : Form
     (bool Restored, bool Retained) result = default;
     await RunLaunchAsync("正在重开…", "正在打开新窗口并验证皮肤…",
       async () => result = await _service.RestartWithSkinAsync(target, resume, link, _lifetime.Token),
-      () => result.Retained ? "皮肤已就绪，原窗口已保留。"
+      () => result.Retained ? "普通客户端仍在运行。请在原窗口选择「文件 → 退出 ChatGPT」，再回到皮肤窗口点「重试」。"
         : result.Restored ? "已恢复会话并应用皮肤。"
         : link.HasValue ? "已应用皮肤，已请求打开指定会话。"
         : resume ? "已应用皮肤，未确认回到原会话。" : "已重启并应用皮肤。");
@@ -2586,7 +2648,8 @@ internal sealed partial class MainForm : Form
     if (_connectionIssue) RefreshStatus();
     if (!Visible || WindowState == FormWindowState.Minimized)
     {
-      _trayIcon.ShowBalloonTip(3500, DisplayName, "操作未完成。打开管理器查看原因并重试。", ToolTipIcon.Warning);
+      _trayIcon.ShowBalloonTip(5000, DisplayName, exception is SkinConnectionException
+        ? exception.Message : "操作未完成。打开管理器查看原因并重试。", ToolTipIcon.Warning);
     }
   }
 
@@ -2604,6 +2667,8 @@ internal sealed partial class MainForm : Form
     }
 
     AddItem("打开壁纸管理器", ActionGlyph.Window, (_, _) => ShowManager());
+    var openSkinned = AddItem("打开带皮肤的 Codex", ActionGlyph.Power,
+      async (_, _) => await StartFromStudioAsync(allowClose: false));
     var launch = AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await StartFromStudioAsync());
     var restartOptions = AddItem("重启选项…", ActionGlyph.Window, async (_, _) => await StartFromStudioAsync(options: true));
     var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
@@ -2643,6 +2708,8 @@ internal sealed partial class MainForm : Form
       launch.Text = _lastStatus?.LaunchLabel ?? "启动 / 重新应用";
       restartOptions.Visible = _lastStatus?.RestartTarget is not null;
       restartOptions.Enabled = !_busy;
+      openSkinned.Enabled = !_busy;
+      launch.Visible = _lastStatus?.RestartTarget is not null || _lastStatus?.SkinActive == true;
       launch.Enabled = !_busy;
       playback.Text = WallpaperPlaybackLabel(paused);
       playback.Enabled = focus.Enabled = !_busy;
@@ -2660,6 +2727,7 @@ internal sealed partial class MainForm : Form
       ContextMenuStrip = menu,
     };
     tray.DoubleClick += (_, _) => ShowManager();
+    tray.BalloonTipClicked += (_, _) => ShowManager();
     return tray;
   }
 

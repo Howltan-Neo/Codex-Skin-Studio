@@ -80,7 +80,7 @@ const runProcess = promisify(execFile);
 export const studioDefaults = Object.freeze({ paused: false, focused: false });
 
 const workspaceOperations = new Set(["list", "refresh", "status", "covers", "apply", "next", "next-active", "clear",
-  "select", "sort", "widget", "auto", "save", "import", "delete", "favorite", "favorite-auto",
+  "select", "sort", "widget", "auto", "save", "sync-lists", "delete", "favorite", "favorite-auto",
   "favorite-next", "favorite-playback", "playlist-playback", "show"]);
 
 export function requestStudioWorkspace(request) {
@@ -1100,13 +1100,50 @@ export async function restoreStudioSelection(proof) {
       return visible.length === 1 ? { id, row: visible[0] } : false;
     };
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    // Only resume the exact current local thread. A message's Retry or a
+    // branch action is never an acceptable substitute for the lock panel.
+    const finishSelection = async (row, id) => {
+      const same = () => !interrupted && !userBusy() && row.isConnected &&
+        identity(row) === id && row.getAttribute("aria-current") === "page";
+      const frame = document.querySelector("[data-app-shell-frame]");
+      if (!frame) return false;
+      const visible = el => el.getClientRects().length && !el.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]');
+      const editor = () => [...frame.querySelectorAll('[contenteditable="true"],textarea')].some(el =>
+        visible(el) && !el.disabled && !el.readOnly && !el.closest('aside,[role="dialog"]'));
+      const panel = () => [...frame.querySelectorAll("button")].filter(button => {
+        if (!visible(button) || button.disabled || !/^(重试|Retry)$/.test(button.innerText.trim())) return false;
+        let parent = button.parentElement;
+        for (let level = 0; parent && parent !== frame && level < 4; level++, parent = parent.parentElement) {
+          if (parent.closest('aside,article,form,[role="dialog"],[data-message-author-role]')) break;
+          const buttons = [...parent.querySelectorAll("button")].filter(visible);
+          if (buttons.length !== 2 || !buttons.some(b => /^(创建聊天分支|Branch chat|Fork chat)$/i.test(b.innerText.trim()))) continue;
+          const text = parent.innerText.trim();
+          if (text.length < 240 && /^(已在另一个应用中打开|(?:Already )?open in another app)/i.test(text) &&
+              /请先在那边关闭会话|close (?:the |this )?(?:conversation|thread) (?:over )?there/i.test(text)) return true;
+        }
+        return false;
+      });
+      let retried = false;
+      for (let n = 0; n < 16 && same() && frame.isConnected; n++) {
+        if (editor()) return true;
+        if (!retried && [1, 4, 8].includes(n)) {
+          const candidates = panel();
+          if (candidates.length === 1 && same()) {
+            retried = true;
+            candidates[0].click();
+          }
+        }
+        await wait(100);
+      }
+      return false;
+    };
     const deadline = performance.now() + 3000;
     while (!interrupted && !userBusy() && performance.now() < deadline) {
       const found = await findSelection();
       if (found === false || interrupted || userBusy()) return false;
       if (!found) { await wait(180); continue; }
       const { row, id } = found;
-      if (row.isConnected && row.getAttribute("aria-current") === "page") return true;
+      if (row.isConnected && row.getAttribute("aria-current") === "page") return await finishSelection(row, id);
       // Give native session restoration priority. Recheck after hydration,
       // including virtualization, duplicate titles, and intervening input.
       await wait(200);
@@ -1118,7 +1155,7 @@ export async function restoreStudioSelection(proof) {
       for (let n = 0; n < 12 && !interrupted; n++) {
         if (userBusy()) return false;
         if (row.isConnected && row.getAttribute("aria-current") === "page" && identity(row) === id &&
-            await digest(row) === expected && identity(row) === id && !interrupted && !userBusy()) return true;
+            await digest(row) === expected && identity(row) === id && !interrupted && !userBusy()) return await finishSelection(row, id);
         await wait(85);
       }
       return false;

@@ -2690,7 +2690,7 @@ try {
   }
   await evaluate("document.getElementById('root').style.removeProperty('zoom')");
   await command("Emulation.setDeviceMetricsOverride", { width: 760, height: 640, deviceScaleFactor: 1, mobile: false });
-  const addNativeToolbar = () => {
+  const addNativeToolbar = (modern = false) => {
     const controls = document.createElement("div");
     controls.setAttribute("data-app-shell-header-slot", "end");
     controls.style.cssText = "position:absolute;inset:0 0 0 auto;display:flex;align-items:center;gap:4px;--color-background-secondary-ghost-hover:rgba(120,140,180,.19)";
@@ -2704,7 +2704,24 @@ try {
       <button id="workspace-layout-toggle" data-app-shell-workspace-layout-toggle="main" aria-label="显示标签页" aria-pressed="false">
         <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v12h-12z"/></svg>
       </button>`;
-    document.querySelector("[data-app-shell-titlebar]").append(controls);
+    const titlebar = document.querySelector("[data-app-shell-titlebar]");
+    if (modern) {
+      const end = document.createElement("div");
+      end.setAttribute("data-app-shell-header-slot", "end");
+      titlebar.append(end);
+      controls.removeAttribute("data-app-shell-header-slot");
+      controls.setAttribute("data-app-shell-header-toolbar", "true");
+      const wrapper = document.createElement("div");
+      wrapper.style.display = "contents";
+      const toggle = controls.querySelector("#workspace-layout-toggle");
+      const hidden = toggle.cloneNode(true);
+      hidden.removeAttribute("id");
+      hidden.style.visibility = "hidden";
+      controls.prepend(hidden);
+      wrapper.append(toggle);
+      controls.append(wrapper);
+    }
+    titlebar.append(controls);
   };
   await evaluate(`(() => {
     document.querySelector('aside').style.cssText = 'position:fixed;inset:36px auto 0 0;width:min(350px, 42vw);z-index:2147483647';
@@ -2733,8 +2750,17 @@ try {
     pane.innerHTML = '<div data-new-tab-scroll-root><div id="launcher"><div data-menu-overlay-surface>' +
       '<input data-browser-sidebar-address-input placeholder="Search" style="color:var(--color-text);background:var(--color-background-viewer-control,#262626)"></div></div></div>';
     document.getElementById('root').append(row, pane);
-    (${addNativeToolbar})();
   })()`);
+  const mountDelay = await evaluate(`(async () => {
+    const start = performance.now();
+    (${addNativeToolbar})(true);
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const host = document.querySelector("[data-app-shell-header-toolbar] [data-studio-toolbar]");
+    return host?.shadowRoot.querySelector("button svg")?.getBoundingClientRect().width > 0 ?
+      performance.now() - start : null;
+  })()`);
+  assert.notEqual(mountDelay, null, "A late native toolbar gets a visible icon within two frames without polling");
+  console.log("Late toolbar to workspace icon including two frames (ms)", mountDelay);
   await updateControls(session, previewPreferences, true);
   await evaluate(`(async () => {
     for (let i = 0; i < 40 && !getComputedStyle(document.getElementById('launcher'))
@@ -2750,6 +2776,18 @@ try {
     assert.ok(ratios.every((ratio) => ratio >= 4.5), `Right launcher contrast in mode ${mode}: ${ratios} ${JSON.stringify(swatches)}`);
   }
   const dock = `document.querySelector('[data-codex-skin-studio-dock]').shadowRoot.querySelector('button')`;
+  assert.equal(await evaluate("document.querySelectorAll('[data-app-shell-header-toolbar] [data-studio-toolbar]').length"), 1,
+    "A new header with an empty end slot has one workspace icon");
+  assert.equal(await evaluate(`(async () => {
+    const toggle = document.getElementById("workspace-layout-toggle");
+    const replacement = toggle.cloneNode(true);
+    toggle.replaceWith(replacement);
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return replacement.previousElementSibling?.matches("[data-studio-toolbar]");
+  })()`), true, "Toolbar replacement repairs the anchor without an explicit host update");
+  await updateControls(session, previewPreferences, true);
+  assert.equal(await evaluate("document.querySelectorAll('[data-studio-toolbar]').length"), 1,
+    "Replacing the native toggle leaves one workspace icon");
   const measureToolbar = `(() => {
     const read = (button) => {
       const style = getComputedStyle(button);
@@ -2917,6 +2955,10 @@ try {
   })()`);
   assert.deepEqual(renderBounds, { oneLine: true, aligned: true, readable: true }, "Full mode and cap controls fit in the narrow workspace");
   await screenshot("workspace-performance.png");
+  await evaluate(`[...${root}.querySelectorAll('.studio-management button')].find(b => b.textContent.includes("同步全部 WE 列表")).click()`);
+  assert.deepEqual((await readControlAction(session)).workspace, { operation: "sync-lists" });
+  await finishStudioWorkspace(session, { lists: [normalList], selected: normalList.id, syncMessage: "已同步 1 个 WE 列表" });
+  assert.equal(await evaluate(`${root}.querySelector('.studio-management output').textContent`), "已同步 1 个 WE 列表");
   const widgetSection = `${root}.querySelector('.studio-widgets')`;
   assert.deepEqual(await evaluate(`[...${widgetSection}.querySelectorAll('input')].map(i => i.checked)`), [true, false]);
   // A native change is orthogonal to the appearance JSON. Use the very same
@@ -3367,6 +3409,19 @@ try {
   await command("Input.dispatchMouseEvent", { type: "mousePressed", x: hit.x, y: hit.y, button: "left", clickCount: 1 });
   await command("Input.dispatchMouseEvent", { type: "mouseReleased", x: hit.x, y: hit.y, button: "left", clickCount: 1 });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
+  await evaluate("new Promise(resolve => setTimeout(resolve, 165))");
+  assert.ok(await evaluate(`(() => {
+    const menu = ${root}.querySelector('[aria-label="外观菜单"]');
+    const rows = [...menu.querySelectorAll("button")];
+    const left = rows[0].querySelector("span").getBoundingClientRect().left;
+    return rows.length === 7 && rows.every(row => {
+      const text = row.querySelector("span").getBoundingClientRect();
+      const icon = row.querySelector("svg").getBoundingClientRect();
+      return icon.width > 0 && icon.right < text.left && Math.abs(text.left - left) < 1 &&
+        row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().height >= 27;
+    }) && menu.querySelector('[data-icon="focus"]').getAttribute("aria-pressed") === "false";
+  })()`), "Appearance commands align with unclipped text, icons and a synchronized focus control");
+  await screenshot("appearance-commands.png");
   await evaluate(`[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
     .find(button => button.textContent === '打开 Skin Studio').click()`);
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "show" } });
@@ -3441,6 +3496,55 @@ try {
   const [freshWallpaperButton, freshNativeButton] = await evaluate(measureToolbar);
   assert.deepEqual(freshWallpaperButton, freshNativeButton, "A fresh renderer mounts the same native-looking toolbar button");
   assert.equal(await evaluate("document.querySelectorAll('[data-studio-toolbar]').length"), 1);
+  assert.deepEqual(await evaluate(`(async () => {
+    const header = document.querySelector("[data-app-shell-titlebar]");
+    const page = document.createElement("div");
+    page.setAttribute("data-app-shell-active-page", "true");
+    header.before(page);
+    page.append(header);
+    const other = page.cloneNode(true);
+    other.querySelector("[data-studio-toolbar]")?.remove();
+    other.setAttribute("data-app-shell-active-page", "false");
+    page.after(other);
+    const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await frames();
+    const result = [];
+    for (const active of [other, page]) {
+      for (const candidate of [page, other]) candidate.setAttribute("data-app-shell-active-page", String(active === candidate));
+      await frames();
+      result.push([!!active.querySelector("[data-studio-toolbar]"), document.querySelectorAll("[data-studio-toolbar]").length]);
+    }
+    other.remove();
+    page.replaceWith(header);
+    await frames();
+    return result;
+  })()`), [[true, 1], [true, 1]], "The icon follows cached active pages even when both are visible during a transition");
+  await evaluate(`(() => {
+    const toggle = document.getElementById("workspace-layout-toggle");
+    const end = toggle.parentElement;
+    const share = end.querySelector("button");
+    share.setAttribute("data-chat-share-button", "");
+    share.style.cssText = "width:32px;height:32px;flex:none;padding:0";
+    end.style.gap = "6px";
+    const capsule = document.createElement("div");
+    capsule.style.cssText = "display:flex;gap:2px;padding:2px;align-items:center";
+    end.append(capsule);
+    toggle.style.width = toggle.style.height = "24px";
+    capsule.append(toggle);
+  })()`);
+  for (const zoom of [1, 1.25, 1.5, 1]) {
+    await evaluate(`document.getElementById("root").style.zoom = "${zoom}"`);
+    await updateControls(session, previewPreferences, true);
+    await updateControls(session, previewPreferences, true);
+    assert.ok(await evaluate(`(() => {
+      const [a, b, c] = [document.querySelector("[data-chat-share-button]"), ${dock},
+        document.getElementById("workspace-layout-toggle")].map(el => el.getBoundingClientRect());
+      const x = r => r.left + r.width / 2, y = r => r.top + r.height / 2;
+      return Math.abs(x(a) + x(c) - 2 * x(b)) < 1 && Math.abs(y(a) - y(b)) < 1 &&
+        a.right <= b.left && b.right <= c.left && document.querySelectorAll("[data-studio-toolbar]").length === 1;
+    })()`), `Chat toolbar has balanced spacing and distinct click targets at zoom ${zoom}`);
+  }
+  await evaluate("document.getElementById('root').style.removeProperty('zoom')");
   await evaluate(`(() => {
     const sidebar = document.createElement('aside'); sidebar.className = 'app-shell-left-panel';
     const rail = document.createElement('nav'); rail.className = 'group/sidebar-rail';

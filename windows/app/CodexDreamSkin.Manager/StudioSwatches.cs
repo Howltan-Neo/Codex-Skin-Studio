@@ -107,6 +107,26 @@ internal sealed class StudioSwatches : Control
     }
   }
 
+  // Workshop GIFs frequently start with a solid black leader. Inspect a
+  // bounded number of small frames once, never sampling the playback loop.
+  internal static BitmapSource? GifSample(Stream stream, CancellationToken token)
+  {
+    if (stream.Length is <= 0 or > 10 * 1024 * 1024) return null;
+    var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+    long remaining = 12_000_000;
+    foreach (var frame in decoder.Frames.Take(12))
+    {
+      token.ThrowIfCancellationRequested();
+      var pixels = (long)frame.PixelWidth * frame.PixelHeight;
+      if (pixels is <= 0 or > 4_000_000 || (remaining -= pixels) < 0) break;
+      if (Extract(frame).Length < 3) continue;
+      var copy = new WriteableBitmap(frame);
+      copy.Freeze();
+      return copy;
+    }
+    return null;
+  }
+
   internal static Color[] Extract(BitmapSource source)
   {
     double scale = Math.Min(1, 52d / Math.Max(source.PixelWidth, source.PixelHeight));

@@ -237,14 +237,24 @@ $script:fake.HasExited = $false; $script:fake.MainWindowHandle = [IntPtr]42
 $script:entry.CommandLine = '"' + $script:install.Executable + '"'
 $script:entries = @($script:entry)
 $OpenWithSkin = $true; $PortExplicit = $false; $replacementRequested = $true
-$ResumeThreadId = $null
-& $guard
+$ResumeThreadId = $null; $ReplaceCodexWindow = 42
+. $guard
 & $ordinary
 $null = & $argumentsBlock
 if ($script:launchCount -ne 2 -or $script:closeCount) { throw 'Private launch closed the original before verification.' }
-$replacementRequested = $false; $script:fake.MainWindowHandle = [IntPtr]::Zero
-& $ordinary
-if ($script:launchCount -ne 3 -or $script:closeCount) { throw 'A tray client blocked the non-destructive open.' }
+$replacementRequested = $false; $UpdateAttempt = $null
+foreach ($handle in @(42,0)) {
+  $script:fake.MainWindowHandle = [IntPtr]$handle
+  $blocked = $false
+  try { & $ordinary } catch { $blocked = $_.Exception.Message -like 'A regular ChatGPT session is already running*' }
+  if (!$blocked -or $script:launchCount -ne 2 -or $script:closeCount) { throw 'A visible or hidden ordinary owner allowed a second session.' }
+}
+$replacementRequested = $true
+$script:entry.CreationDate = $script:created.AddSeconds(1)
+$blocked = $false
+try { & $ordinary } catch { $blocked = $_.Exception.Message -like 'A regular ChatGPT session is already running*' }
+if (!$blocked -or $script:launchCount -ne 2 -or $script:closeCount) { throw 'Reused PID inherited restart authorization.' }
+$script:entry.CreationDate = $script:created
 foreach ($bad in @(' --remote-debugging-port=9311', ' %2D%2Dinspect=9335', ' --user-data-dir=another')) {
   $script:entry.CommandLine = '"' + $script:install.Executable + '"' + $bad
   $denied = $false
@@ -258,3 +268,37 @@ if ($verified -lt 0 -or $complete -le $verified -or $source.IndexOf('throw $star
   throw 'The old window may only be asked to close after the pinned browser has passed verification.'
 }
 Write-Host 'PASS open first, scoped activation, tray-only startup and guarded handover.'
+
+# Use process doubles and the real switch implementation. A successful WM_CLOSE
+# is not proof that the tray owner's app server released its conversations.
+& {
+  $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $born = [DateTime]::UtcNow.AddMinutes(-1)
+  $owner = [pscustomobject]@{ Id=91; StartTime=$born; SessionId=$sessionId; Path=$script:install.Executable; MainWindowHandle=[IntPtr]70; HasExited=$false }
+  $managed = [pscustomobject]@{ Id=92; StartTime=$born; SessionId=$sessionId; Path=$script:install.Executable; MainWindowHandle=[IntPtr]71; HasExited=$false }
+  foreach ($proc in @($owner,$managed)) {
+    $proc | Add-Member ScriptMethod Refresh {}
+    $proc | Add-Member ScriptMethod Dispose {}
+  }
+  $owner | Add-Member ScriptMethod WaitForExit { param($ms) return $this.HasExited }
+  function Get-Process { param($Id,$ErrorAction) if ($Id -eq 91) { return $owner }; if ($Id -eq 92) { return $managed }; throw 'wrong PID' }
+  function Test-DreamSkinOwnedMainWindow { return $true }
+  function Test-DreamSkinExternalDebugger { return $false }
+  $cmd = [pscustomobject]@{Calls=0; Target=$owner; Accept=$false}
+  $cmd | Add-Member ScriptMethod Invoke { $this.Calls++; $this.Target.HasExited = $this.Accept }
+  $menu = [pscustomobject]@{}
+  $menu | Add-Member ScriptMethod Collapse {}
+  function Get-DreamSkinNormalQuitCommand {
+    param($Target)
+    if ($Target.Id -ne 91 -or $mode -eq 'unavailable') { return }
+    if ($mode -eq 'changed') { $managed.HasExited = $true }
+    return [pscustomobject]@{Window=[IntPtr]70; Menu=$menu; Command=$cmd; Cancelled=($mode -eq 'cancel')}
+  }
+  $params = @{Codex=$script:install;ProcessId=91;StartedTicks=$born.Ticks;Window=[IntPtr]70;ManagedId=92;ManagedStartedAt=$born.ToString('o');QuitOriginal=$true}
+  foreach ($mode in @('changed','cancel','unavailable','veto','accept')) {
+    $managed.HasExited=$false; $cmd.Calls=0; $cmd.Accept=$mode -eq 'accept'
+    $didExit=Complete-DreamSkinWindowSwitch @params
+    if ($didExit -ne $cmd.Accept -or $cmd.Calls -ne [int]($mode -in @('veto','accept'))) { throw "Incorrect handoff: $mode" }
+  }
+}
+Write-Host 'PASS exact client quit, cancellation, target loss, veto, no fallback or double quit.'

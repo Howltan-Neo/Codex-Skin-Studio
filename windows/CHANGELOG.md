@@ -1,5 +1,14 @@
 # Windows Changelog
 
+## 2.3.7
+
+[中文](../docs/releases/v2.3.7.md) · [English](../docs/releases/v2.3.7-en.md)
+
+- **开机启动**。勾选「开机打开带皮肤的 Codex」，登录 Windows 后会直接打开 Codex 并应用壁纸，Studio 留在托盘。也可以只启动管理器。
+- **播放列表**。点击「同步全部 WE 列表」，按 Wallpaper Engine 当前配置更新关联播单。来源中已删除的关联列表会移除，Studio 本地列表保留。读不到完整配置时保留原列表。
+- **启动与托盘**。改善 Microsoft Store 多入口识别和启动错误提示，减少从托盘返回时重复打开客户端的情况。
+- **窗口与预览**。改善窄窗口里的壁纸工作区按钮和专注模式提示。当前壁纸即使不在播单中也能单独预览。
+
 ## 2.3.6
 
 [中文](../docs/releases/v2.3.6.md) · [English](../docs/releases/v2.3.6-en.md)

@@ -127,6 +127,17 @@ if ($TaskbarWatcherFor) {
             } catch { Write-Verbose 'New notification client could not be confirmed.' }
           }
         }
+        if ($updateLogCursor.Signals -and $updateLogCursor.Signals.HasTray) {
+          try {
+            if ($enabled -and !$urgent -and !$returning -and !$attemptId -and !$updateLogCursor.PendingWindow) {
+              $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+              if (!$attemptId) {
+                $null = Restore-DreamSkinTrayWindow $updateLogCursor $browser $owner $state $root $codex
+              }
+            }
+          } catch { Write-Verbose 'Tray restore was not confirmed; preserving the original window.' }
+          finally { $updateLogCursor.Signals.DropTray() }
+        }
         $rotate = !$urgent -and !$returning -and $updateLogCursor.Signals -and $updateLogCursor.Signals.TakeRotation()
         if (!$urgent -and !$returning -and ($rotate -or [DateTime]::UtcNow -ge $nextLogRead -or
             ($enabled -and $updateLogCursor.Signals -and (Test-DreamSkinNewToastOffer $updateLogCursor)))) {
@@ -161,8 +172,8 @@ if ($TaskbarWatcherFor) {
               Assert-DreamSkinNoReparseComponents -Path $updateLogCursor.Root
               $updateLogCursor.Signals = [CodexDreamSkin.TaskbarWindow+NotificationSignals]::new(
                 [uint32]$browser.Id, $updateLogCursor.Root)
-              Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId -Baseline
               Watch-DreamSkinToastProcess -Cursor $updateLogCursor -Browser $browser -Codex $codex
+              Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId -Baseline
             } catch { Write-Verbose 'Notification preflight unavailable; using the verified window sweep.' }
           }
           if (('CodexDreamSkin.TaskbarWindow' -as [type]) -and
@@ -232,6 +243,7 @@ if ($TaskbarWatcherFor) {
       }
       if ($updateLogCursor -and $updateLogCursor.Signals) { $updateLogCursor.Signals.Dispose() }
       if ($updateLogCursor -and $updateLogCursor.ToastProcess) { $updateLogCursor.ToastProcess.Dispose() }
+      if ($updateLogCursor -and $updateLogCursor.TrayProcess) { $updateLogCursor.TrayProcess.Dispose() }
       $browser.Dispose()
     }
   } finally { $owner.Dispose() }
@@ -400,7 +412,7 @@ try {
     }
     if ($OpenWithSkin) {
       # Keep the original alive until a new, independently verified renderer exists.
-      # Even when close authorization cannot be proven, a private open can be safe.
+      # Refuse a second session if the authorized owner changes before launch.
       try {
         $original = Get-DreamSkinAuthorizedReplacement -Codex $currentCodex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks -PreviousState $previousState
         try {
@@ -417,7 +429,15 @@ try {
       $running = @(Get-DreamSkinCodexProcesses -Codex $registeredCodex)
       if ($running.Count -gt 0) {
         if ($OpenWithSkin -and $registeredCodex.PackageFullName -ceq $currentCodex.PackageFullName -and
-            (Test-DreamSkinPlainClients -Processes $running -Executable $currentCodex.Executable)) { continue }
+            (Test-DreamSkinPlainClients -Processes $running -Executable $currentCodex.Executable)) {
+          # A hidden tray process still owns conversations. Only a user-requested
+          # restart can overlap the two browsers during renderer verification.
+          $owners = @($running | Where-Object { "$($_.CommandLine)" -notmatch '(?i)(?:^|[\s"])--type(?:=|\s)' })
+          if ($replacementRequested -and $originalWindow -ne [IntPtr]::Zero -and $owners.Count -eq 1 -and
+              $owners[0].ProcessId -eq $ReplaceCodexPid -and $owners[0].CreationDate -is [datetime] -and
+              [Math]::Abs($owners[0].CreationDate.ToUniversalTime().Ticks - $ReplaceCodexStartedTicks) -lt 10000) { continue }
+          if (!$UpdateAttempt) { throw 'A regular ChatGPT session is already running. Existing processes were preserved.' }
+        }
         if ($UpdateAttempt -and $registeredCodex.PackageFullName -ceq $currentCodex.PackageFullName) {
           $replacement = Get-DreamSkinUpdateRestartProcess -Processes $running -AttemptId $UpdateAttempt -Executable $registeredCodex.Executable
           if (Test-DreamSkinPathEqual -Left $ProfilePath -Right (Join-Path $StateRoot 'cdp-profile')) {
@@ -693,6 +713,13 @@ try {
     # shell markers are not rendered yet when the daemon has barely started,
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
+    if ($OpenWithSkin -and $debugReady) {
+      $existingBrowser = Get-Process -Id $expectedPid -ErrorAction SilentlyContinue
+      if ($existingBrowser) {
+        try { Invoke-DreamSkinHiddenProfileWake $existingBrowser $state $StateRoot $codex }
+        finally { $existingBrowser.Dispose() }
+      }
+    }
     if ($OpenWithSkin -or $UpdateAttempt -or $reconnectRequested) {
       [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
     }
@@ -814,7 +841,19 @@ try {
     throw $startupError
   }
 
-  if ($replacementRequested -and $ResumeSelection) {
+  if (($OpenWithSkin -and $replacementRequested) -or $updateSwitch) {
+    $switched = $false
+    try {
+      if ($launchedWithCdp -and $originalWindow -ne [IntPtr]::Zero -and !$daemon.HasExited -and
+          (Test-DreamSkinUpdateSessionCurrent -Root $StateRoot -Original $state)) {
+        $switched = Complete-DreamSkinWindowSwitch -Codex $codex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks `
+          -Window $originalWindow -ManagedId $expectedPid -ManagedStartedAt $managedCodexStartedAt -QuitOriginal:(!$updateSwitch)
+      }
+    } catch { Write-Verbose 'The original window is no longer safe to close.' }
+    if (!$switched) { Write-Output 'studio-original-retained' }
+  }
+
+  if ($replacementRequested -and $ResumeSelection -and (!$OpenWithSkin -or $switched)) {
     # Navigation is best-effort. Failure must not roll back a good startup.
     try {
       $resume = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
@@ -822,18 +861,6 @@ try {
         $cdpIdentity.BrowserId, $ResumeSelection) -DiscardStderr
       if ($resume.ExitCode -eq 0 -and $resume.Output -contains 'selected') { Write-Output 'studio-selection-restored' }
     } catch { Write-Verbose 'Selection could not be restored.' }
-  }
-
-  if (($OpenWithSkin -and $replacementRequested) -or $updateSwitch) {
-    $switched = $false
-    try {
-      if ($launchedWithCdp -and $originalWindow -ne [IntPtr]::Zero -and !$daemon.HasExited -and
-          (Test-DreamSkinUpdateSessionCurrent -Root $StateRoot -Original $state)) {
-        $switched = Complete-DreamSkinWindowSwitch -Codex $codex -ProcessId $ReplaceCodexPid -StartedTicks $ReplaceCodexStartedTicks `
-          -Window $originalWindow -ManagedId $expectedPid -ManagedStartedAt $managedCodexStartedAt
-      }
-    } catch { Write-Verbose 'The original window is no longer safe to close.' }
-    if (!$switched) { Write-Output 'studio-original-retained' }
   }
   Write-Host "Codex 动态壁纸已激活，验证回环端口 $Port。"
   if ($ResultToken) {

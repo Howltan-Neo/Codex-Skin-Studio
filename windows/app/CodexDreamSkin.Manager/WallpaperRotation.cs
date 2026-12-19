@@ -451,6 +451,40 @@ internal sealed class WallpaperRotation : IDisposable
     SaveFavorites(Favorites with { IntervalMinutes = minutes, Shuffle = shuffle });
   }
 
+  private bool _syncingLists;
+  internal async Task<string> SyncPlaylistsAsync(CancellationToken token)
+  {
+    if (_syncingLists) throw new InvalidOperationException("正在同步 WE 播放列表，请稍候。");
+    _syncingLists = true;
+    try
+    {
+      var library = await LoadLibraryAsync(token, refresh: true);
+      token.ThrowIfCancellationRequested();
+      if (_disposed || _busy) throw new InvalidOperationException("正在切换壁纸，请稍后再同步。");
+      var plan = PlaylistSync.Plan(_settings, library);
+      var previous = (_settings.WallpaperPlaylists, _settings.ActiveWallpaperPlaylist, _settings.WallpaperRotationEnabled);
+      if (plan.Selected == previous.ActiveWallpaperPlaylist && plan.Enabled == previous.WallpaperRotationEnabled &&
+          plan.Lists.SequenceEqual(previous.WallpaperPlaylists)) return plan.Message;
+      var active = SelectedPlaylist;
+      (_settings.WallpaperPlaylists, _settings.ActiveWallpaperPlaylist, _settings.WallpaperRotationEnabled) =
+        (plan.Lists, plan.Selected, plan.Enabled);
+      try { _store.Save(_settings); }
+      catch
+      {
+        (_settings.WallpaperPlaylists, _settings.ActiveWallpaperPlaylist, _settings.WallpaperRotationEnabled) = previous;
+        throw;
+      }
+      if (!ReferenceEquals(active, SelectedPlaylist))
+      {
+        _shuffle.Clear();
+        if (!FavoriteEnabled) { _playbackRevision++; Restart(); }
+      }
+      ListsChanged?.Invoke();
+      return plan.Message;
+    }
+    finally { _syncingLists = false; }
+  }
+
   public void SavePlaylist(WallpaperPlaylist playlist)
   {
     if (playlist.Id == WallpaperPlaylist.FavoritesId)

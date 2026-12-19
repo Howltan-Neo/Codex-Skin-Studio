@@ -343,7 +343,10 @@ try {
     Start-NotifyInvocation $n
     Start-ExistingWindow $n $owner.StartTime
     Resolve-DreamSkinToastWindow @params
-    if (!$cursor.PendingWindow.Notice.Delayed) { throw 'A proven WPN reactivation was not covered' }
+    if (!$cursor.PendingWindow.Notice.Delayed) {
+      $failedNotice=$cursor.PendingWindow.Notice
+      throw "A proven WPN reactivation was not covered (burst=$burst, pending=$([bool]$failedNotice), input=$($failedNotice.InputUnchanged), existing=$($failedNotice.WasVisible), activation=$($failedNotice.WindowsActivation))"
+    }
     $instantTicks = [long](Wait-ForMarker "toast.hidden.$n")
     [void]$other.WaitForExit(145)
     if ([IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw 'Early presentation delay authorized a close' }
@@ -510,6 +513,31 @@ try {
     }
 "@)
     $body=$body.Replace('private static uint InputStamp() {','public static uint LastAction = 1; private static uint InputStamp() { return LastAction; } private static uint SystemInputStamp() {')
+    $body=$body.Replace('[DllImport("user32.dll")] private static extern bool AttachThreadInput(uint from, uint to, bool attach);',@"
+      public static bool Attached, RequireAttach;
+      private static bool AttachThreadInput(uint from, uint to, bool attach) {
+        Attached = attach;
+        return true;
+      }
+"@)
+    if ($body.Contains('extern bool AttachThreadInput')) { throw 'Test fixture must not attach to real input queues' }
+    $body=$body.Replace('if (AllowFocus) Foreground = window;', 'if (AllowFocus && (!NotificationSignals.RequireAttach || NotificationSignals.Attached)) Foreground = window;')
+    # Substitute only the shell coordinates and foreground policy. The two
+    # Chrome_WidgetWin_1 fixture HWNDs, ownership, visibility and hides are real.
+    $body=$body.Replace('private static extern IntPtr GetShellWindow();','private static extern IntPtr UnusedShellWindow(); public static IntPtr Shell; private static IntPtr GetShellWindow() { return Shell; }')
+    $body=$body.Replace('private static extern bool GetCursorPos(out TrayPoint point);','private static extern bool UnusedPoint(out TrayPoint point); public static bool OverTray; private static bool GetCursorPos(out TrayPoint point) { TrayBox b; GetWindowRect(Shell,out b); point = new TrayPoint { X = OverTray ? b.Left : b.Right, Y = b.Top }; return true; }')
+    $body=$body.Replace('private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);',@"
+      private static extern IntPtr UnusedFind(IntPtr p, IntPtr a, string cls, string title);
+      private static IntPtr FindWindowExW(IntPtr p, IntPtr a, string cls, string title) {
+        return cls == "Shell_TrayWnd" || cls == "TrayNotifyWnd" ? Shell : IntPtr.Zero;
+      }
+      public void TrayFocus(IntPtr window, uint age, uint flyoutAge) {
+        uint now = unchecked((uint)Environment.TickCount);
+        LastAction = unchecked(now - age);
+        overflowTime = flyoutAge == 0 ? 0 : unchecked(now - flyoutAge);
+        Receive(trayHook, 3, window, 0, 0, 0, now);
+      }
+"@)
     $body=$body.Replace('private long ReadShell(DateTimeOffset shown) {',@"
       public int Reads;
       public bool Delivered;
@@ -552,6 +580,48 @@ try {
   # The original was minimized earlier. Restore it off-screen without activation.
   New-Marker 'resume'
   [void](Wait-ForMarker 'resumed')
+  $plain = @{ ProcessId=$other.Id; SessionId=$main.SessionId; CreationDate=$other.StartTime
+    CommandLine=('"'+$exe+'" '); ExecutablePath=$exe }
+  if (!(Test-DreamSkinTrayClient $plain $main $exe)) { throw 'Bare shell activation rejected' }
+  foreach ($key in 'SessionId','ProcessId','CreationDate','ExecutablePath','CommandLine') {
+    $bad=$plain.Clone()
+    $bad[$key]=@{SessionId=($main.SessionId+1);ProcessId=$main.Id;CreationDate=$null
+      ExecutablePath=($exe+'.old');CommandLine=($plain.CommandLine+'type=click&tag=123')}[$key]
+    if (Test-DreamSkinTrayClient $bad $main $exe) { throw "Accepted unrelated tray client for $key" }
+  }
+  $trayType=[StudioFixture.TaskbarWindow+NotificationSignals]
+  $trayType::Shell=$mainHandle
+  $tray=[StudioFixture.TaskbarWindow+NotificationSignals]::new([uint32]$main.Id, $null)
+  try {
+    $tray.WatchTray([uint32]$other.Id)
+    foreach ($case in 'outside','old-flyout','stale','input','denied','existing','flyout','retry','direct') {
+      $trayType::RequireAttach=$case -eq 'retry'
+      [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false)
+      $n++
+      New-Marker "toast.show.$n"
+      [void](Wait-ForMarker "toast.shown.$n")
+      if ($case -eq 'existing') { [void]$fake::UpdateWindows([uint32]::MaxValue,'test',$exe,$false) }
+      $fake::Foreground=$otherHandle
+      $fake::Requests=0
+      $fake::AllowFocus=$case -ne 'denied'
+      $trayType::OverTray=$case -notin 'outside','old-flyout','flyout'
+      $age=if ($case -eq 'stale') { 900 } else { 50 }
+      $flyout=if ($case -eq 'old-flyout') { 800 } elseif ($case -eq 'flyout') { 75 } else { 0 }
+      $tray.TrayFocus($otherHandle,$age,$flyout)
+      if ($case -eq 'input') { $fake::LastAction++ }
+      $expected=$case -in 'direct','flyout','existing','retry'
+      if ($tray.RestoreTray($other.Id) -ne $expected -or $tray.HasTray -or $tray.RestoreTray($other.Id)) {
+        throw "Tray result or replay for $case"
+      }
+      if ($expected -and $fake::Foreground -ne $mainHandle) { throw "Wrong tray target for $case" }
+      if (!$expected -and $case -ne 'denied' -and $fake::Requests) { throw "Unexpected focus for $case" }
+      if ($trayType::Attached -or ($case -eq 'retry' -and $fake::Requests -ne 2)) { throw "Unbalanced or missing focus retry for $case" }
+      if ($case -in 'direct','flyout','retry') { [void](Wait-ForMarker "toast.hidden.$n") }
+      else { Remove-FixtureShow $n }
+      if ([IO.File]::Exists((Join-Path $scratch "toast.closed.$n"))) { throw "Closed tray fixture for $case" }
+    }
+  } finally { $tray.Dispose(); $trayType::RequireAttach=$false; $fake::LastAction=1; $trayType::Shell=[IntPtr]::Zero }
+  'PASS tray client identity, pinned and overflow restore, ordinary focus, stale input, denied focus, visible window and replay'
   foreach ($case in 'tray','already-visible','focus-moved','input-changed','focus-denied','paused','endpoint','owner','updating') {
     $n++
     New-Marker "toast.show.$n"

@@ -8,6 +8,36 @@ import { cleanupExcludedSurface, earlyPayloadFor } from "../scripts/injector.mjs
 const here = path.dirname(fileURLToPath(import.meta.url));
 const injectorPath = path.resolve(here, "../scripts/injector.mjs");
 const source = await fs.readFile(injectorPath, "utf8");
+// Discovery is a wake-up hint only. A blank window becomes eligible after
+// navigation, while external pages, invalid ids and stale events stay inert.
+{
+  const socket = new EventTarget();
+  let request;
+  socket.send = data => { request = JSON.parse(data); };
+  const anchor = vm.runInNewContext(`
+    ${source.match(/const BROWSER_ID_PATTERN = [^;]+;/)[0]}
+    ${source.slice(source.indexOf("function parseCdpMessage"), source.indexOf("function browserIdFromVersion"))}
+    ${source.slice(source.indexOf("class BrowserIdentityAnchor"), source.indexOf("async function fetchCdpJson"))}
+    new BrowserIdentityAnchor("fixture")`, { WebSocket: class { constructor() { return socket; } } });
+  const woken = [];
+  anchor.watchAppWindows(id => woken.push(id));
+  assert.equal(request.method, "Target.setDiscoverTargets");
+  assert.deepEqual(request.params.filter, [{ type: "page" }]);
+  function emit(method, url, type = "page", targetId = "window-1") {
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
+      method, params: { targetInfo: { url, type, targetId } },
+    }) }));
+  }
+  emit("Target.targetCreated", "about:blank");
+  emit("Target.targetCreated", "https://example.org");
+  emit("Target.targetCreated", "app://codex/", "worker");
+  emit("Target.targetCreated", "app://codex/", "page", "x/y");
+  emit("Target.targetInfoChanged", "app://codex/");
+  emit("Target.targetCreated", "app://codex/", "page", "window-2");
+  socket.dispatchEvent(new Event("close"));
+  emit("Target.targetCreated", "app://codex/");
+  assert.deepEqual(woken, ["window-1", "window-2"]);
+}
 const shellSelector = 'main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"])';
 
 function createFixture() {

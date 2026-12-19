@@ -4,12 +4,40 @@ using Microsoft.Win32;
 
 namespace CodexDreamSkin.Manager;
 
+// Both choices share a single startup entry. A shortcut created by Setup
+// predates the Codex option and means tray-only, even on a fresh profile.
+internal readonly record struct LoginOptions(bool Tray, bool Codex)
+{
+  internal bool Enabled => Tray || Codex;
+  internal static LoginOptions Read(AppSettings settings, bool registered) => registered
+    ? new(!settings.OpenCodexAtLogin || settings.StartWithWindows, settings.OpenCodexAtLogin)
+    : default;
+
+  internal static void Apply(AppSettings settings, bool registered, LoginOptions next,
+    Action<bool> register, Action<AppSettings> save)
+  {
+    var previous = (settings.StartWithWindows, settings.OpenCodexAtLogin);
+    if (next.Enabled != registered || next.Codex) register(next.Enabled);
+    (settings.StartWithWindows, settings.OpenCodexAtLogin) = (next.Tray, next.Codex);
+    try { save(settings); }
+    catch
+    {
+      (settings.StartWithWindows, settings.OpenCodexAtLogin) = previous;
+      if (next.Enabled != registered) register(registered);
+      throw;
+    }
+  }
+}
+
 internal static class AutoStartManager
 {
   private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
   private const string ValueName = "CodexSkinStudioManager";
 
   private static string Command => $"\"{Environment.ProcessPath ?? throw new InvalidOperationException("无法确定管理器路径。")}\" --minimized";
+  private static bool OwnsCommand(object? value) => value is string command &&
+    (command.Equals(Command, StringComparison.OrdinalIgnoreCase) ||
+     command.Equals(Command + " --windows-login", StringComparison.OrdinalIgnoreCase));
   private static string StartupFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),
     "Codex Skin Studio.lnk");
   private static string InstallRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
@@ -20,7 +48,7 @@ internal static class AutoStartManager
     try
     {
       using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-      enabled = string.Equals(key?.GetValue(ValueName) as string, Command, StringComparison.OrdinalIgnoreCase);
+      enabled = OwnsCommand(key?.GetValue(ValueName));
 #if STUDIO_INSTALLED
       enabled |= ConfigureShortcut(InstallRoot, StartupFile, null);
 #endif
@@ -38,7 +66,7 @@ internal static class AutoStartManager
     using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, true)
       ?? throw new InvalidOperationException("无法打开当前用户启动项。");
     var existing = key.GetValue(ValueName);
-    bool ours = string.Equals(existing as string, Command, StringComparison.OrdinalIgnoreCase);
+    bool ours = OwnsCommand(existing);
 #if STUDIO_INSTALLED
     ConfigureShortcut(InstallRoot, StartupFile, enabled);
     // Retire only the exact legacy entry for this install after the shortcut succeeds.
@@ -47,7 +75,7 @@ internal static class AutoStartManager
     if (enabled)
     {
       if (existing != null && !ours) throw new InvalidOperationException("另一个版本已配置开机启动。");
-      key.SetValue(ValueName, Command, RegistryValueKind.String);
+      key.SetValue(ValueName, Command + " --windows-login", RegistryValueKind.String);
     }
     else if (ours) key.DeleteValue(ValueName, false);
 #endif

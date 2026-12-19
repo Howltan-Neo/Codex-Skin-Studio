@@ -6,6 +6,51 @@ import { test } from 'node:test';
 import { createCatalog, mapCatalogItems } from './catalog.mjs';
 import { listNativeGallery } from './gallery.mjs';
 
+test('playlist snapshots distinguish source failures, empty lists and stale references', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'skin-studio-playlists-'));
+  try {
+    const library = join(base, 'steam');
+    const install = join(library, 'steamapps', 'common', 'wallpaper_engine');
+    const project = join(library, 'steamapps', 'workshop', 'content', '431960', '123');
+    await mkdir(install, { recursive: true });
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, 'project.json'), JSON.stringify({ title: 'Example', type: 'video', file: 'a.mp4' }));
+    const snapshot = async () => (await createCatalog({ steamRoots: [library], autoDiscover: false })).playlistSnapshot();
+    const config = async (value) => writeFile(join(install, 'config.json'), value);
+    assert.equal((await snapshot()).status, 'missing');
+    await config('{');
+    assert.equal((await snapshot()).status, 'invalid');
+    await config(JSON.stringify({ profile: { general: { playlists: [] } } }));
+    assert.deepEqual(await snapshot(), { status: 'complete', unresolvedCount: 0, playlists: [] });
+    const wallpaperconfig = { selectedwallpapers: { primary: { playlist: { name: 'Deleted', items: ['123'] } } } };
+    await config(JSON.stringify({ profile: { general: { playlists: [], wallpaperconfig } } }));
+    assert.deepEqual(await snapshot(), { status: 'complete', unresolvedCount: 0, playlists: [] });
+    await config(JSON.stringify({ profile: { general: { wallpaperconfig } } }));
+    assert.equal((await snapshot()).status, 'partial');
+    const lists = [
+      { name: 'Same', items: [project, '999'] },
+      { name: 'Same', items: [] },
+      { name: 'Other', items: ['123'] },
+    ];
+    const encode = (playlists) => JSON.stringify({ global: 'metadata', profile: { general: { playlists } } });
+    await config(encode(lists));
+    const first = await snapshot();
+    assert.equal(first.status, 'complete');
+    assert.equal(first.unresolvedCount, 1);
+    assert.equal(first.playlists.length, 3);
+    assert.notEqual(first.playlists[0].id, first.playlists[1].id);
+    assert.deepEqual(first.playlists[0].wallpaperIds, first.playlists[2].wallpaperIds);
+    await config(encode([lists[2], ...lists.slice(0, 2)]));
+    const reordered = await snapshot();
+    assert.equal(reordered.playlists[0].id, first.playlists[2].id);
+    assert.equal(reordered.playlists[1].id, first.playlists[0].id);
+    await config(encode([lists[0], { name: 'broken', items: null }]));
+    assert.equal((await snapshot()).status, 'partial');
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('bounds filesystem reads and restores catalog order when metadata finishes out of order', async () => {
   const rows = Array.from({ length: 41 }, (_, i) => i);
   let reading = 0;
