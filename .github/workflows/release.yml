@@ -209,7 +209,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: 759f07cb8e7b97916476acb8ee521e95575e8985
+          ref: e8700c14bc8a4adc27000bfe2b60a7e8f745dec5
           path: legacy
           sparse-checkout: |
             windows

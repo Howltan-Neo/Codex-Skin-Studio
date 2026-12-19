@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([Parameter(Mandatory)][string]$SetupPath, [switch]$Fresh)
 
 $ErrorActionPreference = 'Stop'
@@ -59,14 +59,14 @@ if ($hostPackage -and !$Fresh) {
   })
   $baseline = 'public v2.0.1'
   if ($entries.Count -eq 2) {
-    # v2.0.1 predates Skydive. Backport only the validated desktop selector
+    # v2.3.6 predates Skydive. Backport only the validated desktop selector
     # to a disposable build, leaving the installer under test untouched.
     $desktop = @($entries | Where-Object { $_.Id -ceq 'App' -and !$_.Parameters })
     $aux = @($entries | Where-Object { $_.Id -ceq 'Skydive' -and $_.Parameters -ceq '--open-skydive' })
     if ($desktop.Count -ne 1 -or $aux.Count -ne 1) { throw 'Unknown Store entry pair.' }
-    $baseline = 'v2.0.1 with App/Skydive selection backport'
+    $baseline = 'v2.3.6 with App/Skydive selection backport'
     $legacy = Join-Path $env:GITHUB_WORKSPACE 'legacy'
-    if ((git -C $legacy rev-parse HEAD) -cne '759f07cb8e7b97916476acb8ee521e95575e8985') { throw 'Unexpected fixture revision.' }
+    if ((git -C $legacy rev-parse HEAD) -cne 'e8700c14bc8a4adc27000bfe2b60a7e8f745dec5') { throw 'Unexpected fixture revision.' }
     $common = Join-Path $legacy 'windows/scripts/common-windows.ps1'
     $source = [IO.File]::ReadAllText($common)
     $guard = '    if ($applications.Count -ne 1) { return $null }'
@@ -88,7 +88,7 @@ if ($hostPackage -and !$Fresh) {
       if ($LASTEXITCODE) { throw 'Legacy theme manager build failed.' }
       ./windows/installer/build-release.ps1 -OutputDirectory $out
     } finally { Pop-Location }
-    $previous = Join-Path $out 'CodexSkinStudio-Setup-v2.0.1.exe'
+    $previous = Join-Path $out 'CodexSkinStudio-Setup-v2.3.6.exe'
   } else {
     $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
     Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe' -OutFile $previous
