@@ -74,6 +74,14 @@ internal sealed class WallpaperEngineDialog : Form
   internal void Locate(WallpaperEngineGalleryItem item)
   {
     _pendingFollow = null;
+    if (_editingId is null && (_favoritesOnly ? _rotation.Favorites : _rotation.SelectedPlaylist) is { } list &&
+        !list.WallpaperIds.Contains(item.Id, StringComparer.OrdinalIgnoreCase))
+    {
+      _locatePending = false;
+      _locateId = null;
+      _status.Text = "当前壁纸不在此列表中，请切换到「全部」后定位。";
+      return;
+    }
     if (_view.ContainsId(item.Id) && _rotation.SortedInventory(ViewSort) is not null)
     {
       _locatePending = false;
@@ -113,7 +121,7 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly ActionButton _next = new(ActionGlyph.Next);
   private readonly ActionButton _manageLists = new(ActionGlyph.Playlist) { AccessibleRole = AccessibleRole.ButtonDropDown };
   private readonly StudioMenu _playlistMenu = new();
-  private readonly ToolStripMenuItem _import = new("导入 Wallpaper Engine 列表");
+  private readonly ToolStripMenuItem _syncLists = new("同步全部 WE 列表");
   private readonly ToolStripMenuItem _edit = new("编辑当前列表");
   private readonly ToolStripMenuItem _remove = new("删除当前列表");
   private readonly FlowLayoutPanel _playlistTools = new() { AutoSize = true, Dock = DockStyle.Fill };
@@ -603,9 +611,9 @@ internal sealed class WallpaperEngineDialog : Form
     _playlistMenu.Items.Add("新建列表", null, (_, _) => EditPlaylist(null));
     _playlistMenu.Items[0].Tag = ActionGlyph.Add;
     _edit.Tag = ActionGlyph.Playlist;
-    _import.Tag = ActionGlyph.Download;
+    _syncLists.Tag = ActionGlyph.Refresh;
     _remove.Tag = ActionGlyph.Trash;
-    _playlistMenu.Items.AddRange([_edit, _import, new ToolStripSeparator(), _remove]);
+    _playlistMenu.Items.AddRange([_edit, _syncLists, new ToolStripSeparator(), _remove]);
     _manageLists.Click += (_, _) => ShowPlaylistMenu();
     _edit.Click += (_, _) => EditPlaylist(_rotation.SelectedPlaylist);
     _remove.Click += (_, _) =>
@@ -615,8 +623,27 @@ internal sealed class WallpaperEngineDialog : Form
             "列表中的壁纸和收藏都会保留。", "删除列表", ActionGlyph.Trash))
         EditSettings(() => _rotation.RemovePlaylist(list));
     };
-    _import.DropDown = new StudioMenu();
-    _import.Enabled = false;
+    _syncLists.Click += async (_, _) =>
+    {
+      if (_busy || _disposed) return;
+      SetBusy(true);
+      _status.Text = "正在同步 WE 播放列表…";
+      try
+      {
+        var message = await _rotation.SyncPlaylistsAsync(_lifetime.Token);
+        if (_disposed) return;
+        FillPlaylists();
+        RenderItems();
+        InventoryLoaded?.Invoke();
+        _status.Text = message;
+      }
+      catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+      catch (Exception error)
+      {
+        if (!_disposed) _status.Text = error is InvalidOperationException ? error.Message : "同步失败，请检查 WE 配置后重试。";
+      }
+      finally { if (!_disposed) SetBusy(false); }
+    };
     _playlistTools.Controls.AddRange([_playlists, _auto, _next, _manageLists]);
     _auto.ForeColor = TextPrimary;
     _playlists.ForeColor = TextPrimary;
@@ -650,7 +677,7 @@ internal sealed class WallpaperEngineDialog : Form
       if (_editingVersion is not null && _rotation.Lists.FirstOrDefault(item => item.Id == _editingId)?.EditVersion != _editingVersion)
       {
         // Never silently recreate a deleted list or overwrite a newer edit.
-        _editingId = Guid.NewGuid().ToString("N");
+        _editingId = "local-" + Guid.NewGuid().ToString("N");
         _editingVersion = null;
         save.Text = "另存列表";
         _status.Text = "原列表已在别处更改或删除。草稿仍在，可另存为新列表。";
@@ -825,7 +852,7 @@ internal sealed class WallpaperEngineDialog : Form
 
   private void EditPlaylist(WallpaperPlaylist? playlist)
   {
-    _editingId = playlist is { Id.Length: > 0 } ? playlist.Id : Guid.NewGuid().ToString("N");
+    _editingId = playlist is { Id.Length: > 0 } ? playlist.Id : "local-" + Guid.NewGuid().ToString("N");
     _editingVersion = playlist is { Id.Length: > 0 } ? playlist.EditVersion : null;
     _saveList.Text = "保存列表";
     _draft.Clear();
@@ -872,12 +899,8 @@ internal sealed class WallpaperEngineDialog : Form
     if (_view.ItemCount == 0) _view.SetEmpty("正在读取壁纸…");
     try
     {
-      var library = await _rotation.LoadLibraryAsync(_lifetime.Token, refresh);
+      await _rotation.LoadLibraryAsync(_lifetime.Token, refresh);
       if (IsDisposed || _lifetime.IsCancellationRequested) return;
-      foreach (ToolStripItem entry in _import.DropDownItems.Cast<ToolStripItem>().ToArray()) entry.Dispose();
-      foreach (var playlist in library.Playlists)
-        _import.DropDownItems.Add(playlist.ToString(), null, (_, _) => EditPlaylist(playlist with { Id = "" }));
-      _import.Enabled = library.Playlists.Length > 0;
       FillPlaylists();
       RenderItems(refresh: true);
       _status.Text = "";
@@ -910,9 +933,17 @@ internal sealed class WallpaperEngineDialog : Form
       if (refreshPreview) PublishPreview(selected, true);
       return;
     }
-    if (active is not null && _view.ContainsId(active.Id) && _search.TextLength == 0 && _filter.SelectedIndex == 0)
+    if (active is null) return;
+    if (_view.ContainsId(active.Id) && _search.TextLength == 0 && _filter.SelectedIndex == 0)
     {
       _view.SelectId(active.Id, reveal);
+      PublishPreview(active, refreshPreview);
+    }
+    else if (_embedded && !_favoritesOnly && _rotation.SelectedPlaylist is { } list &&
+             !list.WallpaperIds.Contains(active.Id, StringComparer.OrdinalIgnoreCase))
+    {
+      // Now playing belongs in the inspector even when its card does not
+      // belong in the selected playlist. Never fabricate a grid selection.
       PublishPreview(active, refreshPreview);
     }
   }
@@ -999,7 +1030,7 @@ internal sealed class WallpaperEngineDialog : Form
     if (_sortingSource is not null && _sortingMode != mode) _sortCancellation?.Cancel();
     foreach (var item in display)
     {
-      if (order is not null && !order.ContainsKey(item.Id) && !string.Equals(item.Id, _locateId, StringComparison.OrdinalIgnoreCase)) continue;
+      if (order is not null && !order.ContainsKey(item.Id)) continue;
       if (_rating is not null && !StringComparer.OrdinalIgnoreCase.Equals(_rating,
           string.IsNullOrWhiteSpace(item.Rating) ? "unknown" : item.Rating)) continue;
       if (filter > 0 && item.TypeLabel != _filter.Options[filter]) continue;

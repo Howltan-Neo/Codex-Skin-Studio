@@ -204,6 +204,27 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+      - name: Pin the legacy upgrade fixture for multi-entry Store hosts
+        if: matrix.mode == 'upgrade'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: e8700c14bc8a4adc27000bfe2b60a7e8f745dec5
+          path: legacy
+          sparse-checkout: |
+            windows
+            runtime
+            compat
+            tools
+            docs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.mode == 'upgrade'
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        if: matrix.mode == 'upgrade'
+        with:
+          dotnet-version: '8.0.x'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: release-windows

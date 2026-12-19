@@ -93,7 +93,8 @@ function Invoke-DreamSkinStartupFixture {
   }
   function Test-DreamSkinUpdateSessionCurrent { param($Root,$Original) return $true }
   function Complete-DreamSkinWindowSwitch {
-    param($Codex,$ProcessId,$StartedTicks,$Window,$ManagedId,$ManagedStartedAt)
+    param($Codex,$ProcessId,$StartedTicks,$Window,$ManagedId,$ManagedStartedAt,[switch]$QuitOriginal)
+    if (!$QuitOriginal) { throw "Missing client exit request." }
     $script:switchCount++
     $script:verifiedBeforeSwitch = $SuccessfulVerification -and $script:verifyPayloadIndex -gt 0 -and
       $ProcessId -eq 404 -and $StartedTicks -eq 505 -and $Window -eq [IntPtr]77 -and $ManagedId -eq 909
@@ -197,7 +198,7 @@ function Invoke-DreamSkinStartupFixture {
     param([object]$Codex)
     if ($script:codexProcessRunning) { return @([pscustomobject]@{ ProcessId = 909 }) }
     if ($PrivateSwitch) {
-      return [pscustomobject]@{ ProcessId = 404; CommandLine = ('"' + $Codex.Executable + '"'); ExecutablePath = $Codex.Executable }
+      return [pscustomobject]@{ ProcessId = 404; CreationDate = [DateTime]::new(505,[DateTimeKind]::Utc); CommandLine = ('"' + $Codex.Executable + '"'); ExecutablePath = $Codex.Executable }
     }
     return @()
   }
@@ -372,8 +373,8 @@ if ($failedSwitch.LastError -notlike 'Dream Skin verification failed.*' -or $fai
   throw "A failed skin check must not close the original app: $($failedSwitch.LastError)"
 }
 $changedWindow = Invoke-DreamSkinStartupFixture -VerifyPayloads @($renderedPayload) -OncePayload $renderedPayload -PrivateSwitch -SuccessfulVerification -RequestedWindow 78
-if ($changedWindow.LastError -cne '(no error)' -or $changedWindow.SwitchCount -ne 0 -or
-    $changedWindow.DirectStarts -ne 1 -or !$changedWindow.OriginalRetained) {
+if ($changedWindow.LastError -notlike 'A regular ChatGPT session is already running*' -or
+    $changedWindow.SwitchCount -ne 0 -or $changedWindow.DirectStarts -ne 0) {
   throw 'A different window appearing in the same process must never inherit permission to close.'
 }
 $readySwitch = Invoke-DreamSkinStartupFixture -VerifyPayloads @($renderedPayload) -OncePayload $renderedPayload -PrivateSwitch -SuccessfulVerification

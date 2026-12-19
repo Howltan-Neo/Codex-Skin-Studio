@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { createSteamDiscoveryKit } from './vendor/steam-discovery.mjs';
 import { createWallpaperScanKit } from './vendor/wallpaper-scan.mjs';
@@ -150,6 +150,77 @@ async function hiddenNames(root) {
   } catch { return new Set(); }
 }
 
+// Read the WE-owned configuration independently of the display-only vendor
+// reader. A failed read must never look like an authoritative empty list.
+async function readPlaylistSource(root) {
+  let handle;
+  try {
+    handle = await open(join(root, 'config.json'), 'r');
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > 8 * 1024 * 1024) return { status: 'invalid', rows: [] };
+    const buffer = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) return { status: 'invalid', rows: [] };
+    const config = JSON.parse(buffer.subarray(0, offset).toString('utf8'));
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return { status: 'invalid', rows: [] };
+    let status = 'complete';
+    let recognized = false;
+    const rows = [];
+    for (const [profileName, profile] of Object.entries(config)) {
+      const general = profile?.general;
+      let list;
+      let selected = false;
+      if (Array.isArray(general?.playlists)) {
+        recognized = true;
+        list = general.playlists;
+      } else if (general?.playlists != null) {
+        status = 'partial';
+        continue;
+      }
+      const monitors = general?.wallpaperconfig?.selectedwallpapers;
+      if (!list && monitors && typeof monitors === 'object' && !Array.isArray(monitors)) {
+        // A monitor can keep the last selected list even after it was deleted.
+        // Without the inventory these entries cannot authorize pruning.
+        status = 'partial';
+        selected = true;
+        list = Object.values(monitors).map((monitor) => monitor?.playlist).filter((row) => row != null);
+        if (list.length) recognized = true;
+      }
+      // Config also contains global scalar values and profiles with only
+      // editor/user settings. Neither is a playlist source.
+      if (!list) continue;
+      const names = new Map();
+      const selectedSeen = new Set();
+      for (const row of list) {
+        if (!row || typeof row !== 'object' || !Array.isArray(row.items)) { status = 'partial'; continue; }
+        if (row.items.some((item) => typeof item !== 'string' || !item.trim())) status = 'partial';
+        const items = row.items.filter((item) => typeof item === 'string' && item.trim());
+        const name = typeof row.name === 'string' ? row.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '';
+        if (!name) { status = 'partial'; continue; }
+        // Monitor fallback may repeat the same playlist on multiple displays.
+        const settings = row.settings && typeof row.settings === 'object' ? row.settings : {};
+        const signature = JSON.stringify([name, items, settings.order, settings.delay]);
+        if (selected && selectedSeen.has(signature)) continue;
+        selectedSeen.add(signature);
+        const key = name.toLowerCase();
+        const occurrence = names.get(key) ?? 0;
+        names.set(key, occurrence + 1);
+        rows.push({ profileName, name, occurrence, items, settings });
+      }
+    }
+    return { status: recognized ? status : 'invalid', rows };
+  } catch (error) {
+    return { status: error?.code === 'ENOENT' ? 'missing' : 'invalid', rows: [] };
+  } finally {
+    await handle?.close();
+  }
+}
+
 // Overlap independent filesystem requests without creating a task or opening
 // handles for every wallpaper. Preserve discovery order for ties and playlists.
 export async function mapCatalogItems(rows, read) {
@@ -225,6 +296,9 @@ export async function createCatalog({ steamRoots = [], customRoots = [], autoDis
     snapshot: () => [...records.values()].map((item) => structuredClone(item.public)).sort((a, b) => a.title.localeCompare(b.title)),
     resolveLocal: (id) => records.has(id) ? structuredClone(records.get(id).private) : null,
     async playlists() {
+      return (await this.playlistSnapshot()).playlists;
+    },
+    async playlistSnapshot() {
       const pathKey = (file) => win32.normalize(file).toLowerCase();
       const byPath = new Map();
       const workshop = new Map();
@@ -235,33 +309,38 @@ export async function createCatalog({ steamRoots = [], customRoots = [], autoDis
         }
         if (item.source === 'workshop') workshop.set(basename(local.directory), item.id);
       }
-      const results = [];
-      const seen = new Set();
+      const playlists = [];
+      const statuses = [];
+      let unresolvedCount = 0;
       for (const root of installRoots) {
-        for (const list of await scanKit.readPlaylistsP(root)) {
+        const source = await readPlaylistSource(root);
+        statuses.push(source.status);
+        for (const row of source.rows) {
+          if (playlists.length >= 60) { statuses.push('partial'); break; }
           const items = new Set();
-          for (const row of list.items) {
-            const match = /(?:^|[\\/])431960[\\/](\d+)(?:[\\/]|$)/.exec(row);
-            const id = byPath.get(pathKey(row)) ?? byPath.get(pathKey(join(root, row))) ?? workshop.get(match?.[1]);
-            if (id) items.add(id);
-            if (items.size >= 1000) break;
+          for (const entry of row.items) {
+            const match = /(?:^|[\\/])431960[\\/](\d+)(?:[\\/]|$)/.exec(entry);
+            const id = byPath.get(pathKey(entry)) ?? byPath.get(pathKey(join(root, entry)))
+              ?? workshop.get(entry) ?? workshop.get(match?.[1]);
+            if (!id) { unresolvedCount++; continue; }
+            if (items.size >= 1000 && !items.has(id)) { statuses.push('partial'); continue; }
+            items.add(id);
           }
-          if (!items.size) continue;
-          const name = list.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80);
-          const intervalMinutes = Math.max(1, Math.min(1440, Math.round(list.delay ?? 5)));
-          const shuffle = list.order === 'random';
-          const wallpaperIds = [...items];
-          const signature = JSON.stringify([name.toLowerCase(), intervalMinutes, shuffle, wallpaperIds]);
-          if (!name || seen.has(signature)) continue;
-          seen.add(signature);
-          results.push({
-            id: `steam-${createHash('sha256').update(root).update('\0').update(list.id).digest('hex').slice(0, 24)}`,
-            name, wallpaperIds, intervalMinutes, shuffle,
+          const identity = JSON.stringify([process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root),
+            row.profileName, row.name.toLowerCase(), row.occurrence]);
+          playlists.push({
+            id: `steam-${createHash('sha256').update(identity).digest('hex').slice(0, 24)}`,
+            name: row.name, wallpaperIds: [...items],
+            intervalMinutes: Math.max(1, Math.min(1440, Math.round(Number.isFinite(row.settings.delay) ? row.settings.delay : 5))),
+            shuffle: row.settings.order === 'random',
           });
-          if (results.length === 60) return results;
         }
       }
-      return results;
+      const status = !statuses.length ? 'missing'
+        : statuses.every((value) => value === 'complete') ? 'complete'
+          : statuses.every((value) => value === 'missing') ? 'missing'
+            : statuses.every((value) => value === 'invalid') ? 'invalid' : 'partial';
+      return { status, unresolvedCount, playlists };
     },
   };
 }

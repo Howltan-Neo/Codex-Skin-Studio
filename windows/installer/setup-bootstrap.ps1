@@ -298,7 +298,9 @@ try {
     } elseif ($ShowWindow) {
       Start-Process -FilePath $managerPath | Out-Null
     } else {
-      Start-Process -FilePath $managerPath -ArgumentList '--minimized' | Out-Null
+      # Only the Windows Startup shortcut runs LaunchTray without ShowWindow.
+      # Maintenance launches using --minimized alone must stay in the tray.
+      Start-Process -FilePath $managerPath -ArgumentList @('--minimized', '--windows-login') | Out-Null
     }
     Sync-DreamSkinNotificationShortcut
   }

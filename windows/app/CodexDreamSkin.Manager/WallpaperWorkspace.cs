@@ -16,10 +16,10 @@ internal sealed class WallpaperWorkspace : IDisposable
   private readonly SynchronizationContext _dispatcher;
   private readonly Action _showManager;
   private readonly Action _openCodex;
+  private readonly Action _onLogin;
   private readonly Func<bool> _canExitForUninstall;
   private readonly Func<bool> _exitForUninstall;
   private readonly CancellationTokenSource _lifetime;
-  private WallpaperPlaylist[] _imported = [];
   private IReadOnlyList<WallpaperEngineGalleryItem>? _coverInventory;
   private readonly Queue<string> _coverOrder = new();
   private int _coverChars;
@@ -30,13 +30,15 @@ internal sealed class WallpaperWorkspace : IDisposable
   private bool _busy;
 
   public WallpaperWorkspace(DreamSkinService service, WallpaperRotation rotation,
-    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex, Func<bool> canExitForUninstall, Func<bool> exitForUninstall)
+    SynchronizationContext dispatcher, CancellationToken lifetime, Action showManager, Action openCodex,
+    Action onLogin, Func<bool> canExitForUninstall, Func<bool> exitForUninstall)
   {
     _service = service;
     _rotation = rotation;
     _dispatcher = dispatcher;
     _showManager = showManager;
     _openCodex = openCodex;
+    _onLogin = onLogin;
     _canExitForUninstall = canExitForUninstall;
     _exitForUninstall = exitForUninstall;
     _lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
@@ -184,6 +186,11 @@ internal sealed class WallpaperWorkspace : IDisposable
   {
     token.ThrowIfCancellationRequested();
     var operation = ReadString(request, "operation", 20);
+    if (operation == "windows-login")
+    {
+      _onLogin();
+      return true;
+    }
     if (operation == "show" || operation == "open-codex")
     {
       if (operation == "show") _showManager();
@@ -192,19 +199,8 @@ internal sealed class WallpaperWorkspace : IDisposable
     }
     if (operation is "list" or "refresh")
     {
-      var library = operation == "refresh" ? null : _rotation.RecentLibrary;
-      library ??= await _rotation.LoadLibraryAsync(token, refresh: operation == "refresh");
-      if (!ReferenceEquals(_coverInventory, _rotation.Inventory) ||
-          !ReferenceEquals(_imported, library.Playlists) || operation == "refresh")
-      {
-        _coverInventory = _rotation.Inventory;
-        _imported = library.Playlists;
-        _coverGeneration++;
-        _covers.Clear();
-        _coverOrder.Clear();
-        _coverChars = 0;
-        _currentCover = null;
-      }
+      if (operation == "refresh" || _rotation.RecentLibrary is null)
+        await _rotation.LoadLibraryAsync(token, refresh: operation == "refresh");
       return await SnapshotAsync(token, includeLibrary: true);
     }
     if (operation == "status") return await SnapshotAsync(token);
@@ -284,12 +280,11 @@ internal sealed class WallpaperWorkspace : IDisposable
         case "save":
           SavePlaylist(request);
           break;
-        case "import":
-          var importId = ReadString(request, "id", 80);
-          var playlist = _imported.FirstOrDefault(entry => entry.Id == importId)
-            ?? throw new WorkspaceError("找不到这个 Wallpaper Engine 播放列表。");
-          _rotation.SavePlaylist(playlist);
-          break;
+        case "sync-lists":
+          string message;
+          try { message = await _rotation.SyncPlaylistsAsync(token); }
+          catch (InvalidOperationException error) { throw new WorkspaceError(error.Message); }
+          return await SnapshotAsync(token, includeLibrary: true, syncMessage: message);
         case "delete":
           var deleteId = ReadString(request, "id", 80);
           if (_rotation.Lists.FirstOrDefault(entry => entry.Id == deleteId) is { } existing)
@@ -324,12 +319,21 @@ internal sealed class WallpaperWorkspace : IDisposable
     var valid = _rotation.Inventory.Where(item => item.CanApply).Select(item => item.Id).ToHashSet();
     var ids = ReadIds(request, 1000).Distinct().ToArray();
     if (ids.Length == 0 || !ids.All(valid.Contains)) throw new WorkspaceError("请至少选择一张可播放的壁纸。");
-    _rotation.SavePlaylist(new WallpaperPlaylist(id.Length == 0 ? Guid.NewGuid().ToString("N") : id, name, ids,
+    _rotation.SavePlaylist(new WallpaperPlaylist(id.Length == 0 ? "local-" + Guid.NewGuid().ToString("N") : id, name, ids,
       minutes, request.GetProperty("shuffle").GetBoolean()));
   }
 
-  private async Task<object> SnapshotAsync(CancellationToken token, bool includeLibrary = false)
+  private async Task<object> SnapshotAsync(CancellationToken token, bool includeLibrary = false, string? syncMessage = null)
   {
+    if (includeLibrary && !ReferenceEquals(_coverInventory, _rotation.Inventory))
+    {
+      _coverInventory = _rotation.Inventory;
+      _coverGeneration++;
+      _covers.Clear();
+      _coverOrder.Clear();
+      _coverChars = 0;
+      _currentCover = null;
+    }
     var rows = includeLibrary ? _rotation.Inventory.Take(5000).ToArray() : null;
     var (status, nameRanks, typeRanks) = await Task.Run(() => (
       _service.GetStatus(),
@@ -364,7 +368,7 @@ internal sealed class WallpaperWorkspace : IDisposable
       {
         list.Id, list.Name, list.WallpaperIds, list.IntervalMinutes, list.Shuffle, list.EditVersion,
       }).ToArray(),
-      imported = includeLibrary ? _imported.Select(list => new { list.Id, list.Name }) : null,
+      syncMessage,
       selected = _rotation.SelectedPlaylist?.Id,
       rotating = _rotation.StandardEnabled,
       standardMinutes = _rotation.StandardMinutes,

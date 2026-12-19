@@ -117,7 +117,9 @@ internal sealed record WallpaperPlaylist(string Id, string Name, string[] Wallpa
   public override string ToString() => $"{Name} · {WallpaperIds.Length} 张";
 }
 
-internal sealed record WallpaperEngineLibrary(WallpaperEngineGalleryItem[] Items, WallpaperPlaylist[] Playlists);
+internal sealed record PlaylistSnapshot(string Status, int UnresolvedCount);
+internal sealed record WallpaperEngineLibrary(WallpaperEngineGalleryItem[] Items, WallpaperPlaylist[] Playlists,
+  PlaylistSnapshot? PlaylistSnapshot = null);
 
 internal sealed record CodexWindowIdentity(int Pid, long StartedUtcTicks, nint Window);
 
@@ -203,6 +205,7 @@ internal sealed class AppSettings
   public string LibraryPath { get; set; } = string.Empty;
   public string WallpaperSourcePath { get; set; } = string.Empty;
   public bool StartWithWindows { get; set; }
+  public bool OpenCodexAtLogin { get; set; }
   public int InterfaceTheme { get; set; }
   public int GalleryDensity { get; set; }
   public int GalleryView { get; set; }
@@ -266,7 +269,8 @@ internal sealed class SettingsStore
       settings.WallpaperPlaylists = (settings.WallpaperPlaylists ?? [])
         .Where(item => item is not null && item.Id is { Length: > 0 and <= 64 } &&
           item.Id != WallpaperPlaylist.FavoritesId &&
-          item.Name is { Length: > 0 and <= 80 } && item.WallpaperIds is { Length: > 0 and <= 1000 } &&
+          item.Name is { Length: > 0 and <= 80 } && item.WallpaperIds is { Length: <= 1000 } &&
+          (item.WallpaperIds.Length > 0 || item.Id.StartsWith("steam-", StringComparison.Ordinal)) &&
           item.WallpaperIds.All(id => id is { Length: > 0 and <= 64 }) && item.IntervalMinutes is >= 1 and <= 1440)
         .DistinctBy(item => item.Id).Take(60).ToList();
       if (settings.FavoriteWallpapers is { } favorites)

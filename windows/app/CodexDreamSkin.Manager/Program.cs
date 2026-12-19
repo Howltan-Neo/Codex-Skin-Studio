@@ -59,9 +59,11 @@ internal static class Program
       }
     }
 
+    var login = args.Contains("--windows-login", StringComparer.OrdinalIgnoreCase);
     using var mutex = new Mutex(true, MutexName, out var createdNew);
     if (!createdNew)
     {
+      if (login) return SendToRunningManager("windows-login") ? 0 : 1;
       if (args.Contains("--minimized", StringComparer.OrdinalIgnoreCase)) return 0;
       var operation = args.Contains("--open-codex", StringComparer.OrdinalIgnoreCase) ? "open-codex" : "show";
       if (SendToRunningManager(operation)) return 0;
@@ -82,7 +84,7 @@ internal static class Program
       validation.GetAwaiter().GetResult();
       var service = new DreamSkinService(runtime);
       var minimized = args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
-      var window = new MainForm(service, settings, minimized);
+      var window = new MainForm(service, settings, minimized || login, login);
       if (args.Contains("--open-codex", StringComparer.OrdinalIgnoreCase))
         window.Shown += (_, _) => window.BeginInvoke((Action)window.OpenManagedCodex);
       Application.Run(window);
@@ -104,6 +106,7 @@ internal static class Program
         // The original exception is more important than secondary logging.
       }
 
+      if (login) return 1;
       MessageBox.Show(
         $"启动失败：{exception.Message}\r\n\r\n日志：{logPath}",
         ProductName,

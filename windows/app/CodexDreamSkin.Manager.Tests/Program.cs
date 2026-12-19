@@ -5,6 +5,7 @@ await ReleaseClientTests.RunAsync();
 await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
 await WallpaperAppearanceTests.RunAsync();
+PlaylistSyncTests.Run();
 SceneWidgetStoreTests.Run();
 GalleryLayoutTests.Run();
 GallerySortingTests.Run();
@@ -96,6 +97,24 @@ try
   File.Delete(Path.Combine(fixture.FullName, "setup-bootstrap.ps1"));
   using var catalog = new WallpaperCatalog();
   var settings = new AppSettings();
+  Check(LoginOptions.Read(settings, true) == new LoginOptions(true, false), "existing shortcuts stay tray-only by default");
+  var registered = false;
+  void Register(bool enabled) => registered = enabled;
+  LoginOptions.Apply(settings, registered, new(false, true), Register, _ => { });
+  Check(registered && LoginOptions.Read(settings, registered) == new LoginOptions(false, true),
+    "Codex login alone creates one startup entry");
+  LoginOptions.Apply(settings, registered, new(true, true), Register, _ => { });
+  LoginOptions.Apply(settings, registered, new(true, false), Register, _ => { });
+  Check(registered && settings.StartWithWindows && !settings.OpenCodexAtLogin,
+    "turning off Codex login keeps an independently enabled tray");
+  try
+  {
+    LoginOptions.Apply(settings, registered, default, Register, _ => throw new IOException("fixture"));
+    throw new InvalidOperationException("failed login save reported success");
+  }
+  catch (IOException) { Check(registered && settings.StartWithWindows, "failed save restores login registration"); }
+  LoginOptions.Apply(settings, registered, default, Register, _ => { });
+  Check(!registered && !settings.OpenCodexAtLogin && !settings.StartWithWindows, "both login settings off remove the entry");
   Check(settings.LibraryPath == "" && (await catalog.LoadSourcesAsync(settings, null, default)).Count == 0,
     "a new profile has no implicit wallpaper library");
   settings.LibraryPath = Path.Combine(fixture.FullName, "offline-library");

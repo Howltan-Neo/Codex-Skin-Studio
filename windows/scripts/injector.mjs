@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.3.6";
+const SKIN_VERSION = "2.3.7";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -462,6 +462,21 @@ class BrowserIdentityAnchor {
     });
     if (this.closed) throw new Error("CDP browser identity WebSocket is already closed");
     return this;
+  }
+
+  watchAppWindows(wake) {
+    // Discovery only wakes the audited loop. Never attach using event data.
+    // A window may be created as about:blank before navigating to app://.
+    this.ws.addEventListener("message", event => {
+      if (this.closed || typeof event.data !== "string" || event.data.length > 65536) return;
+      const message = parseCdpMessage(event.data);
+      if (message?.method !== "Target.targetCreated" && message?.method !== "Target.targetInfoChanged") return;
+      const info = message.params?.targetInfo;
+      if (info?.type === "page" && typeof info.url === "string" && info.url.startsWith("app://") &&
+          typeof info.targetId === "string" && BROWSER_ID_PATTERN.test(info.targetId)) wake(info.targetId);
+    });
+    if (!this.closed) this.ws.send(JSON.stringify({ id: 1, method: "Target.setDiscoverTargets",
+      params: { discover: true, filter: [{ type: "page" }] } }));
   }
 
   close() {
@@ -1854,7 +1869,26 @@ export async function verifySession(
       (Boolean(result.settingsAnchor?.visible) ||
        Boolean(result.homeSurface?.visible) ||
        Boolean((result.composer ?? result.genericInput)?.visible));
-    const structurePass = l0SettingsPass || l0SurfacePass || (l1ScopePass &&
+    // The compact shell can unmount the sidebar completely. Prove the
+    // active native page, its own toolbar and composer instead of accepting
+    // a generic input, a hidden cached page or an unrelated overlay.
+    const compactShell = () => {
+      if (result.scope?.level !== 'L0' || !['thread', 'home'].includes(result.scope.baseState) ||
+          result.scope.missingL1?.length !== 1 || result.scope.missingL1[0] !== 'left-panel' ||
+          result.sidebar || !result.shell?.visible || !result.composer?.visible) return false;
+      const main = firstVisible(${selectorLiteral("shell-main")});
+      const page = main?.closest?.('[data-app-shell-active-page="true"]');
+      const frame = page?.closest('[data-app-shell-workspace-row="true"]')?.closest(
+        '[data-app-shell-frame="true"][data-app-shell-sidebar-open="false"][data-app-shell-page-sidebar="false"]');
+      // Rendered equations may themselves be editable. Only the editor
+      // within this page's actual composer is a readiness signal.
+      const composer = firstVisible(${selectorLiteral("composer-chrome")});
+      return Boolean(frame && main.contains(composer) && main.contains(composer.closest('[data-app-shell-main-pane]')) &&
+        box(composer.querySelector('[contenteditable="true"]'))?.visible &&
+        box(page.querySelector('[data-app-shell-titlebar="true"] button[data-app-shell-workspace-layout-toggle="main"]'))?.visible);
+    };
+    result.compactShell = compactShell();
+    const structurePass = l0SettingsPass || l0SurfacePass || result.compactShell || (l1ScopePass &&
       (Boolean(result.shell?.visible && result.sidebar?.visible) || genericStructurePass));
     const documentPass = result.documentVisibility === 'visible' && !result.documentHidden;
     const viewportPass = result.viewport.width >= ${MIN_RENDERER_VIEWPORT_WIDTH} &&
@@ -2264,6 +2298,9 @@ async function runWatch(options) {
       }
     });
     paused = await fileExists(options.pauseFile);
+    if (controlsSource) identityAnchor.watchAppWindows(id => {
+      if (!paused && !sessions.has(id) && !targetFailures.has(id)) wake();
+    });
     while (!stopping) {
       signalled = false;
       const cycleStart = Date.now();
@@ -2461,6 +2498,7 @@ async function runWatch(options) {
         if ((targetFailures.get(target.id)?.until ?? 0) > Date.now()) continue;
         let session;
         let earlyScriptId = null;
+        let earlyControls = false;
         try {
           session = await connectTarget(target, options.port);
           if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
@@ -2504,6 +2542,12 @@ async function runWatch(options) {
           }
           if (paused) await removeFromSession(session);
           else if (!earlyApplied || loadedPayload.mediaType === "video") {
+            // Do not queue the toolbar behind a large video transfer. The
+            // normal mount below reconciles the new renderer and its palette.
+            if (controlsSource && loadedPayload.mediaType === "video") {
+              earlyControls = await mountControls(session, controlsSource,
+                { ...studioControlValues(preferences, loadedPayload), codexUpdate }, widgetRevision).catch(() => false);
+            }
             await applyToSession(session, loadedPayload);
           }
           if (!paused) {
@@ -2514,6 +2558,7 @@ async function runWatch(options) {
             }
           }
           sessions.set(target.id, session);
+          if (controlsSource) session.on("Page.domContentEventFired", wake);
           if (controlsSource) session.on("Runtime.consoleAPICalled", ({ type, args }) => {
             if (type === "debug" && args?.length === 1 && args[0].value === "skin-studio:request-ready") wake();
           });
@@ -2521,6 +2566,7 @@ async function runWatch(options) {
           targetFailures.delete(target.id);
           console.log(`[dream-skin] injected target ${target.id}`);
         } catch (error) {
+          if (earlyControls) await session.evaluate("window.__CODEX_SKIN_STUDIO_CONTROLS__?.destroy?.()").catch(() => {});
           await removeEarlyPayload(session, earlyScriptId);
           fallbackTargets.delete(target.id);
           fallbackListeners.delete(target.id);

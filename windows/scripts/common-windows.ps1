@@ -1057,7 +1057,16 @@ function ConvertTo-DreamSkinCodexInstall {
     $applications = @($Manifest.Package.Applications.Application | Where-Object {
       "$($_.Executable)".Replace('/', '\') -ieq 'app\ChatGPT.exe'
     })
-    if ($applications.Count -ne 1) { return $null }
+    # Store builds with Skydive register two launch modes for ChatGPT.exe.
+    # Only the parameterless App is the desktop client. Do not pick by order
+    # or treat arbitrary extra executable matches as trusted aliases.
+    if ($applications.Count -eq 2) {
+      $auxiliary = @($applications | Where-Object { $_.Id -ceq 'Skydive' })
+      if ($auxiliary.Count -ne 1 -or $auxiliary[0].Parameters -cne '--open-skydive') { return $null }
+      $applications = @($applications | Where-Object { $_.Id -ceq 'App' })
+    }
+    if ($applications.Count -ne 1 -or $applications[0].Id -cne 'App') { return $null }
+    if ($applications[0].PSObject.Properties['Parameters'] -and $applications[0].Parameters) { return $null }
     $applicationId = "$($applications[0].Id)"
   } catch {
     return $null
@@ -1091,7 +1100,7 @@ function Get-DreamSkinRegisteredCodexInstalls {
 
 function Get-DreamSkinCodexInstall {
   $installs = @(Get-DreamSkinRegisteredCodexInstalls)
-  if ($installs.Count -eq 0) { throw 'The official OpenAI.Codex Store package is not installed or its identity cannot be validated.' }
+  if ($installs.Count -eq 0) { throw 'STUDIO_CODEX_PACKAGE_INVALID: The official OpenAI.Codex Store package is not installed or its identity cannot be validated.' }
   return $installs[0]
 }
 
@@ -1220,7 +1229,7 @@ function New-DreamSkinUpdaterLogCursor {
     Started = [DateTimeOffset]::UtcNow; Files = @{}; Attempt = $null; AttemptAt = $null; HandoffAt = $null; HasMore = $false
     NewOffers = 0; OfferProof = $null; ToastTags = $null; ToastTargets = @{}; ToastInvocation = $null
     OfferedTicks = 0L; ClickAt = $null; LastClick = [DateTimeOffset]::MinValue; PendingWindow = $null
-    LastReturned = $null; MainLog = $null; Signals = $null; ToastProcess = $null
+    LastReturned = $null; MainLog = $null; Signals = $null; ToastProcess = $null; TrayProcess = $null
     ToastServiceHint = $null; ToastServiceId = 0; ToastServiceCreated = $null }
   Read-DreamSkinUpdaterLog -Cursor $cursor -Baseline | Out-Null
   return $cursor
@@ -1650,11 +1659,93 @@ function Get-DreamSkinToastParent {
 
 # Cache only a proven, still-live WPN process. No click is inferred from a
 # filename, a PID, a new window, or the fact that a second client is running.
+# A shell-started desktop client can outlive its window in the notification
+# area. A bare launch is never a toast and never authorizes a close.
+function Test-DreamSkinTrayClient {
+  param($Client, $Browser, [string]$Executable)
+  if (!$Client -or !$Client.CreationDate -or $Client.ProcessId -le 0 -or
+      $Client.ProcessId -eq $Browser.Id -or $Client.SessionId -ne $Browser.SessionId -or
+      $Client.ExecutablePath -ine $Executable -or !$Executable) { return $false }
+  $line = "$($Client.CommandLine)".Trim()
+  return ($line -ieq ('"' + $Executable + '"') -or $line -ieq $Executable)
+}
+
+function Watch-DreamSkinTrayClient {
+  param($Cursor, $Browser, $Codex, $Candidates)
+  if ($Cursor.TrayProcess) {
+    if (!$Cursor.TrayProcess.HasExited) { return }
+    $Cursor.Signals.WatchTray(0)
+    $Cursor.TrayProcess.Dispose()
+    $Cursor.TrayProcess = $null
+  }
+  foreach ($entry in $Candidates) {
+    if (!(Test-DreamSkinTrayClient $entry $Browser $Codex.Executable)) { continue }
+    $client = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
+    if (!$client) { continue }
+    try {
+      $null = $client.Handle
+      if ($client.HasExited -or $Browser.HasExited -or $client.Path -ine $Codex.Executable -or
+          $client.SessionId -ne $Browser.SessionId -or
+          [Math]::Abs(($client.StartTime.ToUniversalTime() - $entry.CreationDate.ToUniversalTime()).Ticks) -ge 10) { continue }
+      $Cursor.Signals.WatchTray([uint32]$client.Id)
+      $Cursor.TrayProcess = $client
+      $client = $null
+      break
+    } finally { if ($client) { $client.Dispose() } }
+  }
+}
+
+# SW_SHOW alone can leave Electron's document hidden and video suspended.
+# Forward a normal open to the already running private profile, never to the
+# default Store client. Only a verified, previously hidden session needs this.
+function Invoke-DreamSkinHiddenProfileWake {
+  param($Browser, $State, $Root, $Codex, $Signals = $null, [uint32]$PlainId = 0)
+  try {
+    $Browser.Refresh()
+    if ($Browser.HasExited -or $Browser.MainWindowHandle -ne [IntPtr]::Zero -or
+        $Browser.Id -ne $State.managedCodexPid -or $Browser.Path -ine $Codex.Executable -or
+        $Browser.StartTime.ToUniversalTime().ToString('o') -cne $State.managedCodexStartedAt -or
+        !$Codex.RegisteredPackageVerified -or $Codex.PackageFullName -cne $State.codexPackageFullName) { return }
+    $profile = Join-Path $Root 'cdp-profile'
+    if (!(Test-DreamSkinPathEqual $profile $State.profilePath)) { return }
+    Assert-DreamSkinNoReparseComponents -Path $profile
+    $entry = Get-DreamSkinToastProcessRecord $Browser.Id ([IO.Path]::GetFileName($Codex.Executable))
+    if (!$entry -or $entry.ExecutablePath -ine $Codex.Executable -or $entry.SessionId -ne $Browser.SessionId) { return }
+    $line = $entry.CommandLine
+    if (!(Test-DreamSkinReconnectCommand $line $Codex.Executable $State.port $profile)) {
+      $aliasPath = Get-DreamSkinVerifiedExecutionAlias -Codex $Codex
+      if (!$aliasPath) { return }
+      $prefix = '"' + $aliasPath + '" '
+      if ($aliasPath -notmatch '\s' -and $line.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $line = $aliasPath + ' ' + $line.Substring($prefix.Length)
+      }
+      if (!(Test-DreamSkinReconnectCommand $line $aliasPath $State.port $profile)) { return }
+    }
+    if ($Browser.HasExited -or !(Test-DreamSkinUpdateSessionCurrent $Root $State) -or
+        ($Signals -and !$Signals.CanRestoreTray($PlainId))) { return }
+    $null = Start-DreamSkinCodexDirect -Codex $Codex -Arguments @("--user-data-dir=$profile")
+  } catch { Write-Verbose 'Private profile wake unavailable; keeping the existing windows.' }
+}
+
+function Restore-DreamSkinTrayWindow {
+  param($Cursor, $Browser, $Owner, $State, $Root, $Codex)
+  $other = $Cursor.TrayProcess
+  if (!$other -or $other.HasExited -or $Owner.HasExited -or $Cursor.HasMore -or
+      $Cursor.PendingWindow -or $other.Path -ine $Codex.Executable -or
+      !(Test-DreamSkinToastEndpoint $State $Browser $Codex) -or
+      !(Test-DreamSkinUpdateSessionCurrent -Root $Root -Original $State) -or
+      $other.HasExited -or $Browser.HasExited -or $Owner.HasExited) { return $false }
+  Invoke-DreamSkinHiddenProfileWake $Browser $State $Root $Codex $Cursor.Signals $other.Id
+  if ($other.HasExited -or $Browser.HasExited -or $Owner.HasExited) { return $false }
+  return $Cursor.Signals.RestoreTray([uint32]$other.Id)
+}
+
 function Watch-DreamSkinToastProcess {
   param([hashtable]$Cursor, [object]$Browser, [object]$Codex, [int]$NewId = 0)
   if (!$Cursor.Signals -or $Browser.HasExited -or !$Codex) { return }
-  if ($Cursor.ToastProcess) {
-    if (!$Cursor.ToastProcess.HasExited) { return }
+  if ($Cursor.ToastProcess -and !$Cursor.ToastProcess.HasExited -and
+      $Cursor.TrayProcess -and !$Cursor.TrayProcess.HasExited) { return }
+  if ($Cursor.ToastProcess -and $Cursor.ToastProcess.HasExited) {
     $Cursor.Signals.WatchToast(0)
     $Cursor.ToastProcess.Dispose()
     $Cursor.ToastProcess = $null
@@ -1673,6 +1764,8 @@ function Watch-DreamSkinToastProcess {
     if ($hosts.Count -eq 1) { $Cursor.ToastServiceHint = $hosts[0] }
     $candidates = $rows | Where-Object { $_.Name -ieq $exeName }
   }
+  try { Watch-DreamSkinTrayClient $Cursor $Browser $Codex $candidates } catch { Write-Verbose 'Tray client could not be verified.' }
+  if ($Cursor.ToastProcess) { return }
   foreach ($child in $candidates) {
     if (!$child.ParentProcessId -or $child.SessionId -ne $Browser.SessionId -or
         $child.ProcessId -eq $Browser.Id -or $child.ExecutablePath -ine $Codex.Executable -or
@@ -3114,6 +3207,107 @@ namespace CodexDreamSkin {
         return hint.Pid;
       }
 
+      // Observe only the verified plain client's foreground events. A location
+      // in an Explorer-owned tray is required, never just a SHOW or Alt+Tab.
+      [StructLayout(LayoutKind.Sequential)] private struct TrayPoint { public int X, Y; }
+      [StructLayout(LayoutKind.Sequential)] private struct TrayBox { public int Left, Top, Right, Bottom; }
+      [DllImport("user32.dll")] private static extern bool GetCursorPos(out TrayPoint point);
+      [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out TrayBox rect);
+      [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+      [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+      private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+      private IntPtr trayHook, overflowHook, trayFrame;
+      private uint trayPid, shellPid, trayTime, trayInput, overflowTime;
+      private bool trayWasVisible;
+      private static bool InTray(IntPtr hwnd, uint shell, TrayPoint point) {
+        uint pid;
+        TrayBox box;
+        return hwnd != IntPtr.Zero && shell != 0 && GetWindowThreadProcessId(hwnd, out pid) != 0 &&
+          pid == shell && GetWindowRect(hwnd, out box) && point.X >= box.Left && point.X < box.Right &&
+          point.Y >= box.Top && point.Y < box.Bottom;
+      }
+      private bool AtTray(uint time) {
+        TrayPoint point;
+        uint shell;
+        if (GetWindowThreadProcessId(GetShellWindow(), out shell) == 0 || shell == 0 ||
+            !GetCursorPos(out point)) return false;
+        if (shell == shellPid && overflowTime != 0 && unchecked(time - overflowTime) <= 500) return true;
+        IntPtr taskbar = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null);
+        if (taskbar != IntPtr.Zero && InTray(FindWindowExW(taskbar, IntPtr.Zero, "TrayNotifyWnd", null), shell, point))
+          return true;
+        foreach (string name in new string[] { "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow" }) {
+          IntPtr overflow = FindWindowExW(IntPtr.Zero, IntPtr.Zero, name, null);
+          if (IsWindowVisible(overflow) && InTray(overflow, shell, point)) return true;
+        }
+        return false;
+      }
+      public void WatchTray(uint pid) {
+        if (trayHook != IntPtr.Zero) UnhookWinEvent(trayHook);
+        if (overflowHook != IntPtr.Zero) UnhookWinEvent(overflowHook);
+        trayHook = overflowHook = trayFrame = IntPtr.Zero;
+        trayPid = overflowTime = shellPid = 0;
+        if (pid == 0 || pid == browser) return;
+        trayPid = pid;
+        trayHook = SetWinEventHook(3, 3, IntPtr.Zero, onEvent, pid, 0, 0);
+        // The hidden-icons flyout may vanish just before the app gains focus.
+        if (GetWindowThreadProcessId(GetShellWindow(), out shellPid) != 0 && shellPid != 0)
+          overflowHook = SetWinEventHook(0x8003, 0x8003, IntPtr.Zero, onEvent, shellPid, 0, 0);
+      }
+      public bool HasTray { get { return trayFrame != IntPtr.Zero; } }
+      public void DropTray() { trayFrame = IntPtr.Zero; }
+      [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+      [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr hwnd);
+      [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint from, uint to, bool attach);
+      private void RetryTrayFocus(IntPtr frame) {
+        // A watcher runs in the background. Share input only with the exact
+        // foreground ChatGPT frame that the tray just restored, never with
+        // Explorer, another app or an unrelated window of the same client.
+        uint pid;
+        uint thread = GetWindowThreadProcessId(frame, out pid);
+        uint currentThread = GetCurrentThreadId();
+        if (thread == 0 || thread == currentThread || pid != trayPid || IsHungAppWindow(frame) ||
+            GetForegroundWindow() != frame || InputStamp() != trayInput ||
+            !AttachThreadInput(currentThread, thread, true)) return;
+        try {
+          if (GetForegroundWindow() == frame && InputStamp() == trayInput &&
+              GetWindowThreadProcessId(frame, out pid) == thread && pid == trayPid)
+            Present(browser);
+        } finally { AttachThreadInput(currentThread, thread, false); }
+      }
+      public bool CanRestoreTray(uint pid) {
+        uint owner;
+        return trayFrame != IntPtr.Zero && pid != 0 && pid == trayPid && pid != browser &&
+          unchecked((uint)Environment.TickCount - trayTime) <= 1200 && trayInput == InputStamp() &&
+          GetForegroundWindow() == trayFrame && MainWindow(trayFrame) &&
+          GetWindowThreadProcessId(trayFrame, out owner) != 0 && owner == pid;
+      }
+      public bool RestoreTray(uint pid) {
+        IntPtr frame = trayFrame;
+        DropTray();
+        uint owner;
+        if (frame == IntPtr.Zero || pid == 0 || pid != trayPid || pid == browser ||
+            unchecked((uint)Environment.TickCount - trayTime) > 1200 || trayInput != InputStamp() ||
+            !MainWindow(frame) || GetWindowThreadProcessId(frame, out owner) == 0 || owner != pid) return false;
+        if (GetForegroundWindow() == frame && !Present(browser)) return false;
+        // SW_SHOW is asynchronous. Never hide a pre-existing window or leave
+        // the user without a usable foreground window if Windows denies focus.
+        for (int attempt = 0; attempt < 25; attempt++) {
+          IntPtr active = GetForegroundWindow();
+          if (InputStamp() != trayInput || active == IntPtr.Zero) return false;
+          if (active != frame) {
+            if (GetWindowThreadProcessId(active, out owner) == 0 || owner != browser ||
+                !MainWindow(active) || IsIconic(active)) return false;
+            if (!trayWasVisible && GetForegroundWindow() == active && InputStamp() == trayInput &&
+                GetWindowThreadProcessId(frame, out owner) != 0 && owner == pid && MainWindow(frame))
+              ShowWindowAsync(frame, 0);
+            return true;
+          }
+          System.Threading.Thread.Sleep(10);
+          if (attempt == 3) RetryTrayFocus(frame);
+        }
+        return false;
+      }
+
       public void WatchToast(uint pid) {
         if (toast == pid && showHook != IntPtr.Zero) return;
         if (showHook != IntPtr.Zero) UnhookWinEvent(showHook);
@@ -3131,6 +3325,26 @@ namespace CodexDreamSkin {
         uint owner;
         if (hwnd == IntPtr.Zero || obj != 0 || child != 0 ||
             GetWindowThreadProcessId(hwnd, out owner) == 0) return;
+        if (hook == overflowHook && owner == shellPid && kind == 0x8003) {
+          var cls = new System.Text.StringBuilder(64);
+          TrayPoint pt;
+          if (GetClassName(hwnd, cls, cls.Capacity) > 0 &&
+              (cls.ToString() == "TopLevelWindowForOverflowXamlIsland" || cls.ToString() == "NotifyIconOverflowWindow") &&
+              GetCursorPos(out pt) && InTray(hwnd, shellPid, pt)) overflowTime = time;
+          return;
+        }
+        if (hook == trayHook && owner == trayPid && kind == 3) {
+          uint input = InputStamp();
+          int elapsed = unchecked((int)(time - input));
+          if (input != 0 && elapsed >= -80 && elapsed <= 600 && MainWindow(hwnd) &&
+              GetForegroundWindow() == hwnd && AtTray(time)) {
+            trayFrame = hwnd; trayTime = time; trayInput = input;
+            trayWasVisible = previous == null || previous.Contains(owner);
+            overflowTime = 0;
+            wake = true;
+          }
+          return;
+        }
         if (hook == showHook && owner == toast && kind == 0x8000) { PrepareFrame(hwnd); return; }
         if (hook == showHook && owner == toast && kind == 0x8001) {
           if (preparedHandle == hwnd) preparedHandle = IntPtr.Zero;
@@ -3201,6 +3415,7 @@ namespace CodexDreamSkin {
       }
 
       public void Dispose() {
+        WatchTray(0);
         if (focusHook != IntPtr.Zero) UnhookWinEvent(focusHook);
         if (showHook != IntPtr.Zero) UnhookWinEvent(showHook);
         if (resumeHook != IntPtr.Zero) UnhookWinEvent(resumeHook);
@@ -4321,11 +4536,11 @@ function Test-DreamSkinPlainClients {
   return ($mains -gt 0)
 }
 
-# Approve only the original HWND. Never use a package-wide Quit after launch:
-# it could also hit the brand new window. A denied close leaves both usable.
+# File > Quit is scoped to the explicitly authorized original client.
+# Updating and notification routing never inherit permission to quit.
 function Complete-DreamSkinWindowSwitch {
   param([object]$Codex, [int]$ProcessId, [long]$StartedTicks, [IntPtr]$Window,
-    [int]$ManagedId, [string]$ManagedStartedAt)
+    [int]$ManagedId, [string]$ManagedStartedAt, [switch]$QuitOriginal)
   if (!$Window -or $ProcessId -le 0 -or $ManagedId -le 0 -or $ProcessId -eq $ManagedId -or !$ManagedStartedAt) { return $false }
   $old = $null
   $new = $null
@@ -4342,6 +4557,24 @@ function Complete-DreamSkinWindowSwitch {
         !(Test-DreamSkinOwnedMainWindow $ProcessId $Window) -or
         !(Test-DreamSkinOwnedMainWindow $ManagedId $new.MainWindowHandle) -or
         $old.HasExited -or $new.HasExited) { return $false }
+    if ($QuitOriginal) {
+      # Closing a window can leave both the tray icon and the session lock alive.
+      $quit = Get-DreamSkinNormalQuitCommand -Target $old
+      if (!$quit -or $quit.Cancelled) { return $false }
+      try {
+        $old.Refresh()
+        $new.Refresh()
+        if ($quit.Window -ne $Window -or $old.HasExited -or $new.HasExited -or
+            $old.MainWindowHandle -ne $Window -or $old.StartTime.ToUniversalTime().Ticks -ne $StartedTicks -or
+            $new.StartTime.ToUniversalTime().ToString('o') -cne $ManagedStartedAt -or
+            (Test-DreamSkinExternalDebugger $old) -or
+            !(Test-DreamSkinOwnedMainWindow $ProcessId $Window) -or
+            !(Test-DreamSkinOwnedMainWindow $ManagedId $new.MainWindowHandle)) { return $false }
+        # Invoke once, even if the accessibility provider disconnects while exiting.
+        try { $quit.Command.Invoke() } catch { Write-Verbose 'Checking whether the original client exited.' }
+        return ($old.WaitForExit(12000) -and $old.HasExited -and !$new.HasExited)
+      } finally { if (!$old.HasExited) { try { $quit.Menu.Collapse() } catch {} } }
+    }
     return [CodexDreamSkin.TaskbarWindow]::ReturnToOriginal([uint32]$ManagedId, [uint32]$ProcessId, $Window)
   } catch { return $false }
   finally {

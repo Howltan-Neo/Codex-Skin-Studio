@@ -1139,6 +1139,41 @@ try {
     throw 'An invalid packaged-app application ID was accepted.'
   }
   $fakeManifest.Package.Applications.Application[1].Id = 'App'
+  $originalEntries = $fakeManifest.Package.Applications.Application
+  # Windows PowerShell exposes uap10:Parameters through its XML adapter.
+  [xml]$storeManifest = @'
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10">
+  <Applications>
+    <Application Id="Skydive" Executable="app/ChatGPT.exe" uap10:Parameters="--open-skydive"/>
+    <Application Id="App" Executable="app/ChatGPT.exe"/>
+    <Application Id="CodexCoreCommandRunner" Executable="app/resources/codex-command-runner.exe"/>
+  </Applications>
+</Package>
+'@
+  $storeInstall = ConvertTo-DreamSkinCodexInstall -Package $fakePackage -Manifest $storeManifest
+  if (!$storeInstall -or $storeInstall.AppUserModelId -cne 'OpenAI.Codex_test!App') {
+    throw 'Store XML with a namespaced secondary launch mode was not recognized.'
+  }
+  $primary = $originalEntries[1]
+  $skydive = [pscustomobject]@{ Id = 'Skydive'; Executable = 'app\ChatGPT.exe'; Parameters = '--open-skydive' }
+  foreach ($entries in @(@($primary, $skydive), @($skydive, $originalEntries[0], $primary))) {
+    $fakeManifest.Package.Applications.Application = $entries
+    $resolved = ConvertTo-DreamSkinCodexInstall -Package $fakePackage -Manifest $fakeManifest
+    if (!$resolved -or $resolved.AppUserModelId -cne 'OpenAI.Codex_test!App') {
+      throw 'The Store desktop entry must be selected independently of Skydive order.'
+    }
+  }
+  $wrongMode = [pscustomobject]@{ Id = 'Skydive'; Executable = 'app/ChatGPT.exe'; Parameters = '--unexpected' }
+  $redirectedMain = [pscustomobject]@{ Id = 'App'; Executable = 'app/ChatGPT.exe'; Parameters = '--open-skydive' }
+  foreach ($entries in @(@($skydive), @($primary, $primary), @($primary, $wrongMode),
+      @($redirectedMain, $skydive), @($primary, $skydive, $skydive))) {
+    $fakeManifest.Package.Applications.Application = $entries
+    if ($null -ne (ConvertTo-DreamSkinCodexInstall -Package $fakePackage -Manifest $fakeManifest)) {
+      throw 'Ambiguous or non-desktop Store entry accepted.'
+    }
+  }
+  $fakeManifest.Package.Applications.Application = $originalEntries
   $fakeManifest.Package.Applications.Application += [pscustomobject]@{ Id = 'Duplicate'; Executable = 'app\ChatGPT.exe' }
   if ($null -ne (ConvertTo-DreamSkinCodexInstall -Package $fakePackage -Manifest $fakeManifest)) {
     throw 'An ambiguous packaged-app manifest was accepted.'

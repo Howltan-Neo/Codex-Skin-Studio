@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([Parameter(Mandatory)][string]$SetupPath, [switch]$Fresh)
 
 $ErrorActionPreference = 'Stop'
@@ -53,12 +53,51 @@ if (-not $hostPackage -and (Get-Command winget.exe -ErrorAction SilentlyContinue
 
 $state = Split-Path $engine -Parent
 if ($hostPackage -and !$Fresh) {
-  $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
-  Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe' -OutFile $previous
-  if ((Get-FileHash $previous).Hash -ne '389b06d5234b126daf98585ccfeebc38072a50db1fafa4c57a9724f30a32fef1') { throw 'Prior release checksum mismatch.' }
-  if ((Invoke-SmokeProcess $previous @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"")) -ne 0) { throw 'Prior public release did not install.' }
+  [xml]$manifest = Get-Content -LiteralPath (Join-Path $hostPackage.InstallLocation 'AppxManifest.xml') -Raw -Encoding utf8
+  $entries = @($manifest.Package.Applications.Application | Where-Object {
+    "$($_.Executable)".Replace('/', '\') -ieq 'app\ChatGPT.exe'
+  })
+  $baseline = 'public v2.0.1'
+  if ($entries.Count -eq 2) {
+    # v2.3.6 predates Skydive. Backport only the validated desktop selector
+    # to a disposable build, leaving the installer under test untouched.
+    $desktop = @($entries | Where-Object { $_.Id -ceq 'App' -and !$_.Parameters })
+    $aux = @($entries | Where-Object { $_.Id -ceq 'Skydive' -and $_.Parameters -ceq '--open-skydive' })
+    if ($desktop.Count -ne 1 -or $aux.Count -ne 1) { throw 'Unknown Store entry pair.' }
+    $baseline = 'v2.3.6 with App/Skydive selection backport'
+    $legacy = Join-Path $env:GITHUB_WORKSPACE 'legacy'
+    if ((git -C $legacy rev-parse HEAD) -cne 'e8700c14bc8a4adc27000bfe2b60a7e8f745dec5') { throw 'Unexpected fixture revision.' }
+    $common = Join-Path $legacy 'windows/scripts/common-windows.ps1'
+    $source = [IO.File]::ReadAllText($common)
+    $guard = '    if ($applications.Count -ne 1) { return $null }'
+    if ($source.Split([string[]]@($guard), [StringSplitOptions]::None).Count -ne 2) { throw 'Legacy selector changed.' }
+    $selector = @'
+    if ($applications.Count -eq 2) {
+      $auxiliary = @($applications | Where-Object { $_.Id -ceq 'Skydive' })
+      if ($auxiliary.Count -ne 1 -or $auxiliary[0].Parameters -cne '--open-skydive') { return $null }
+      $applications = @($applications | Where-Object { $_.Id -ceq 'App' })
+    }
+    if ($applications.Count -ne 1 -or $applications[0].Id -cne 'App') { return $null }
+    if ($applications[0].PSObject.Properties['Parameters'] -and $applications[0].Parameters) { return $null }
+'@
+    [IO.File]::WriteAllText($common, $source.Replace($guard, $selector), [Text.UTF8Encoding]::new($true))
+    $out = Join-Path $env:RUNNER_TEMP 'legacy-setup'
+    Push-Location $legacy
+    try {
+      node tools/build-theme-manager.mjs
+      if ($LASTEXITCODE) { throw 'Legacy theme manager build failed.' }
+      ./windows/installer/build-release.ps1 -OutputDirectory $out
+    } finally { Pop-Location }
+    $previous = Join-Path $out 'CodexSkinStudio-Setup-v2.3.6.exe'
+  } else {
+    $previous = Join-Path $env:RUNNER_TEMP 'previous-studio-setup.exe'
+    Invoke-WebRequest -Uri 'https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.0.1/CodexSkinStudio-Setup-v2.0.1.exe' -OutFile $previous
+    if ((Get-FileHash $previous).Hash -ne '389b06d5234b126daf98585ccfeebc38072a50db1fafa4c57a9724f30a32fef1') { throw 'Prior release checksum mismatch.' }
+  }
+  Write-Host "Upgrade baseline: $baseline (host $($hostPackage.Version))"
+  if ((Invoke-SmokeProcess $previous @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"")) -ne 0) { throw "Failed to install $baseline." }
   $state = Split-Path $engine -Parent
-  Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') 'public-installed'
+  Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') $baseline
   $settings = Join-Path $state 'manager-settings.json'
   $fixtureDir = Join-Path $env:RUNNER_TEMP 'upgrade-wallpapers'
   [void][IO.Directory]::CreateDirectory($fixtureDir)
@@ -100,7 +139,7 @@ if (-not $hostPackage) {
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
-if (!$Fresh) { Write-Host 'PASS: prior public v2.0.1 to candidate retained manager settings and active theme.' }
+if (!$Fresh) { Write-Host "PASS: $baseline to candidate retained manager settings and active theme." }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }

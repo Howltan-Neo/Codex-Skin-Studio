@@ -323,6 +323,15 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
   const proof = salt + createHash("sha256").update(salt + "Studio 工作区").digest("hex").toUpperCase();
   async function simulate(options = {}) {
     let clicks = 0, current = options.selected, tick = 0;
+    let retryCount = 0;
+    const control = { getClientRects: () => [{}], closest: () => null };
+    const retry = { ...control, innerText: "重试", click() { retryCount++; } };
+    const fork = { ...control, innerText: "创建聊天分支", click() { assert.fail("must never fork"); } };
+    retry.parentElement = { ...control, innerText: options.unrelated ? "生成失败" :
+      "已在另一个应用中打开 请先在那边关闭会话，才能在这里继续。 重试 创建聊天分支",
+      querySelectorAll: () => [retry, fork] };
+    const frame = { isConnected: true, querySelectorAll: selector => selector === "button"
+      ? [retry, fork] : options.locked && (!retryCount || options.stuck) ? [] : [control] };
     const events = new Map();
     const row = {
       isConnected: true,
@@ -345,7 +354,7 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
       setTimeout: (cb, ms) => { tick += ms; if (options.interrupt) events.get("pointerdown")?.(); cb(); },
       document: {
         documentElement: { getAttribute: () => "active" },
-        hidden: false, querySelector: () => null,
+        hidden: false, querySelector: selector => selector === "[data-app-shell-frame]" ? frame : null,
         querySelectorAll: selector => {
           assert.ok(selector.includes("aside.app-shell-left-panel") && selector.includes('host-id="local"'));
           if (options.secondEntry) {
@@ -365,8 +374,13 @@ test("Restart opens at most one unambiguous local row and yields to the user's i
     };
     const result = await runInNewContext("(" + restoreStudioSelection.toString() + ")(proof)", env);
     assert.equal(events.size, 0);
+    assert.equal(retryCount, options.retries ?? 0);
     return { clicks, result };
   }
+  assert.deepEqual(await simulate({ selected: true, locked: true, retries: 1 }), { clicks: 0, result: true });
+  assert.deepEqual(await simulate({ locked: true, stuck: true, retries: 1 }), { clicks: 1, result: false });
+  assert.deepEqual(await simulate({ selected: true, locked: true, unrelated: true }), { clicks: 0, result: false });
+  assert.deepEqual(await simulate({ selected: true, locked: true, interrupt: true }), { clicks: 0, result: false });
   assert.deepEqual(await simulate(), { clicks: 1, result: true });
   assert.deepEqual(await simulate({ selected: true }), { clicks: 0, result: true });
   assert.deepEqual(await simulate({ secondEntry: true }), { clicks: 1, result: true });
