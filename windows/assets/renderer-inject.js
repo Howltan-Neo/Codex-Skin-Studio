@@ -92,7 +92,7 @@
   // is needlessly expensive. Fall back to general matching for other CSS.
   const fadeOwner = "[data-app-shell-main-content-top-fade]";
   const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
-  const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-dream-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]))","attribute":"data-dream-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-dream-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-dream-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-dream-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-dream-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-ds-part=\"main\"])","attribute":"data-dream-has-5","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-5]), :is(* [data-ds-part=\"main\"]):not(*))"},{"selector":":has([data-ds-part=\"main\"], [data-ds-part=\"home\"])","attribute":"data-dream-has-6","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-6]), :is(* [data-ds-part=\"main\"], * [data-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-dream-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-dream-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-dream-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-dream-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-dream-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-dream-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-dream-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-dream-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(#codex-dream-skin-media)","attribute":"data-dream-has-13","branches":[{"selector":"#codex-dream-skin-media","relation":"descendant"}],"replacement":":is(:where([data-dream-has-13]), :is(* #codex-dream-skin-media):not(*))"},{"selector":":has(> .bg-background-mode-toggle-track)","attribute":"data-dream-has-14","branches":[{"selector":".bg-background-mode-toggle-track","relation":"child"}],"replacement":":is(:where([data-dream-has-14]), :is(* > .bg-background-mode-toggle-track):not(*))"},{"selector":":has(> .\\@container\\/settings-row progress)","attribute":"data-dream-has-15","branches":[{"selector":".\\@container\\/settings-row progress","relation":"child"}],"replacement":":is(:where([data-dream-has-15]), :is(* > .\\@container\\/settings-row progress):not(*))"},{"selector":":has(#codex-skin-studio-scene[data-ready])","attribute":"data-dream-has-16","branches":[{"selector":"#codex-skin-studio-scene[data-ready]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-16]), :is(* #codex-skin-studio-scene[data-ready]):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-dream-has-17","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-dream-has-17]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-18","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-dream-has-18]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-19","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-19]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-dream-has-20","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-20]), :is(* table):not(*))"},{"selector":":has(> [data-thread-user-message-navigation-tooltip-preview])","attribute":"data-dream-has-21","branches":[{"selector":"[data-thread-user-message-navigation-tooltip-preview]","relation":"child"}],"replacement":":is(:where([data-dream-has-21]), :is(* > [data-thread-user-message-navigation-tooltip-preview]):not(*))"},{"selector":":has(> div > [data-codex-escape-boundary])","attribute":"data-dream-has-22","branches":[{"selector":"div > [data-codex-escape-boundary]","relation":"child"}],"replacement":":is(:where([data-dream-has-22]), :is(* > div > [data-codex-escape-boundary]):not(*))"},{"selector":":has(> [role=\"menubar\"][data-orientation=\"horizontal\"])","attribute":"data-dream-has-23","branches":[{"selector":"[role=\"menubar\"][data-orientation=\"horizontal\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-23]), :is(* > [role=\"menubar\"][data-orientation=\"horizontal\"]):not(*))"},{"selector":":has(> [data-app-shell-workspace-row])","attribute":"data-dream-has-24","branches":[{"selector":"[data-app-shell-workspace-row]","relation":"child"}],"replacement":":is(:where([data-dream-has-24]), :is(* > [data-app-shell-workspace-row]):not(*))"},{"selector":":has([data-app-shell-inline-page-header=\"true\"])","attribute":"data-dream-has-25","branches":[{"selector":"[data-app-shell-inline-page-header=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-25]), :is(* [data-app-shell-inline-page-header=\"true\"]):not(*))"},{"selector":":has([data-sidebar-destination=\"builtin:automations\"][data-selected])","attribute":"data-dream-has-26","branches":[{"selector":"[data-sidebar-destination=\"builtin:automations\"][data-selected]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-26]), :is(* [data-sidebar-destination=\"builtin:automations\"][data-selected]):not(*))"},{"selector":":has([data-sidebar-navigation-root] [data-slate-sidebar-content])","attribute":"data-dream-has-27","branches":[{"selector":"[data-sidebar-navigation-root] [data-slate-sidebar-content]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-27]), :is(* [data-sidebar-navigation-root] [data-slate-sidebar-content]):not(*))"},{"selector":":has([data-thread-title-trigger])","attribute":"data-dream-has-28","branches":[{"selector":"[data-thread-title-trigger]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-28]), :is(* [data-thread-title-trigger]):not(*))"},{"selector":":has(> [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-29","branches":[{"selector":"[data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-29]), :is(* > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has([data-local-conversation-final-assistant])","attribute":"data-dream-has-30","branches":[{"selector":"[data-local-conversation-final-assistant]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-30]), :is(* [data-local-conversation-final-assistant]):not(*))"},{"selector":":has([class*=\"ComposerDropdownLabelValueContent-\"])","attribute":"data-dream-has-31","branches":[{"selector":"[class*=\"ComposerDropdownLabelValueContent-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-31]), :is(* [class*=\"ComposerDropdownLabelValueContent-\"]):not(*))"},{"selector":":has(.text-warning)","attribute":"data-dream-has-32","branches":[{"selector":".text-warning","relation":"descendant"}],"replacement":":is(:where([data-dream-has-32]), :is(* .text-warning):not(*))"},{"selector":":has([data-browser-sidebar-address-input])","attribute":"data-dream-has-33","branches":[{"selector":"[data-browser-sidebar-address-input]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-33]), :is(* [data-browser-sidebar-address-input]):not(*))"},{"selector":":has(+ :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-34","branches":[{"selector":":is([data-turn-activity-window], [data-history-section])[data-open=\"true\"]","relation":"adjacent"},{"selector":"[data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"adjacent"}],"replacement":":is(:where([data-dream-has-34]), :is(* + :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], * + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has(> [data-d-table-viewport])","attribute":"data-dream-has-35","branches":[{"selector":"[data-d-table-viewport]","relation":"child"}],"replacement":":is(:where([data-dream-has-35]), :is(* > [data-d-table-viewport]):not(*))"},{"selector":":has([data-d-component=\"radio-group\"])","attribute":"data-dream-has-36","branches":[{"selector":"[data-d-component=\"radio-group\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-36]), :is(* [data-d-component=\"radio-group\"]):not(*))"}]
+  const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-dream-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]))","attribute":"data-dream-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-dream-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-dream-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-dream-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-dream-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-ds-part=\"main\"])","attribute":"data-dream-has-5","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-5]), :is(* [data-ds-part=\"main\"]):not(*))"},{"selector":":has([data-ds-part=\"main\"], [data-ds-part=\"home\"])","attribute":"data-dream-has-6","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-6]), :is(* [data-ds-part=\"main\"], * [data-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-dream-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-dream-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-dream-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-dream-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-dream-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-dream-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-dream-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-dream-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(#codex-dream-skin-media)","attribute":"data-dream-has-13","branches":[{"selector":"#codex-dream-skin-media","relation":"descendant"}],"replacement":":is(:where([data-dream-has-13]), :is(* #codex-dream-skin-media):not(*))"},{"selector":":has(> .bg-background-mode-toggle-track)","attribute":"data-dream-has-14","branches":[{"selector":".bg-background-mode-toggle-track","relation":"child"}],"replacement":":is(:where([data-dream-has-14]), :is(* > .bg-background-mode-toggle-track):not(*))"},{"selector":":has(> .\\@container\\/settings-row progress)","attribute":"data-dream-has-15","branches":[{"selector":".\\@container\\/settings-row progress","relation":"child"}],"replacement":":is(:where([data-dream-has-15]), :is(* > .\\@container\\/settings-row progress):not(*))"},{"selector":":has(#codex-skin-studio-scene[data-ready])","attribute":"data-dream-has-16","branches":[{"selector":"#codex-skin-studio-scene[data-ready]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-16]), :is(* #codex-skin-studio-scene[data-ready]):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-dream-has-17","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-dream-has-17]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-18","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-dream-has-18]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-19","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-19]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-dream-has-20","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-20]), :is(* table):not(*))"},{"selector":":has(> [data-thread-user-message-navigation-tooltip-preview])","attribute":"data-dream-has-21","branches":[{"selector":"[data-thread-user-message-navigation-tooltip-preview]","relation":"child"}],"replacement":":is(:where([data-dream-has-21]), :is(* > [data-thread-user-message-navigation-tooltip-preview]):not(*))"},{"selector":":has(> div > [data-codex-escape-boundary])","attribute":"data-dream-has-22","branches":[{"selector":"div > [data-codex-escape-boundary]","relation":"child"}],"replacement":":is(:where([data-dream-has-22]), :is(* > div > [data-codex-escape-boundary]):not(*))"},{"selector":":has(> [role=\"menubar\"][data-orientation=\"horizontal\"])","attribute":"data-dream-has-23","branches":[{"selector":"[role=\"menubar\"][data-orientation=\"horizontal\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-23]), :is(* > [role=\"menubar\"][data-orientation=\"horizontal\"]):not(*))"},{"selector":":has(> [data-app-shell-workspace-row])","attribute":"data-dream-has-24","branches":[{"selector":"[data-app-shell-workspace-row]","relation":"child"}],"replacement":":is(:where([data-dream-has-24]), :is(* > [data-app-shell-workspace-row]):not(*))"},{"selector":":has([data-app-shell-inline-page-header=\"true\"])","attribute":"data-dream-has-25","branches":[{"selector":"[data-app-shell-inline-page-header=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-25]), :is(* [data-app-shell-inline-page-header=\"true\"]):not(*))"},{"selector":":has([data-sidebar-destination=\"builtin:automations\"][data-selected])","attribute":"data-dream-has-26","branches":[{"selector":"[data-sidebar-destination=\"builtin:automations\"][data-selected]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-26]), :is(* [data-sidebar-destination=\"builtin:automations\"][data-selected]):not(*))"},{"selector":":has([data-sidebar-navigation-root] [data-slate-sidebar-content])","attribute":"data-dream-has-27","branches":[{"selector":"[data-sidebar-navigation-root] [data-slate-sidebar-content]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-27]), :is(* [data-sidebar-navigation-root] [data-slate-sidebar-content]):not(*))"},{"selector":":has([data-thread-title-trigger])","attribute":"data-dream-has-28","branches":[{"selector":"[data-thread-title-trigger]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-28]), :is(* [data-thread-title-trigger]):not(*))"},{"selector":":has(> [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-29","branches":[{"selector":"[data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-29]), :is(* > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has([data-local-conversation-final-assistant])","attribute":"data-dream-has-30","branches":[{"selector":"[data-local-conversation-final-assistant]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-30]), :is(* [data-local-conversation-final-assistant]):not(*))"},{"selector":":has([class*=\"ComposerDropdownLabelValueContent-\"])","attribute":"data-dream-has-31","branches":[{"selector":"[class*=\"ComposerDropdownLabelValueContent-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-31]), :is(* [class*=\"ComposerDropdownLabelValueContent-\"]):not(*))"},{"selector":":has(.text-warning)","attribute":"data-dream-has-32","branches":[{"selector":".text-warning","relation":"descendant"}],"replacement":":is(:where([data-dream-has-32]), :is(* .text-warning):not(*))"},{"selector":":has([data-browser-sidebar-address-input])","attribute":"data-dream-has-33","branches":[{"selector":"[data-browser-sidebar-address-input]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-33]), :is(* [data-browser-sidebar-address-input]):not(*))"},{"selector":":has(+ :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-34","branches":[{"selector":":is([data-turn-activity-window], [data-history-section])[data-open=\"true\"]","relation":"adjacent"},{"selector":"[data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"adjacent"}],"replacement":":is(:where([data-dream-has-34]), :is(* + :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], * + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has(webview[partition^=\"codex-mcp-app-sandbox:visualization-\"])","attribute":"data-dream-has-35","branches":[{"selector":"webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-35]), :is(* webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]):not(*))"},{"selector":":has(> [data-d-table-viewport])","attribute":"data-dream-has-36","branches":[{"selector":"[data-d-table-viewport]","relation":"child"}],"replacement":":is(:where([data-dream-has-36]), :is(* > [data-d-table-viewport]):not(*))"},{"selector":":has([data-d-component=\"radio-group\"])","attribute":"data-dream-has-37","branches":[{"selector":"[data-d-component=\"radio-group\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-37]), :is(* [data-d-component=\"radio-group\"]):not(*))"}]
     .filter((item) => cssText.includes(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
     cssText = cssText.replaceAll(selector, replacement);
@@ -2351,6 +2351,117 @@
     return scope;
   };
 
+  // Codex copies the current theme into two documents when it creates a
+  // visualization. Those copies outlive palette changes, including Clear.
+  // Never reload the guest: its input state belongs to the conversation.
+  function setVisualizationPaper(enabled) {
+    if (location.protocol !== "codex-sandbox:" ||
+        !/^codex-inline-visualization-[a-f0-9]+\.web-sandbox\.oaiusercontent\.com$/.test(location.hostname)) return;
+    const key = Symbol.for("codex-dream-skin.visualization-paper");
+    const css = `
+      :root {
+        color-scheme: light !important;
+        background-color: #fff !important;
+        --main-surface-primary: #fff !important;
+        --color-background-primary: #fff !important;
+        --viz-card: #fff !important;
+        --viz-panel: #f4f7fb !important;
+        --viz-chip-card: #edf2f7 !important;
+        --viz-text: #17253b !important;
+        --viz-muted: #52647a !important;
+        --viz-border: #ccd6e2 !important;
+        --viz-accent: #245ebb !important;
+        --viz-accent-text: #fff !important;
+        --viz-accent-bg: #e7f0ff !important;
+        --color-text-primary: var(--viz-text) !important;
+        --color-text-secondary: var(--viz-muted) !important;
+        --color-text-tertiary: var(--viz-muted) !important;
+        --text-primary: var(--viz-text) !important;
+        --text-secondary: var(--viz-muted) !important;
+        --text-tertiary: var(--viz-muted) !important;
+      }
+      body { color: var(--viz-text); }
+      body > main { padding: clamp(12px, 2.4vw, 20px); }
+      main button[aria-pressed] { color: var(--viz-text); }
+      main button[aria-pressed=true] { color: #184d9f; }
+      main table {
+        border-collapse: separate;
+        border-spacing: 0;
+        border: 1px solid var(--viz-border);
+        border-radius: 10px;
+        background-color: #fff;
+        font-variant-numeric: tabular-nums;
+      }
+      main table thead th { background-color: #edf2f8; color: #354961; }
+      main table thead tr:first-child th:first-child { border-top-left-radius: 9px; }
+      main table thead tr:first-child th:last-child { border-top-right-radius: 9px; }
+      main table tbody:last-child tr:last-child > :is(td, th) { border-bottom: 0 !important; }
+      main table tbody:last-child tr:last-child > :first-child { border-bottom-left-radius: 9px; }
+      main table tbody:last-child tr:last-child > :last-child { border-bottom-right-radius: 9px; }
+      main table tbody tr:is(.selected, [aria-selected=true]) > :is(td, th) {
+        background-color: var(--viz-accent-bg);
+        color: #15488e;
+        font-weight: 600;
+      }
+      main table tbody tr:is(.selected, [aria-selected=true]) > :first-child {
+        box-shadow: inset 3px 0 var(--viz-accent);
+      }
+    `;
+    const styleDocument = (doc) => {
+      if (!doc?.defaultView || !("adoptedStyleSheets" in doc)) return;
+      const previous = doc[key];
+      if (!enabled) {
+        if (previous) {
+          doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(sheet => sheet !== previous.sheet);
+          doc.removeEventListener("load", previous.onLoad, true);
+          delete doc[key];
+        }
+        return;
+      }
+      const sheet = previous?.sheet || new doc.defaultView.CSSStyleSheet();
+      sheet.replaceSync(css);
+      if (!doc.adoptedStyleSheets.includes(sheet)) doc.adoptedStyleSheets.push(sheet);
+      if (!previous) {
+        const onLoad = (event) => {
+          if (event.target?.matches?.("iframe#root")) styleDocument(event.target.contentDocument);
+        };
+        doc[key] = { sheet, onLoad };
+        if (doc === document) doc.addEventListener("load", onLoad, true);
+      }
+    };
+    styleDocument(document);
+    styleDocument(document.querySelector("iframe#root")?.contentDocument);
+  }
+
+  const visualizationViews = new Map();
+  const visualizationSelector = '[data-markdown-text-style="assistant-message"] webview[partition^="codex-mcp-app-sandbox:visualization-"]';
+  const syncVisualizationViews = (enabled = true) => {
+    const views = new Set(enabled ? document.querySelectorAll(visualizationSelector) : []);
+    for (const [view, dispose] of visualizationViews) {
+      if (views.has(view)) continue;
+      dispose();
+      visualizationViews.delete(view);
+    }
+    for (const view of views) {
+      if (visualizationViews.has(view) || typeof view.executeJavaScript !== "function") continue;
+      const apply = (active) => {
+        if (!/^codex-sandbox:\/\/codex-inline-visualization-[a-f0-9]+\.web-sandbox\.oaiusercontent\.com\//.test(view.getAttribute("src"))) return;
+        try {
+          // Static code only. The guest verifies its own origin again after navigation.
+          view.executeJavaScript(`(${setVisualizationPaper})(${active})`).catch(() => {});
+        } catch { /* A newly mounted webview may not have a guest until dom-ready. */ }
+      };
+      const ready = () => apply(true);
+      view.addEventListener("dom-ready", ready);
+      visualizationViews.set(view, () => {
+        view.removeEventListener("dom-ready", ready);
+        if (view.isConnected) apply(false);
+      });
+      ready();
+    }
+  };
+  const clearVisualizationViews = () => syncVisualizationViews(false);
+
   const ensure = ({ root: rootPass = true, scope: scopePass = false, parts: partPass = false } = {}) => {
     if (window[DISABLED_KEY]) return;
     const root = document.documentElement;
@@ -2364,6 +2475,7 @@
         refreshParts();
         refreshPredicates();
         syncTitlebarGlass();
+        syncVisualizationViews();
       }
       if (scopePass) return refreshScope();
     } finally { passQueries = null; }
@@ -2815,6 +2927,7 @@
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
     clearTitlebarGlass();
+    clearVisualizationViews();
     previewStudioGlass(null);
     cancelWallpaperPreview();
     window[DISABLED_KEY] = true;
@@ -2906,7 +3019,7 @@
     ...CSS_PREDICATES.flatMap(({ branches }) => branches.map(({ selector }) => selector))
       .filter((selector) => selector !== "*"),
     `[${PART_ATTR}]`,
-    'main, aside, nav[aria-label], textarea, [contenteditable="true"], [role="textbox"]',
+    'main, aside, nav[aria-label], textarea, webview, [contenteditable="true"], [role="textbox"]',
   ].join(", ");
   const universalPredicate = CSS_PREDICATES.some(({ selector, branches }) =>
     !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
@@ -2984,6 +3097,7 @@
     mediaHandler,
     navigation: navigationApi,
     navigationHandler,
+    clearVisualizationViews,
     artUrl,
     posterArtUrl,
     installToken,
@@ -3143,7 +3257,7 @@
       attributes: true, attributeOldValue: true,
       attributeFilter: [
         "class", "role", "data-testid", "data-app-shell-main-surface",
-        "data-app-shell-active-page", "data-codex-composer-root", "type",
+        "data-app-shell-active-page", "data-codex-composer-root", "type", "partition",
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
       ],
     });

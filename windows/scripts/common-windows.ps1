@@ -1801,6 +1801,72 @@ function Sync-DreamSkinTaskbarBadge {
   return [CodexDreamSkin.TaskbarWindow]::ClearActiveOverlays([uint32]$Browser.Id)
 }
 
+# A WPN cold launch can fail before Chromium even shows its window. Only
+# acknowledge this exact startup dialog after the managed app logged the click.
+function Test-DreamSkinToastFailurePair {
+  param($Cursor, $Other, $Browser, $Owner, $State, $Codex, [DateTimeOffset]$Now)
+  $invocation = $Cursor.ToastInvocation
+  $click = $Cursor.LastClick
+  if (!$Other -or $Other.HasExited -or !$invocation -or !$click -or $Cursor.Attempt -or $Cursor.HasMore -or
+      $Browser.HasExited -or $Owner.HasExited -or $Other.Id -eq $Browser.Id -or
+      $Other.Id -ne $invocation.Id -or $Other.StartTime.ToUniversalTime().Ticks -ne $invocation.Born -or
+      $Other.SessionId -ne $Browser.SessionId -or $Other.Path -ine $Codex.Executable -or
+      $Browser.Id -ne $State.managedCodexPid -or $Owner.Id -ne $State.injectorPid -or
+      $click -le $Cursor.Started -or $click -gt $Now -or ($Now - $click).TotalSeconds -gt 10 -or
+      [Math]::Abs(($click - [DateTimeOffset]$Other.StartTime).TotalSeconds) -gt 2) { return $false }
+  return $true
+}
+
+function Get-DreamSkinToastFailureQuit {
+  param([IntPtr]$Handle, [int]$ProcessId)
+  if (![CodexDreamSkin.TaskbarWindow]::IsStartupDialog($Handle, $ProcessId)) { return }
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop
+  $element = [System.Windows.Automation.AutomationElement]
+  $root = $element::FromHandle($Handle)
+  if (!$root -or $root.Current.ProcessId -ne $ProcessId -or $root.Current.Name -cne 'ChatGPT' -or
+      !$root.Current.IsEnabled -or $root.Current.IsOffscreen) { return }
+  $nodes = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  if ($nodes.Count -gt 64) { return }
+  $title = $false; $rpc = $false; $quit = $null; $update = $false
+  foreach ($n in $nodes) {
+    $data = $n.Current
+    if ($data.ProcessId -ne $ProcessId -or $data.IsOffscreen) { continue }
+    if ($data.ControlType -eq [System.Windows.Automation.ControlType]::Text) {
+      if ($data.Name -ceq 'ChatGPT failed to start.') { $title = $true }
+      if ($data.Name -ceq 'RPC session was shut down by disposing the main stub') { $rpc = $true }
+    } elseif ($data.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
+              ($data.ControlType -eq [System.Windows.Automation.ControlType]::Pane -and $data.ClassName -ceq 'CCPushButton')) {
+      if ($data.Name -ceq 'Check for Updates') { $update = $true }
+      if ($data.Name -ceq 'Quit' -and $data.IsEnabled) {
+        if ($quit) { return }
+        $quit = $n
+      }
+    }
+  }
+  if ($title -and $rpc -and $quit -and $update) {
+    return $quit
+  }
+}
+
+function Resolve-DreamSkinToastFailure {
+  param($Cursor, $Browser, $Owner, $State, $Root, $Codex)
+  $other = $Cursor.ToastProcess
+  $handle = $Cursor.Signals.TakeStartupDialog()
+  if (!$handle -or !(Test-DreamSkinToastFailurePair $Cursor $other $Browser $Owner $State $Codex ([DateTimeOffset]::UtcNow))) { return }
+  $quit = Get-DreamSkinToastFailureQuit $handle $other.Id
+  if (!$quit -or !(Test-DreamSkinToastEndpoint $State $Browser $Codex) -or
+      !(Test-DreamSkinUpdateSessionCurrent $Root $State) -or (Test-DreamSkinPaused -StateRoot $Root) -or
+      !(Test-DreamSkinToastFailurePair $Cursor $other $Browser $Owner $State $Codex ([DateTimeOffset]::UtcNow)) -or
+      ![CodexDreamSkin.TaskbarWindow]::IsStartupDialog($handle, $other.Id)) { return }
+  # No global keys, process termination, or action on the managed client.
+  if ($quit.Current.Name -cne 'Quit' -or $quit.Current.ProcessId -ne $other.Id) { return }
+  if ($quit.Current.ClassName -ceq 'CCPushButton') {
+    [void][CodexDreamSkin.TaskbarWindow]::ClickTaskDialogButton($handle, $other.Id, [IntPtr]$quit.Current.NativeWindowHandle)
+  } else {
+    $quit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  }
+}
+
 function Resolve-DreamSkinToastWindow {
   param([hashtable]$Cursor, [object]$Browser, [object]$Owner, [object]$State,
         [string]$Root, [object]$Codex)
@@ -2318,6 +2384,25 @@ namespace CodexDreamSkin {
     public static void ResetToastCandidate() {
       NewToastCandidate = 0;
       NewToastHandle = IntPtr.Zero;
+    }
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr button, uint flags);
+    public static bool ClickTaskDialogButton(IntPtr dialog, uint process, IntPtr button) {
+      uint owner;
+      var name = new System.Text.StringBuilder(64);
+      if (button == IntPtr.Zero || !IsStartupDialog(dialog, process) ||
+          GetAncestor(button, 2) != dialog || GetWindowThreadProcessId(button, out owner) == 0 ||
+          owner != process || !IsWindowVisible(button) || GetClassName(button, name, name.Capacity) == 0 ||
+          name.ToString() != "Button") return false;
+      // DirectUI exposes a native button with no ID or UIA InvokePattern.
+      // Address its verified HWND, never the dialog default or a keyboard shortcut.
+      return PostMessage(button, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
+    }
+    public static bool IsStartupDialog(IntPtr window, uint process) {
+      uint owner;
+      if (window == IntPtr.Zero || process == 0 || !IsWindowVisible(window) ||
+          GetWindowThreadProcessId(window, out owner) == 0 || owner != process) return false;
+      var name = new System.Text.StringBuilder(64);
+      return GetClassName(window, name, name.Capacity) > 0 && name.ToString() == "#32770";
     }
     private static bool MainWindow(IntPtr window) {
       return IsWindowVisible(window) && BrowserFrame(window);
@@ -3308,12 +3393,20 @@ namespace CodexDreamSkin {
         return false;
       }
 
+      private IntPtr startupDialog;
+      public bool HasStartupDialog { get { return startupDialog != IntPtr.Zero; } }
+      public IntPtr TakeStartupDialog() {
+        var dialog = startupDialog;
+        startupDialog = IntPtr.Zero;
+        return dialog;
+      }
       public void WatchToast(uint pid) {
         if (toast == pid && showHook != IntPtr.Zero) return;
         if (showHook != IntPtr.Zero) UnhookWinEvent(showHook);
         if (resumeHook != IntPtr.Zero) UnhookWinEvent(resumeHook);
         resumeHook = IntPtr.Zero;
         Disarm(); clientProcess = null;
+        startupDialog = IntPtr.Zero;
         showHook = IntPtr.Zero; toast = pid;
         if (pid != 0 && pid != browser) {
           showHook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, onEvent, pid, 0, 0);
@@ -3343,6 +3436,11 @@ namespace CodexDreamSkin {
             overflowTime = 0;
             wake = true;
           }
+          return;
+        }
+        if (hook == showHook && owner == toast && kind == 0x8002 && IsStartupDialog(hwnd, toast)) {
+          startupDialog = hwnd;
+          wake = true;
           return;
         }
         if (hook == showHook && owner == toast && kind == 0x8000) { PrepareFrame(hwnd); return; }

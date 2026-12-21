@@ -2621,6 +2621,7 @@
         void operation("status");
       }
       let workspaceError = "";
+      let statusFailed = false;
       let coverTimer;
       let loadingCovers = false;
       let hintTimer;
@@ -3362,6 +3363,7 @@
           skip.disabled = nextWallpaper.disabled = favoriteNext.disabled = reload.disabled = true;
           banner.setAttribute("aria-busy", "true");
           workspaceError = "";
+          statusFailed = false;
           detail.removeAttribute("data-error");
           detail.setAttribute("data-wait", "");
           detail.textContent = fields.title ? "正在准备 · " + fields.title : kind === "list" ? "正在读取…" : "正在处理…";
@@ -3373,10 +3375,20 @@
         try {
           const result = await send(kind, fields);
           if (closed) return false;
+          if (kind === "status" && statusFailed) {
+            workspaceError = "";
+            statusFailed = false;
+          }
           if (result && typeof result === "object") updateSnapshot(kind, result);
           return true;
         } catch (error) {
-          if (!closed) workspaceError = error.message || "未能更新壁纸，请重试。";
+          if (!closed) {
+            // A background poll must not replace an actionable command error.
+            if (kind !== "status" || !workspaceError || statusFailed) {
+              statusFailed = kind === "status";
+              workspaceError = error.message || "未能更新壁纸，请重试。";
+            }
+          }
           else if (persistentActions.has(kind)) reportDeferredError(error);
           return false;
         } finally {

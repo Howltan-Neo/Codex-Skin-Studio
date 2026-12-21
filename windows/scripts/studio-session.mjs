@@ -96,6 +96,39 @@ export function requestStudioCovers(request) {
 function sendStudioRequest(request, coversOnly) {
   const payload = Buffer.from(JSON.stringify(request), "utf8");
   if (payload.length < 1 || payload.length > 50_000) throw new Error("壁纸请求超出限制");
+  // The manager serves one request per pipe at a time. Serialize locally,
+  // but let gallery covers and commands progress independently.
+  const lane = coversOnly ? coverLane : workspaceLane;
+  if (lane.size >= 32) return Promise.reject(new Error("Studio 正忙，请稍后重试"));
+  const deadline = performance.now() + 36000;
+  lane.size++;
+  const next = lane.tail.then(async () => {
+    const expires = Math.min(deadline, performance.now() + 2400);
+    for (let attempt = 0; ; attempt++) {
+      if (performance.now() >= deadline) throw new Error("Studio 管理器响应超时");
+      try { return await exchangeStudioFrame(payload, coversOnly, deadline); }
+      catch (error) {
+        // Only a failed connect is safe to repeat. A write may already have
+        // advanced the playlist, even if no reply made it back.
+        if (!error.connectCode) throw error;
+        const pause = Math.min(180, 12 * 2 ** Math.min(attempt, 4));
+        if (performance.now() + pause >= expires) {
+          throw new Error(error.connectCode === "EBUSY" ? "Studio 正忙，请稍后重试" :
+            "暂时无法连接 Studio，请确认管理器正在运行后刷新");
+        }
+        await delay(pause);
+      }
+    }
+  });
+  const release = () => { lane.size--; };
+  lane.tail = next.then(release, release);
+  return next;
+}
+
+const workspaceLane = { tail: Promise.resolve(), size: 0 };
+const coverLane = { tail: Promise.resolve(), size: 0 };
+
+function exchangeStudioFrame(payload, coversOnly, deadline) {
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32LE(payload.length);
   return new Promise((resolve, reject) => {
@@ -111,9 +144,20 @@ function sendStudioRequest(request, coversOnly) {
       if (error) reject(error);
       else resolve(data);
     };
-    const timeout = setTimeout(() => settle(new Error("Studio 管理器响应超时")), 36000);
-    socket.once("connect", () => socket.write(Buffer.concat([prefix, payload])));
-    socket.once("error", () => settle(new Error("请先打开新版 Skin Studio 管理器")));
+    let connected = false;
+    const timeout = setTimeout(() => settle(new Error("Studio 管理器响应超时")), Math.max(1, deadline - performance.now()));
+    socket.once("connect", () => {
+      if (settled) return;
+      connected = true;
+      socket.write(Buffer.concat([prefix, payload]));
+    });
+    socket.once("error", (error) => {
+      if (!connected && ["ENOENT", "EBUSY", "ECONNREFUSED", "EAGAIN"].includes(error.code)) {
+        settle(Object.assign(new Error("Studio 连接暂不可用"), { connectCode: error.code }));
+      } else {
+        settle(new Error(connected ? "Studio 连接中断，请刷新确认操作结果" : "无法连接 Studio，请检查访问权限"));
+      }
+    });
     socket.once("end", () => settle(new Error("Studio 管理器尚未完成响应")));
     socket.on("data", (chunk) => {
       parts.push(chunk);
