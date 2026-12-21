@@ -13,6 +13,7 @@ import {
 } from "../scripts/studio-session.mjs";
 
 import { openFixtureBrowser } from "./fixture-browser.mjs";
+import { checkVisualizationPaper } from "./visualization-paper.mjs";
 
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
@@ -1592,7 +1593,10 @@ try {
           <div role="listbox"><div class="text-codex-description">选择项目</div></div>
         </div>
       </div>
-      <div class="group/resource-card">
+      <div id="attachment-shell" class="group/resource-card electron:elevation-stroke" style="border:1px solid;border-radius:16px;box-shadow:inset 0 0 0 .5px black">
+        <button class="peer/resource-card" style="background:transparent">
+          <span class="group-hover/resource-card:inline">打开文件</span>
+        </button>
         <button id="file-card-open" class="text-default bg-background-neutral-soft-alpha">打开</button>
       </div>
       <div class="[--resource-card-row-padding-x:0.75rem]">
@@ -1664,10 +1668,19 @@ try {
         <input id="inline-title" class="no-drag border-ring bg-primary-soft text-default" size="16"
           aria-label="聊天标题" value="Skin Studio">
       </div>
-      <div id="turn-review" class="group/turn-diff-header text-default">
-        <button id="turn-undo" class="text-default" style="background:transparent">撤销</button>
-        <button id="review-changes" class="bg-background-neutral-soft-alpha" style="color:inherit">查看变更</button>
-        <button id="review-open" class="bg-background-neutral-soft-alpha" style="color:inherit" data-state="open">查看变更</button>
+      <div id="diff-shell" class="[--resource-card-row-padding-x:0.75rem] bg-surface-elevated-secondary/50 electron:elevation-stroke"
+          style="border:1px solid;border-radius:12px;box-shadow:inset 0 0 0 .5px black">
+        <div id="turn-review" class="group/turn-diff-header text-default">
+          <span class="px-[var(--resource-card-row-padding-x)]">
+            <span class="group-hover/turn-diff-header:invisible">+4 -3</span>
+          </span>
+          <div class="me-[var(--resource-card-row-padding-x)]">
+            <button id="turn-undo" class="text-default" style="background:transparent">撤销</button>
+            <button id="review-changes" class="bg-background-neutral-soft-alpha" style="color:inherit">查看变更</button>
+            <button id="review-open" class="bg-background-neutral-soft-alpha" style="color:inherit" data-state="open">查看变更</button>
+          </div>
+        </div>
+        <div class="group/turn-diff-file-row" style="border-top:1px solid">example.txt</div>
       </div>
       <div class="group/user-message" style="display:flex;flex-direction:column;align-items:flex-end">
         <div id="user-message-sample">示例消息</div>
@@ -1839,7 +1852,7 @@ try {
     ["#rename input", "#rename input"], ["#rename input", "#rename input", "::placeholder"],
     ["#inline-title", "#inline-title"],
     ["#rename-cancel", "#rename-cancel"], ["#rename-save", "#rename-save"],
-    ["#review-changes", "#review-changes"], ["#review-open", "#review-open"], ["#turn-undo", "#turn-review"],
+    ["#review-changes", "#review-changes"], ["#review-open", "#review-open"], ["#turn-undo", "#diff-shell"],
     ["#message-edit-text", "#message-edit"], ["#message-edit-cancel", "#message-edit-cancel"],
     ["#message-edit-send", "#message-edit-send"],
     ["#message-composer-placeholder", "#message-composer-sample", "::placeholder"],
@@ -2430,6 +2443,18 @@ try {
           getComputedStyle(inner).backgroundColor, getComputedStyle(inner).backdropFilter];
       } finally { copy.remove(); }
     })()`), [true, true, "rgba(0, 0, 0, 0)", "none"], "In-pane menu has one surface across nested wrappers");
+    assert.ok(await evaluate(`(() => {
+      const shells = ["diff-shell", "attachment-shell"].map(id => document.getElementById(id));
+      const transparent = "rgba(0, 0, 0, 0)";
+      return shells.every(shell => {
+        const s = getComputedStyle(shell);
+        return s.backgroundColor !== transparent && s.boxShadow === "none" && parseFloat(s.borderWidth) > 0 &&
+          [...shell.querySelectorAll('[class*="turn-diff"], [class*="resource-card"]')].every(child => {
+            const inner = getComputedStyle(child);
+            return inner.boxShadow === "none" && inner.backgroundColor === transparent;
+          });
+      }) && getComputedStyle(shells[0].lastElementChild).borderTopWidth === "1px";
+    })()`), "Only the outer card has a surface and stroke, and file dividers survive");
     const normalFills = await evaluate(fileCardFills);
     await Promise.all(fileCardNodes.map(node => command("CSS.forcePseudoState", node)));
     const activeFills = await evaluate(fileCardFills);
@@ -3487,6 +3512,8 @@ try {
     restored: !${active} && !window.__CODEX_DREAM_SKIN_HEARTBEAT__ &&
       !document.querySelector('[data-codex-skin-studio]') && !document.getElementById('codex-dream-skin-media')})`),
   { sameDocument: true, sameDraft: true, draft: "unsent text", scroll: 130, restored: true });
+  await command("Page.navigate", { url: "about:blank" });
+  await checkVisualizationPaper(session, blue, blueAlt);
   await command("Page.navigate", { url: fixtureUrl + "?restart=1" });
   for (let attempt = 0; attempt < 80 && !await evaluate("location.search === '?restart=1' && Boolean(document.getElementById('draft'))"); attempt++) {
     await new Promise(ready => setTimeout(ready, 25));

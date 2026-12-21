@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.3.7";
+const SKIN_VERSION = "2.3.8";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -1658,6 +1658,7 @@ export async function removeFromSession(session) {
       let cleaned = false;
       try { cleaned = Boolean(state?.cleanup && state.cleanup()); } catch {}
       if (cleaned) return true;
+      try { state?.clearVisualizationViews?.(); } catch {}
       const root = document.documentElement;
       for (const attribute of [...(root?.attributes || [])]) {
         if (attribute.name.startsWith('data-dream-')) root.removeAttribute(attribute.name);

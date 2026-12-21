@@ -2351,6 +2351,117 @@
     return scope;
   };
 
+  // Codex copies the current theme into two documents when it creates a
+  // visualization. Those copies outlive palette changes, including Clear.
+  // Never reload the guest: its input state belongs to the conversation.
+  function setVisualizationPaper(enabled) {
+    if (location.protocol !== "codex-sandbox:" ||
+        !/^codex-inline-visualization-[a-f0-9]+\.web-sandbox\.oaiusercontent\.com$/.test(location.hostname)) return;
+    const key = Symbol.for("codex-dream-skin.visualization-paper");
+    const css = `
+      :root {
+        color-scheme: light !important;
+        background-color: #fff !important;
+        --main-surface-primary: #fff !important;
+        --color-background-primary: #fff !important;
+        --viz-card: #fff !important;
+        --viz-panel: #f4f7fb !important;
+        --viz-chip-card: #edf2f7 !important;
+        --viz-text: #17253b !important;
+        --viz-muted: #52647a !important;
+        --viz-border: #ccd6e2 !important;
+        --viz-accent: #245ebb !important;
+        --viz-accent-text: #fff !important;
+        --viz-accent-bg: #e7f0ff !important;
+        --color-text-primary: var(--viz-text) !important;
+        --color-text-secondary: var(--viz-muted) !important;
+        --color-text-tertiary: var(--viz-muted) !important;
+        --text-primary: var(--viz-text) !important;
+        --text-secondary: var(--viz-muted) !important;
+        --text-tertiary: var(--viz-muted) !important;
+      }
+      body { color: var(--viz-text); }
+      body > main { padding: clamp(12px, 2.4vw, 20px); }
+      main button[aria-pressed] { color: var(--viz-text); }
+      main button[aria-pressed=true] { color: #184d9f; }
+      main table {
+        border-collapse: separate;
+        border-spacing: 0;
+        border: 1px solid var(--viz-border);
+        border-radius: 10px;
+        background-color: #fff;
+        font-variant-numeric: tabular-nums;
+      }
+      main table thead th { background-color: #edf2f8; color: #354961; }
+      main table thead tr:first-child th:first-child { border-top-left-radius: 9px; }
+      main table thead tr:first-child th:last-child { border-top-right-radius: 9px; }
+      main table tbody:last-child tr:last-child > :is(td, th) { border-bottom: 0 !important; }
+      main table tbody:last-child tr:last-child > :first-child { border-bottom-left-radius: 9px; }
+      main table tbody:last-child tr:last-child > :last-child { border-bottom-right-radius: 9px; }
+      main table tbody tr:is(.selected, [aria-selected=true]) > :is(td, th) {
+        background-color: var(--viz-accent-bg);
+        color: #15488e;
+        font-weight: 600;
+      }
+      main table tbody tr:is(.selected, [aria-selected=true]) > :first-child {
+        box-shadow: inset 3px 0 var(--viz-accent);
+      }
+    `;
+    const styleDocument = (doc) => {
+      if (!doc?.defaultView || !("adoptedStyleSheets" in doc)) return;
+      const previous = doc[key];
+      if (!enabled) {
+        if (previous) {
+          doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(sheet => sheet !== previous.sheet);
+          doc.removeEventListener("load", previous.onLoad, true);
+          delete doc[key];
+        }
+        return;
+      }
+      const sheet = previous?.sheet || new doc.defaultView.CSSStyleSheet();
+      sheet.replaceSync(css);
+      if (!doc.adoptedStyleSheets.includes(sheet)) doc.adoptedStyleSheets.push(sheet);
+      if (!previous) {
+        const onLoad = (event) => {
+          if (event.target?.matches?.("iframe#root")) styleDocument(event.target.contentDocument);
+        };
+        doc[key] = { sheet, onLoad };
+        if (doc === document) doc.addEventListener("load", onLoad, true);
+      }
+    };
+    styleDocument(document);
+    styleDocument(document.querySelector("iframe#root")?.contentDocument);
+  }
+
+  const visualizationViews = new Map();
+  const visualizationSelector = '[data-markdown-text-style="assistant-message"] webview[partition^="codex-mcp-app-sandbox:visualization-"]';
+  const syncVisualizationViews = (enabled = true) => {
+    const views = new Set(enabled ? document.querySelectorAll(visualizationSelector) : []);
+    for (const [view, dispose] of visualizationViews) {
+      if (views.has(view)) continue;
+      dispose();
+      visualizationViews.delete(view);
+    }
+    for (const view of views) {
+      if (visualizationViews.has(view) || typeof view.executeJavaScript !== "function") continue;
+      const apply = (active) => {
+        if (!/^codex-sandbox:\/\/codex-inline-visualization-[a-f0-9]+\.web-sandbox\.oaiusercontent\.com\//.test(view.getAttribute("src"))) return;
+        try {
+          // Static code only. The guest verifies its own origin again after navigation.
+          view.executeJavaScript(`(${setVisualizationPaper})(${active})`).catch(() => {});
+        } catch { /* A newly mounted webview may not have a guest until dom-ready. */ }
+      };
+      const ready = () => apply(true);
+      view.addEventListener("dom-ready", ready);
+      visualizationViews.set(view, () => {
+        view.removeEventListener("dom-ready", ready);
+        if (view.isConnected) apply(false);
+      });
+      ready();
+    }
+  };
+  const clearVisualizationViews = () => syncVisualizationViews(false);
+
   const ensure = ({ root: rootPass = true, scope: scopePass = false, parts: partPass = false } = {}) => {
     if (window[DISABLED_KEY]) return;
     const root = document.documentElement;
@@ -2364,6 +2475,7 @@
         refreshParts();
         refreshPredicates();
         syncTitlebarGlass();
+        syncVisualizationViews();
       }
       if (scopePass) return refreshScope();
     } finally { passQueries = null; }
@@ -2815,6 +2927,7 @@
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
     clearTitlebarGlass();
+    clearVisualizationViews();
     previewStudioGlass(null);
     cancelWallpaperPreview();
     window[DISABLED_KEY] = true;
@@ -2906,7 +3019,7 @@
     ...CSS_PREDICATES.flatMap(({ branches }) => branches.map(({ selector }) => selector))
       .filter((selector) => selector !== "*"),
     `[${PART_ATTR}]`,
-    'main, aside, nav[aria-label], textarea, [contenteditable="true"], [role="textbox"]',
+    'main, aside, nav[aria-label], textarea, webview, [contenteditable="true"], [role="textbox"]',
   ].join(", ");
   const universalPredicate = CSS_PREDICATES.some(({ selector, branches }) =>
     !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
@@ -2984,6 +3097,7 @@
     mediaHandler,
     navigation: navigationApi,
     navigationHandler,
+    clearVisualizationViews,
     artUrl,
     posterArtUrl,
     installToken,
@@ -3143,7 +3257,7 @@
       attributes: true, attributeOldValue: true,
       attributeFilter: [
         "class", "role", "data-testid", "data-app-shell-main-surface",
-        "data-app-shell-active-page", "data-codex-composer-root", "type",
+        "data-app-shell-active-page", "data-codex-composer-root", "type", "partition",
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
       ],
     });

@@ -2384,6 +2384,7 @@ html[data-dream-skin="active"][data-dream-ui="full"] [role="dialog"]:has([data-t
    every row of the thread shows the same single layer. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   __DREAM_SELECTOR_SHELL_MAIN__ [class*="bg-surface"]:not(button):not(a):not(input):not(textarea):not(select):not(:where(
+    .group\/resource-card, [class*="--resource-card-row-padding-x:"],
     [data-composer-overlay-floating-ui="true"] *, [data-slot="popover-content"], [role="dialog"], [role="menu"], [role="listbox"]
   )),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
@@ -2676,14 +2677,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   }
 }
 
-/* Conversation-level tints paint a second layer on top of the single #root
-   panel: user bubbles, turn-diff headers and resource cards each carry their
-   own 0.05 tint, so one card reads part grey and part white. Clear them so
-   every conversation surface resolves to the #root alpha alone. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="turn-diff"],
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="resource-card"] {
+/* Only the card declares the row padding. Its controls reference the same
+   variable and group names for spacing, hover and focus. Leave those native. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is(.group\/resource-card, [class*="--resource-card-row-padding-x:"]) {
   background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 95%, var(--ds-wallpaper-ink)) !important;
-  box-shadow: 0 0 0 1px var(--ds-wallpaper-separator) !important;
+  border-color: var(--ds-wallpaper-separator) !important;
+  /* Electron already supplies a border. Drop only the redundant inset stroke. */
+  &.electron\:elevation-stroke:not(:focus-visible) { box-shadow: none !important; }
 }
 
 /* File cards use both actual buttons and button-shaped labels in their action slot. */
@@ -2716,14 +2717,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 }
 
 /* ds-wallpaper-only-catch-all
-   Tailwind emits alpha modifiers as separate tokens (bg-surface-secondary/50),
-   which `class~="bg-surface-secondary"` can never match, and conversation
-   cards additionally paint their own bg-user-message / turn-diff tint. Both
-   land a second layer on top of the single #root panel, so one card reads
-   part grey and part white. Clear every surface variant and conversation
-   tint at once; interactive controls and popovers keep their own paint. */
+   Clear nested panel tints but preserve cards, controls and popovers. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [class*="bg-surface"]:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not(button):not(a):not(input):not(textarea):not(select):not(:where(
+    .group\/resource-card, [class*="--resource-card-row-padding-x:"],
     [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
     [data-codex-approval-surface]:not([data-codex-approval-surface] *),
     [data-codex-composer-request-navigation],
@@ -3294,6 +3291,16 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   :is([data-turn-activity-window], [data-history-section], [data-live-response-surface], .group\/activity-header) [data-shimmer-visibility-root] {
   color: var(--ds-auto-muted, var(--ds-wallpaper-ink)) !important;
   -webkit-text-fill-color: currentColor;
+}
+
+/* The native paint gutter extends five pixels outside the markdown block.
+   Clip the bleed here, retaining the guest's measured width and height. */
+html[data-dream-skin="active"] [data-markdown-text-style="assistant-message"]
+  [class*="VisualizationBlock-"]:has(webview[partition^="codex-mcp-app-sandbox:visualization-"]) {
+  overflow: clip;
+  border-radius: .875rem;
+  background-color: #fff !important;
+  margin-block-end: .5rem !important;
 }
 
 /* Inline diagrams bake their native foreground into a transparent SVG image. */

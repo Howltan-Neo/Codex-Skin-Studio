@@ -188,6 +188,14 @@ if ($TaskbarWatcherFor) {
               }
             } catch { Write-Verbose 'Unable to verify a duplicate notification window.' }
           }
+          if ($updateLogCursor.Signals -and $updateLogCursor.Signals.HasStartupDialog) {
+            try {
+              $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
+              if (!$attemptId) {
+                Resolve-DreamSkinToastFailure $updateLogCursor $browser $owner $state $root $codex
+              } else { $null = $updateLogCursor.Signals.TakeStartupDialog() }
+            } catch { Write-Verbose 'Unverified startup dialog preserved.' }
+          }
           if ($updateLogCursor.NewOffers -and !$updateLogCursor.PendingWindow -and !$urgent) {
             Sync-DreamSkinToastTags $updateLogCursor $codex.AppUserModelId
           }
