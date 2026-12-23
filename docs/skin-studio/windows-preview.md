@@ -31,6 +31,25 @@ GIF、MP4 和 WebM 可动态播放。支持的 Scene 使用隔离 Chromium 和 W
 
 「场景帧率上限」始终有效。例如先选 15 FPS 再切到画质优先，仍以 15 FPS 为上限。各档均保留画面比例，不放大小尺寸素材。纯软件渲染时，智能模式从较低负载起步，仍持续掉帧时可降到 540p、8–10 FPS。实际流畅度取决于设备和场景。模式不改变原文件、静态壁纸、普通视频和每张壁纸的取景或配色。
 
+## 临时构建与 PATH 保护
+
+在 Windows 上，每次换用新的 `DOTNET_CLI_HOME` 都可能触发 SDK 首次运行。SDK 默认可能把该目录下的 `.dotnet\tools` 写入用户 PATH。构建后删除临时目录不会撤销这次写入。请从仓库根目录使用以下入口，包括一次性的版本探测、验证脚本和临时工作树。
+
+```powershell
+& ./windows/dev/with-build-workspace.ps1 {
+  param($scratch)
+  dotnet --version
+  if ($LASTEXITCODE) { throw 'SDK probe failed' }
+  dotnet build windows/theme-manager/Tests/DreamSkin.ThemeManager.Tests.csproj -c Release --disable-build-servers --artifacts-path "$scratch/artifacts"
+  if ($LASTEXITCODE) { throw 'Build failed' }
+}
+```
+
+- 入口为每轮分配独立的 CLI HOME、TEMP/TMP 和单文件解包目录，在调用前设置进程级 `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`。子进程自动继承。等待子进程退出后再离开脚本块。成功或失败均恢复调用方的临时设置并回收工作目录。
+- 新增 Windows 构建入口时，PowerShell 可用 `windows/dev/with-dotnet-env.ps1` 包住从 SDK 探测开始的整个操作。Node 启动器须在创建子进程前显式覆盖该开关。CI 在 Windows 作业级设置，使 SDK 安装和旧版本回归也受保护。不要仅依赖 `DOTNET_SKIP_FIRST_TIME_EXPERIENCE`。
+- SDK 或工具不在 PATH 时，优先用可执行文件的绝对路径。确需搜索路径时只改新建子进程的环境。禁止使用 `setx`、持久化环境变量或事后回写整条 PATH。不要在真实账号下做未防护的对照实验。
+- 运行 `./windows/tests/dotnet-path.tests.ps1` 可检查入口、失败清理和至少三轮全新 CLI HOME 下的真实构建与测试。桌面 Windows 已安装媒体解码器时可加 `-IncludeManagerTests`，同时构建和运行 Studio 管理器测试。每轮只读比较用户、机器 PATH 的未展开原值与注册表类型。发现变化立即报错，不打印或恢复 PATH。
+
 ## 复建独立 EXE
 
 安装 .NET 8 SDK 和 Node.js 22，然后从克隆目录运行以下命令。

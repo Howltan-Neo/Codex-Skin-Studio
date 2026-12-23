@@ -131,6 +131,7 @@ jobs:
     needs: guard
     if: needs.guard.outputs.should_release == 'true'
     env:
+      DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'
       PRODUCT_COMMIT: ${{ github.sha }}
       PRODUCT_VERSION: ${{ needs.guard.outputs.version }}
     runs-on: windows-latest
@@ -192,6 +193,7 @@ jobs:
     needs: [guard, package]
     if: needs.guard.outputs.should_release == 'true'
     env:
+      DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'
       PRODUCT_COMMIT: ${{ github.sha }}
       PRODUCT_VERSION: ${{ needs.guard.outputs.version }}
     strategy:

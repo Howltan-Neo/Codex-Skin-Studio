@@ -62,6 +62,7 @@ function Get-ManagerNode {
   return [pscustomobject]@{ Path = $node.Source; Version = $versionText }
 }
 
+& (Join-Path $windowsRoot 'dev\with-dotnet-env.ps1') {
 $dotnet = Get-ManagerDotNet
 $node = $null
 $runtimeProperties = @()
@@ -186,4 +187,5 @@ try {
       Remove-Item -LiteralPath $cleanup.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
+}
 }
