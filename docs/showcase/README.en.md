@@ -1,12 +1,12 @@
 <h1 align="center">Codex Skin Studio · Screenshot gallery</h1>
 
-<p align="center"><a href="../../README.en.md">Project home</a> · <a href="README.md">中文</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.9/CodexSkinStudio-Setup-v2.3.9.exe">⬇ Windows EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.3.9/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><a href="../../README.en.md">Project home</a> · <a href="README.md">中文</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.0/CodexSkinStudio-Setup-v2.4.0.exe">⬇ Windows EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.0/SHA256SUMS.txt">SHA-256</a></p>
 
 Follow one Wallpaper Engine scene, *Sunset Valley 4K*, from [your local library](#library) to [a full preview, a custom crop and the result in Codex](#frame). Then [bring over a playlist](#order).
 
-These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install) or the [2.3.9 release notes](../releases/v2.3.9-en.md).
+These screenshots show the Windows edition. See [Windows setup](../../README.en.md#install) or the [2.4.0 release notes](../releases/v2.4.0-en.md).
 
-<p align="center"><a href="#composer-235">Composer menu</a> · <a href="#workspace-230">Live scenes</a> · <a href="#looks">Per-wallpaper settings</a> · <a href="#tables">Reply tables</a> · <a href="#windows">In Codex</a> · <a href="#library">Library</a> · <a href="#frame">Framing</a> · <a href="#order">Playlists</a> · <a href="#workspace">Workspace</a> · <a href="#regions">Glass</a> · <a href="#appearance">Appearance</a> · <a href="#restart">Startup</a></p>
+<p align="center"><a href="#fade-240">Top fade</a> · <a href="#composer-235">Composer menu</a> · <a href="#workspace-230">Live scenes</a> · <a href="#looks">Per-wallpaper settings</a> · <a href="#tables">Reply tables</a> · <a href="#windows">In Codex</a> · <a href="#library">Library</a> · <a href="#frame">Framing</a> · <a href="#order">Playlists</a> · <a href="#workspace">Workspace</a> · <a href="#regions">Glass</a> · <a href="#appearance">Appearance</a> · <a href="#restart">Startup</a></p>
 
 <a id="windows"></a>
 
@@ -175,6 +175,14 @@ Click the picture button in the conversation toolbar. Use cards to compare image
 
 </div>
 
+<a id="fade-240"></a>
+
+## Top fade
+
+Use the switch below the glass controls to fade messages as they scroll under the title bar. Captured in the Windows preview build for 2.4.0 (2.3.9 local).
+
+<p align="center"><img src="top-fade-240.png" width="560" alt="Top fade"></p>
+
 <a id="regions"></a>
 
 ## Keep replies readable and the scenery visible
@@ -247,4 +255,4 @@ If a regular Codex window is open, save drafts and let tasks finish before choos
 
 **About these screenshots** · The Blue sea screenshot shows a blank Codex window running Studio 2.3.4 on Windows. The two wallpaper panels and the Studio Appearance view come from the Windows 2.0.3 manager with a separate demo playlist. The glass panels, personalization close-up and example table use 2.0.3 components with sample data in isolated Chromium at 2× density. The meadow, valley and bundled theme screenshots show real blank Codex windows from 2.0.2. Wallpapers belong to their creators. Only the bundled theme ships with the installer.
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.3.9">Download Windows 2.3.9</a> · <a href="../../README.en.md#media-support">Compatibility</a> · <a href="../../README.en.md">Project home</a></p>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.0">Download Windows 2.4.0</a> · <a href="../../README.en.md#media-support">Compatibility</a> · <a href="../../README.en.md">Project home</a></p>

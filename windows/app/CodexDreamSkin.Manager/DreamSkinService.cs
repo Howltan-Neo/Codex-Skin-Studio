@@ -197,13 +197,22 @@ internal sealed partial class DreamSkinService : IDisposable
       Read(root, "focused", "focused");
       Read(root, "paletteMode", "palette-mode");
       Read(root, "sceneFps", "scene-fps");
+      Read(root, "sceneResolution", "scene-resolution");
       if (root.TryGetProperty("scenePerformance", out var mode) && mode.ValueKind == JsonValueKind.Number &&
-          mode.TryGetInt32(out var performance) && performance is >= 0 and <= 3)
+          mode.TryGetInt32(out var performance) && performance is >= 0 and <= 4)
         values["scene-performance"] = performance;
+      if (!values.ContainsKey("scene-resolution") && values.GetValueOrDefault("scene-performance") is 2 or 3)
+      {
+        bool balanced = values["scene-performance"] == 2;
+        values["scene-fps"] = Math.Min(values.GetValueOrDefault("scene-fps", 60), balanced ? 30 : 15);
+        values["scene-resolution"] = balanced ? 1080 : 720;
+      }
       Read(root, "panelScale", "set-panel-scale");
       if (root.TryGetProperty("glass", out var glass) && glass.ValueKind == JsonValueKind.Object)
       {
         foreach (var field in new[] { "enabled", "blur", "gloss", "sidebar", "titlebar" }) Read(glass, field, "glass-" + field);
+        if (glass.TryGetProperty("topFade", out var topFade) && topFade.ValueKind is JsonValueKind.True or JsonValueKind.False)
+          values["glass-top-fade"] = topFade.GetBoolean() ? 1 : 0;
         if (glass.TryGetProperty("regions", out var regions) && regions.ValueKind == JsonValueKind.Object)
           foreach (var name in new[] { "sidebar", "menu", "titlebar", "composer", "assistant", "user" })
           {

@@ -23,7 +23,7 @@ internal static class WallpaperAppearance
   internal static bool ValidIdentity(string? key) =>
     key is { Length: 64 } && key.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
 
-  internal static bool IsGlobal(string key) => key is "set-panel-scale" or "scene-fps" or "scene-performance" or "paused" or "focused";
+  internal static bool IsGlobal(string key) => key is "set-panel-scale" or "scene-fps" or "scene-resolution" or "scene-performance" or "paused" or "focused";
   private static bool Regional(string key, int value, bool allowReset)
   {
     if (!key.StartsWith("region-", StringComparison.Ordinal) || key.Length > 36) return false;
@@ -50,13 +50,22 @@ internal static class WallpaperAppearance
     "effect-contrast" => value is >= 50 and <= 150,
     "effect-saturation" => value is >= 0 and <= 200,
     "effect-dim" => value is >= 0 and <= 80,
-    "effect-flip" or "glass-enabled" or "glass-sidebar" or "glass-titlebar" => value is 0 or 1,
+    "effect-flip" or "glass-enabled" or "glass-sidebar" or "glass-titlebar" or "glass-top-fade" => value is 0 or 1,
     "glass-gloss" or "set-reveal" or "set-transparency" => value is >= 0 and <= 100,
     _ => Regional(key, value, allowReset),
   };
 
   internal static void Apply(IDictionary<string, int> values, string key, int value)
   {
+    if (key == "scene-performance")
+    {
+      if (value is >= 0 and <= 3)
+      {
+        values["scene-fps"] = value switch { 2 => 30, 3 => 15, _ => 60 };
+        values["scene-resolution"] = value switch { 2 => 1080, 3 => 720, _ => 0 };
+      }
+    }
+    else if (key is "scene-fps" or "scene-resolution") values["scene-performance"] = 4;
     if (key == "accent-color")
     {
       if (value < 0) { values.Remove(key); return; }

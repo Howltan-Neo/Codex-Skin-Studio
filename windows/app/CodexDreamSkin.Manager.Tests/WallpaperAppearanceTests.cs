@@ -11,7 +11,18 @@ internal static class WallpaperAppearanceTests
     {
       if (!ok) throw new InvalidOperationException(label);
     }
-    Check(WallpaperAppearance.IsGlobal("scene-performance"), "Scene performance is global");
+    Check(WallpaperAppearance.IsGlobal("scene-performance") && WallpaperAppearance.IsGlobal("scene-resolution"), "Scene settings are global");
+    var scene = new Dictionary<string, int>();
+    foreach (var (mode, fps, resolution) in new[] { (0, 60, 0), (1, 60, 0), (2, 30, 1080), (3, 15, 720) })
+    {
+      WallpaperAppearance.Apply(scene, "scene-performance", mode);
+      Check(scene["scene-performance"] == mode && scene["scene-fps"] == fps && scene["scene-resolution"] == resolution, "Mode updates both limits");
+    }
+    WallpaperAppearance.Apply(scene, "scene-fps", 45);
+    Check(scene["scene-performance"] == 4 && scene["scene-resolution"] == 720, "Manual FPS preserves resolution");
+    WallpaperAppearance.Apply(scene, "scene-resolution", 1440);
+    WallpaperAppearance.Apply(scene, "scene-performance", 4);
+    Check(scene["scene-fps"] == 45 && scene["scene-resolution"] == 1440 && scene["scene-performance"] == 4, "Custom preserves both limits");
     var root = Directory.CreateTempSubdirectory("studio-looks-").FullName;
     try
     {
@@ -35,6 +46,10 @@ internal static class WallpaperAppearanceTests
       Task Save(string id, string key, int n) => WallpaperAppearance.SaveAsync(root, id, key, n, 1, CancellationToken.None);
       var initial = Read(a);
       Check(!Directory.Exists(folder), "Reading an unedited wallpaper cannot create an appearance profile");
+      await Save(a, "glass-top-fade", 0);
+      await Save(a, "region-titlebar-reset", 0);
+      Check(Read(a)["glass-top-fade"] == 0 && !Read(b).ContainsKey("glass-top-fade"),
+        "The top fade is independent of the titlebar glass and follows only its own wallpaper");
       await Task.WhenAll(Save(a, "accent-color", 0), Save(b, "accent-color", 0xffffff),
         Save(a, "region-sidebar-gloss", 18), Save(a, "region-user-reset", 0), Save(a, "effect-flip", 1));
       var result = Read(a);

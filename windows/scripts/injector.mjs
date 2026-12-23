@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.3.9";
+const SKIN_VERSION = "2.4.0";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -1054,9 +1054,42 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
     throw new Error(`Payload failed to parse as JavaScript: ${error.message}`);
   }
   const { imageBytes: _imageBytes, mediaBytes: _mediaBytes, ...themeState } = loadedTheme;
-  if (!isImageArt) return { ...themeState, payload, revision, artDataUrl: "" };
+  if (!isImageArt) {
+    const result = { ...themeState, payload, revision, artDataUrl: "" };
+    if (loadedTheme.mediaType === "video") videoStarts.set(result, { head, tail });
+    return result;
+  }
   const artDataUrl = `data:${mime};base64,${Buffer.prototype.toString.call(loadedTheme.imageBytes, "base64")}`;
   return imagePayload(themeState, revision, head, tail, artDataUrl);
+}
+
+// A new window can paint a frame from the very same video while it receives
+// its own blob. Never use a theme's unrelated cover or save frames on disk.
+const videoStarts = new WeakMap();
+export function startupPayload(payload) {
+  return videoStarts.get(payload)?.preview ?? payload.payload;
+}
+
+async function rememberVideoFrame(session, payload) {
+  const start = videoStarts.get(payload);
+  if (!start || start.preview) return;
+  const frame = await session.evaluate(`(() => {
+    const state = window.__CODEX_DREAM_SKIN_STATE__;
+    const video = document.getElementById("codex-dream-skin-media");
+    if (state?.revision !== ${JSON.stringify(payload.revision)} || !state.mediaUrl ||
+        video?.currentSrc !== state.mediaUrl || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL("image/jpeg", .82);
+    return data.length <= 512 * 1024 ? data : null;
+  })()`);
+  if (typeof frame !== "string" || frame.length > 512 * 1024 ||
+      !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(frame)) return;
+  const { width, height } = readImageMetadata(Buffer.from(frame.split(",")[1], "base64"), ".jpg");
+  if (width <= 1280 && height <= 1280) start.preview = start.head + JSON.stringify(frame) + start.tail;
 }
 
 // Keep one image string and no closure over loadTheme's input buffers.
@@ -1304,6 +1337,12 @@ export async function transferVideoToSession(session, loadedPayload, stateExpres
   const handle = await fs.open(mediaPath, "r");
   let offset = 0;
   let chunks = 0;
+  // CDP evaluates synchronous append calls in socket order. Overlap one
+  // acknowledgement with the next read/encode/send, without queuing the file.
+  let pending;
+  const confirm = async receipt => {
+    if (receipt && !await receipt) throw new Error("Renderer rejected a video transfer chunk");
+  };
   try {
     const buffer = Buffer.alloc(VIDEO_CHUNK_BYTES);
     while (offset < mediaSize) {
@@ -1311,14 +1350,18 @@ export async function transferVideoToSession(session, loadedPayload, stateExpres
       const { bytesRead } = await handle.read(buffer, 0, length, offset);
       if (bytesRead < 1) throw new Error("Theme video ended during transfer");
       const encoded = buffer.subarray(0, bytesRead).toString("base64");
-      const accepted = await session.evaluate(
+      const receipt = session.evaluate(
         `${stateExpression}?.appendMedia(${JSON.stringify(encoded)}) === true`,
-      );
-      if (!accepted) throw new Error("Renderer rejected a video transfer chunk");
+      ).catch(() => false);
+      const previous = pending;
+      pending = receipt;
+      await confirm(previous);
       offset += bytesRead;
       chunks += 1;
     }
+    await confirm(pending);
   } finally {
+    await pending;
     await handle.close();
   }
   const completedStat = await fs.stat(mediaPath);
@@ -1347,7 +1390,7 @@ export async function setOpacityOnSession(session, value, revision = null) {
   return opacity;
 }
 
-export async function setWallpaperPresentationOnSession(session, payload, preferences = {}) {
+export async function setWallpaperPresentationOnSession(session, payload, preferences = {}, previousRevision = null) {
   const presentation = {
     opacity: Number.isFinite(preferences.reveal) ? preferences.reveal / 100 : payload.theme.media.opacity,
     framing: payload.theme.wallpaperFraming ?? null,
@@ -1355,11 +1398,21 @@ export async function setWallpaperPresentationOnSession(session, payload, prefer
   };
   const applied = await session.evaluate(`(() => {
     const state = window.__CODEX_DREAM_SKIN_STATE__;
+    const expected = ${JSON.stringify(previousRevision)};
+    if (expected && state?.revision !== expected) return false;
     if (!state?.setWallpaperPresentation?.(${JSON.stringify(presentation)})) return false;
     state.revision = ${JSON.stringify(payload.revision)};
     return true;
   })()`);
   if (!applied) await applyToSession(session, payload);
+}
+
+function hasWallpaper(session, payload) {
+  return session.evaluate(`(() => {
+    const state = window.__CODEX_DREAM_SKIN_STATE__;
+    return state?.revision === ${JSON.stringify(payload.revision)} &&
+      (state.config.mediaType !== 'video' || Boolean(state.mediaUrl || state.posterArtUrl));
+  })()`);
 }
 
 export async function applyToSession(session, loadedPayload, controls = null) {
@@ -1368,12 +1421,7 @@ export async function applyToSession(session, loadedPayload, controls = null) {
     return session.studioApplying.catch(() => {}).then(() => applyToSession(session, loadedPayload, controls));
   }
   const applying = (async () => {
-    const active = await session.evaluate(`(() => {
-      const state = window.__CODEX_DREAM_SKIN_STATE__;
-      return state?.revision === ${JSON.stringify(loadedPayload.revision)} &&
-        (state.config.mediaType !== 'video' || Boolean(state.mediaUrl || state.posterArtUrl));
-    })()`);
-    if (active) return;
+    if (await hasWallpaper(session, loadedPayload)) return;
     const video = loadedPayload.mediaType === "video";
     try {
       if (video) {
@@ -2157,6 +2205,51 @@ export function createStudioLookDeadline() {
   };
 }
 
+// Chromium may defer loadeddata indefinitely in an occluded window. Leave the
+// previous wallpaper in place and wake the existing audit once on return.
+async function deferHiddenVideo(session, payload) {
+  return payload.mediaType === "video" && await session.evaluate(`(() => {
+      if (!document.hidden) return false;
+      const key = Symbol.for("skin-studio:video-resume");
+      if (!document[key]) {
+        document[key] = () => {
+          if (document.hidden) return;
+          document.removeEventListener("visibilitychange", document[key]);
+          delete document[key];
+          console.debug("skin-studio:request-ready");
+        };
+        document.addEventListener("visibilitychange", document[key]);
+      }
+      return true;
+    })()`);
+}
+
+// The file revision is shared, but delivery succeeds or fails per window.
+// Never queue old payloads: each audit retries only the latest revision.
+export async function deliverWallpaper(session, payload, preferences, controls, force = false) {
+  const retry = session.studioRetry;
+  if (!force && retry?.revision === payload.revision && Date.now() < retry.until) return false;
+  if (!force && !retry && session.studioPayload?.revision === payload.revision) return false;
+  try {
+    if (!force && !retry && isWallpaperPresentationChange(session.studioPayload, payload)) {
+      await setWallpaperPresentationOnSession(session, payload, preferences, session.studioPayload.revision);
+    } else {
+      if (await deferHiddenVideo(session, payload)) return false;
+      await applyToSession(session, payload, controls);
+    }
+    if (!await hasWallpaper(session, payload)) throw new Error("Wallpaper revision was not confirmed");
+    session.studioPayload = payload;
+    delete session.studioRetry;
+    if (payload.mediaType === "video") await rememberVideoFrame(session, payload).catch(() => {});
+    return true;
+  } catch (error) {
+    const failures = retry?.revision === payload.revision ? retry.failures + 1 : 1;
+    const delay = Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5));
+    session.studioRetry = { revision: payload.revision, failures, until: Date.now() + delay };
+    throw error;
+  }
+}
+
 async function runWatch(options) {
   const controlsSource = options.pauseFile
     ? await fs.readFile(path.join(root, "assets", "studio-appearance.js"), "utf8") : null;
@@ -2244,6 +2337,7 @@ async function runWatch(options) {
     sessions: [...sessions.values()],
     paused: paused || preferences.paused || preferences.focused,
     sceneFps: preferences.sceneFps,
+    sceneResolution: preferences.sceneResolution,
     scenePerformance: preferences.scenePerformance,
   }), () => stopping);
   const stop = () => { stopping = true; wake(); };
@@ -2263,13 +2357,15 @@ async function runWatch(options) {
     fallbackListeners.add(id);
     let lastReinjectErrorLogAt = 0;
     session.on("Page.loadEventFired", () => {
-      const payload = session.studioPayload ?? loadedPayload;
-      if (!fallbackTargets.get(id) && payload?.mediaType !== "video") return;
+      if (!fallbackTargets.get(id) && loadedPayload?.mediaType !== "video") return;
       setTimeout(() => {
         const operation = (async () => {
           if (!(await probeSession(session))?.codex) return;
           if (paused) await removeFromSession(session);
-          else await applyToSession(session, session.studioPayload ?? loadedPayload);
+          else if (sessions.get(id) === session) {
+            session.studioRetry = { revision: loadedPayload.revision, failures: 0, until: 0 };
+            wake();
+          }
         })();
         operation.catch((error) => {
           if (Date.now() - lastReinjectErrorLogAt >= 30000) {
@@ -2429,10 +2525,12 @@ async function runWatch(options) {
       loadedPayload = nextPayload;
       paused = nextPaused;
 
-      if (pauseChanged || payloadChanged) {
-        if (!paused) await refreshPreferences();
+      if (pauseChanged || !paused) {
+        if (!paused && (payloadChanged || pauseChanged)) await refreshPreferences();
         for (const [id, session] of sessions) {
           if (!activeIds.has(id)) continue;
+          if (!paused && !pauseChanged && !session.studioRetry &&
+              session.studioPayload?.revision === loadedPayload.revision) continue;
           try {
             const previousEarlyScript = earlyScripts.get(id);
             if (paused) {
@@ -2441,14 +2539,10 @@ async function runWatch(options) {
               earlyScripts.delete(id);
               fallbackTargets.delete(id);
               delete session.studioPayload;
+              delete session.studioRetry;
             } else {
-              if (!pauseChanged && isWallpaperPresentationChange(session.studioPayload, loadedPayload)) {
-                await setWallpaperPresentationOnSession(session, loadedPayload, preferences);
-              } else {
-                await applyToSession(session, loadedPayload, controlsSource
-                  ? { ...studioControlValues(preferences, loadedPayload), codexUpdate } : null);
-              }
-              session.studioPayload = loadedPayload;
+              if (!await deliverWallpaper(session, loadedPayload, preferences, controlsSource
+                ? { ...studioControlValues(preferences, loadedPayload), codexUpdate } : null, pauseChanged)) continue;
               if (controlsSource) {
                 await updateControls(session, { ...studioControlValues(preferences, loadedPayload), codexUpdate }).catch(() => {});
               }
@@ -2456,7 +2550,7 @@ async function runWatch(options) {
               try {
                 nextEarlyScript = await registerEarlyPayload(
                   session,
-                  loadedPayload.payload,
+                  startupPayload(loadedPayload),
                   loadedPayload.fingerprint,
                 );
                 if (!nextEarlyScript) throw new Error("CDP did not return an early-script identifier");
@@ -2508,11 +2602,11 @@ async function runWatch(options) {
             try {
               earlyScriptId = await registerEarlyPayload(
                 session,
-                loadedPayload.payload,
+                startupPayload(loadedPayload),
                 loadedPayload.fingerprint,
               );
               if (!earlyScriptId) throw new Error("CDP did not return an early-script identifier");
-              await session.evaluate(earlyPayloadFor(loadedPayload.payload, loadedPayload.fingerprint));
+              await session.evaluate(earlyPayloadFor(startupPayload(loadedPayload), loadedPayload.fingerprint));
             } catch (error) {
               await removeEarlyPayload(session, earlyScriptId);
               earlyScriptId = null;
@@ -2549,10 +2643,11 @@ async function runWatch(options) {
               earlyControls = await mountControls(session, controlsSource,
                 { ...studioControlValues(preferences, loadedPayload), codexUpdate }, widgetRevision).catch(() => false);
             }
-            await applyToSession(session, loadedPayload);
+            await deliverWallpaper(session, loadedPayload, preferences, null);
+          } else {
+            session.studioPayload = loadedPayload;
           }
           if (!paused) {
-            session.studioPayload = loadedPayload;
             if (controlsSource) {
               await mountControls(session, controlsSource, { ...studioControlValues(preferences, loadedPayload), codexUpdate }, widgetRevision)
                 .catch(() => {});

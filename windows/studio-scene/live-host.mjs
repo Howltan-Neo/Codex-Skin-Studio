@@ -316,9 +316,9 @@ const server = createServer(async (request, response) => {
       lastContact = Date.now();
       const status = await lstat(activity).catch(() => null);
       const age = Date.now() - (status?.mtimeMs ?? 0);
-      if (status?.isFile() && status.size <= 21 && age >= -1000 && age < 2800) {
+      if (status?.isFile() && status.size <= 32 && age >= -1000 && age < 2800) {
         const heartbeat = await readFile(activity, "utf8").catch(() => "");
-        const fields = /^(15|30|60)(?::([1-9]\d{0,15}))?(?:@([1-3]))?$/.exec(heartbeat);
+        const fields = /^(15|24|30|45|60)(?::([1-9]\d{0,15}))?(?:@([1-4]))?(?:~(0|360|480|540|720|900|1080|1440|2160))?$/.exec(heartbeat);
         // Reading during a heartbeat write can yield an empty file. Preserve the
         // last known mode, instead of briefly rebuilding the full-size stream.
         if (!fields) { response.writeHead(204).end(); return; }
@@ -327,7 +327,7 @@ const server = createServer(async (request, response) => {
         // once the requested random access point is in the ring.
         const refresh = Number.isSafeInteger(after) && after >= keyPacket && after <= sequence;
         response.writeHead(204, { "X-Studio-Fps": fields[1], "X-Studio-Performance": fields[3] ?? "0",
-          "X-Studio-Key": refresh ? "1" : "0" }).end();
+          "X-Studio-Resolution": fields[4] ?? "0", "X-Studio-Key": refresh ? "1" : "0" }).end();
       } else response.writeHead(202).end();
       return;
     }

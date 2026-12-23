@@ -15,7 +15,7 @@ test("legacy and malformed mode values keep automatic playback and the user's fr
   const root = await mkdtemp(join(await realpath(tmpdir()), "studio-performance-"));
   try {
     const pause = join(root, "paused");
-    for (const mode of [undefined, true, -1, 4, 1.25, "1", {}]) {
+    for (const mode of [undefined, true, -1, 5, 1.25, "1", {}]) {
       await writeFile(join(root, "studio-appearance.json"),
         JSON.stringify({ version: 1, sceneFps: 30, scenePerformance: mode }));
       const preferences = await readStudioPreferences(pause);
@@ -65,6 +65,25 @@ test("Widget notifications track only committed changes to the active scene, inc
     watcher?.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("the native settings CLI and workspace share all four-digit scene resolutions", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-native-scene-"));
+  try {
+    const pause = join(root, "paused");
+    const cli = fileURLToPath(new URL("../scripts/studio-session.mjs", import.meta.url));
+    const set = n => promisify(execFile)(process.execPath,
+      [cli, "setting", pause, "scene-resolution", String(n)], { timeout: 12000, windowsHide: true });
+    await writeFile(join(root, "studio-appearance.json"),
+      JSON.stringify({ version: 1, scenePerformance: 2, sceneFps: 60 }));
+    for (const n of [1080, 1440, 2160, 0]) {
+      await set(n);
+      const p = await readStudioPreferences(pause);
+      assert.deepEqual([p.scenePerformance, p.sceneFps, p.sceneResolution], [4, 30, n]);
+    }
+    await assert.rejects(set(1000), /playback action/);
+    assert.equal((await readStudioPreferences(pause)).sceneResolution, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("the real resume CLI completes even when Studio cannot reconnect", async () => {
@@ -139,6 +158,12 @@ test("Wallpaper colors, framing overlays, filters and six glass regions follow t
     assert.deepEqual(await look(a), defaults);
     assert.deepEqual(await look(b), defaults);
     assert.deepEqual(await readdir(root), ["studio-appearance.json"], "Browsing must not allocate a file per wallpaper");
+    await set(a, "glass-top-fade", 0);
+    await set(a, "region-titlebar-reset", 0);
+    assert.equal((await look(a)).glass.topFade, false);
+    assert.equal((await look(b)).glass.topFade, true);
+    await set(a, "reset-glass", 0);
+    assert.equal((await look(a)).glass.topFade, true);
     const chosen = await set(a, "accent-color", 0);
     assert.equal(chosen.accentColor, "#000000");
     assert.equal(chosen.paletteMode, 0, "Choosing a color enables the wallpaper palette");
@@ -181,12 +206,22 @@ test("Wallpaper colors, framing overlays, filters and six glass regions follow t
     for (const value of [3, 1, 2, 0]) {
       await set(a, "scene-performance", value);
       assert.equal((await look(b)).scenePerformance, value);
-      assert.equal((await look(a)).sceneFps, 60);
+      assert.equal((await look(a)).sceneFps, value === 3 ? 15 : value === 2 ? 30 : 60);
+      assert.equal((await look(a)).sceneResolution, value === 3 ? 720 : value === 2 ? 1080 : 0);
     }
-    for (const invalid of [-1, 4, 1.5, "2", null]) {
+    for (const invalid of [-1, 5, 1.5, "2", null]) {
       await assert.rejects(set(a, "scene-performance", invalid), /Unknown Studio action/);
     }
     assert.equal((await look(a)).scenePerformance, 0);
+    await set(a, "scene-resolution", 1440);
+    assert.equal((await look(a)).scenePerformance, 4);
+    assert.equal((await look(a)).sceneFps, 60);
+    await set(a, "scene-fps", 24);
+    assert.equal((await look(a)).sceneResolution, 1440);
+    await set(a, "scene-performance", 4);
+    assert.equal((await look(a)).sceneFps, 24);
+    await set(a, "scene-performance", 0);
+    await assert.rejects(set(a, "scene-resolution", 100), /Unknown Studio action/);
     await set(a, "set-panel-scale", 115);
     assert.equal((await look(b)).sceneFps, 60);
     assert.equal((await look(b)).panelScale, 115);
@@ -269,6 +304,7 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     await set("effect-dim", 77);
     await set("effect-flip", 1);
     await set("glass-blur", 21);
+    await set("glass-top-fade", 0);
     const areas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
     for (const area of areas) {
       for (const [field, value] of [["enabled", 0], ["blur", 24], ["gloss", 100], ["transparency", 100]]) {
@@ -278,7 +314,7 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     const bytes = (await stat(settings)).size;
     assert.ok(bytes < 1024, "All regions and controls fit the original size contract");
     const raw = await readFile(settings, "utf8");
-    for (const [key, n] of [["glass-gloss", -1], ["region-sidebar-enabled", 2], ["region-menu-blur", 25],
+    for (const [key, n] of [["glass-top-fade", 2], ["glass-top-fade", -1], ["glass-gloss", -1], ["region-sidebar-enabled", 2], ["region-menu-blur", 25],
       ["region-user-transparency", 101], ["region-composer-gloss", -2], ["region-titlebar-reset", -1],
       ["region-assistant-blur", 2.5], ["region-__proto__-reset", 0], ["region-menu-enabled-extra", 1],
       ["region-user-color", 0], ["region-menu-reset ", 0], ["reset-framing", 1], ["reset-filters", 2]]) {
@@ -290,18 +326,21 @@ test("Studio's six surfaces store bounded overrides and restore individual defau
     await set("region-sidebar-transparency", -1);
     await set("region-menu-reset");
     const after = await readStudioPreferences(pause);
-    assert.equal(after.sceneFps, 60);
+    assert.equal(after.sceneFps, 15);
+    assert.equal(after.sceneResolution, 720);
     assert.equal(after.scenePerformance, 3);
     assert.equal(after.panelScale, 150);
     assert.equal(after.paletteMode, 3);
     assert.deepEqual(after.effects, { blur: 0, brightness: 100, contrast: 100, saturation: 100, dim: 77, flip: 1 });
     assert.equal(after.glass.blur, 21);
+    assert.equal(after.glass.topFade, false);
     assert.deepEqual(after.glass.regions.sidebar, { enabled: true, blur: 24, gloss: 100 });
     assert.equal(after.glass.regions.menu, undefined);
     assert.equal(after.glass.regions.titlebar.transparency, 100);
     await set("reset-glass");
     const reset = await readStudioPreferences(pause);
     assert.equal(reset.glass.blur, 12);
+    assert.equal(reset.glass.topFade, true);
     assert.deepEqual(reset.glass.regions, after.glass.regions);
     assert.equal(reset.scenePerformance, 3);
     const corrupted = JSON.parse(raw);

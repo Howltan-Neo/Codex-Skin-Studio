@@ -30,17 +30,18 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
   let lastRefresh = -Infinity;
   let activeSessions = [];
   let activeTicket, suspendedTicket;
-  let observedRevision, observedFps, observedPerformance;
+  let observedRevision, observedFps, observedPerformance, observedResolution;
   let switchingUntil = 0;
   while (!isStopping()) {
     let interval = 350;
     try {
       const now = Date.now();
-      const { payload, sessions, paused, sceneFps, scenePerformance } = snapshot();
+      const { payload, sessions, paused, sceneFps, scenePerformance, sceneResolution } = snapshot();
       if (paused) suspendedTicket = activeTicket;
-      if (sceneFps !== observedFps || scenePerformance !== observedPerformance) {
+      if (sceneFps !== observedFps || scenePerformance !== observedPerformance || sceneResolution !== observedResolution) {
         observedFps = sceneFps;
         observedPerformance = scenePerformance;
+        observedResolution = sceneResolution;
         activityCheck = 0;
       }
       if (observedRevision !== payload?.mediaRevision) {
@@ -83,10 +84,13 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
         suspendedTicket = undefined;
         const revision = JSON.stringify(payload.revision);
         const heartbeat = () => {
-          const rate = [15, 30, 60].includes(sceneFps) ? sceneFps : 60;
+          const rate = [15, 24, 30, 45, 60].includes(sceneFps) ? sceneFps : 60;
           // Preserve the original heartbeat for automatic playback. The optional
           // suffix travels with keyframe requests, never in a wallpaper profile.
-          const suffix = [1, 2, 3].includes(scenePerformance) ? "@" + scenePerformance : "";
+          const resolution = [360, 480, 540, 720, 900, 1080, 1440, 2160].includes(sceneResolution)
+            ? sceneResolution : 0;
+          const suffix = scenePerformance === 4 ? "@4~" + resolution
+            : [1, 2, 3].includes(scenePerformance) ? "@" + scenePerformance : "";
           const signal = (refreshAfter ? rate + ":" + refreshAfter : String(rate)) + suffix;
           return fs.writeFile(path.join(directory, "playing"), signal).catch(() => {});
         };
