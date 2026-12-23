@@ -244,7 +244,7 @@ assert.ok(registrationStart >= 0 && evaluateStart > registrationStart && probeSt
   "New targets must register and run the early payload before full shell probing.");
 assert.match(source, /if \(earlyInjectionFallback \|\| loadedPayload\.mediaType === "video"\)/,
   "Load-event reinjection must cover early-injection fallback and post-load video transfer.");
-assert.match(source, /if \(!fallbackTargets\.get\(id\) && payload\?\.mediaType !== "video"\) return;/,
+assert.match(source, /if \(!fallbackTargets\.get\(id\) && loadedPayload\?\.mediaType !== "video"\) return;/,
   "Load listeners must stay inert unless fallback or video transfer is required.");
 assert.doesNotMatch(source, /Page\.(?:setBypassCSP|reload)/,
   "Wallpaper changes must preserve Chromium CSP and the live renderer document.");

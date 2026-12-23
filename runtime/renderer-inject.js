@@ -1086,6 +1086,8 @@
     if (!studioGlass) return;
     const { enabled, blur, gloss, sidebar, titlebar } = studioGlass;
     setAttribute(root, "data-dream-studio-glass", enabled ? "on" : "off");
+    if (studioGlass.topFade) root.removeAttribute("data-dream-studio-top-fade");
+    else setAttribute(root, "data-dream-studio-top-fade", "off");
     const areas = studioGlass.regions;
     paintStudioAreas(root, studioGlass);
     if (enabled && (areas.sidebar?.enabled ?? sidebar)) setAttribute(root, "data-dream-studio-sidebar-glass", "");
@@ -3162,12 +3164,13 @@
     setStudioGlass(value) {
       if (!value || typeof value.enabled !== "boolean" || typeof value.sidebar !== "boolean" ||
           (value.titlebar !== undefined && typeof value.titlebar !== "boolean") ||
+          (value.topFade !== undefined && typeof value.topFade !== "boolean") ||
           !Number.isFinite(value.blur) || value.blur < 0 || value.blur > 24 ||
           !Number.isFinite(value.gloss) || value.gloss < 0 || value.gloss > 100) return false;
       const regions = readGlassAreas(value.regions);
       if (!regions) return false;
       const next = { enabled: value.enabled, sidebar: value.sidebar, blur: value.blur, gloss: value.gloss,
-        titlebar: value.titlebar === true, regions };
+        titlebar: value.titlebar === true, topFade: value.topFade ?? true, regions };
       if (studioGlass && JSON.stringify(studioGlass) === JSON.stringify(next)) return true;
       const root = document.documentElement;
       const before = root.getAttribute("data-dream-studio-titlebar-glass");

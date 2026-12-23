@@ -351,7 +351,7 @@ function base64(bytes) {
 
 // A mode is a device-wide playback preference. Only the current scene owns
 // its adaptive tier, so loading a new scene never inherits an overload.
-const sceneMode = Object.freeze({ auto: 0, quality: 1, balanced: 2, eco: 3 });
+const sceneMode = Object.freeze({ auto: 0, quality: 1, balanced: 2, eco: 3, custom: 4 });
 const full = 0, balanced = 1, eco = 2, overload = 3;
 // The final two steps share one canvas and codec. If a saturated CPU still
 // drops frames at 10 fps, leave the encoder more time without resizing again.
@@ -381,14 +381,14 @@ function playbackPolicy(software) {
   let slow = 0, steady = 0, retryAt = 0, retryDelay = 20000, promotedAt = -Infinity;
   function reset() { slow = steady = 0; }
   function select(next) {
-    if (next === mode || !Number.isInteger(next) || next < sceneMode.auto || next > sceneMode.eco) return false;
+    if (next === mode || !Number.isInteger(next) || next < sceneMode.auto || next > sceneMode.custom) return false;
     mode = next;
     reset();
     retryAt = 0;
     retryDelay = 20000;
     promotedAt = -Infinity;
     const previous = tier;
-    tier = mode === sceneMode.auto ? best : mode - 1;
+    tier = mode === sceneMode.auto ? best : mode === sceneMode.custom ? full : mode - 1;
     return tier !== previous;
   }
   function limitTo(next) {
@@ -434,10 +434,15 @@ function playbackPolicy(software) {
   };
 }
 
-async function encoderChoices(width, height, tier) {
+async function encoderChoices(width, height, tier, resolution = 0, customFps = 0) {
   const choices = [];
-  const [w, h] = sceneSize(width, height, tier);
-  const cap = tierRates[tier];
+  let [w, h] = sceneSize(width, height, tier);
+  if (resolution) {
+    const scale = Math.min(1, resolution * 16 / 9 / Math.max(width, height), resolution / Math.min(width, height));
+    w = Math.max(2, Math.min(Math.floor(width / 2) * 2, Math.round(width * scale / 2) * 2));
+    h = Math.max(2, Math.min(Math.floor(height / 2) * 2, Math.round(height * scale / 2) * 2));
+  }
+  const cap = customFps || tierRates[tier];
   for (const [codec, hardware, size, fps] of [
     ["avc1.640033", "prefer-hardware", [w, h], cap],
     ["avc1.640033", "no-preference", [w, h], cap],
@@ -602,6 +607,7 @@ async function run() {
 
   const policy = playbackPolicy(software);
   let resizeUntil = 0;
+  let selectedMode = 0, requestedResolution = 0;
   const streamFps = () => Math.min(requestedFps, policy.fps, target.framerate ?? 60);
   function restartTier() {
     releaseEncoder();
@@ -679,15 +685,30 @@ async function run() {
         const activity = await fetch("./activity", { signal: abort.signal });
         const active = activity.status === 204;
         const setting = activity.headers.get("X-Studio-Performance");
-        if (active && setting != null && policy.select(Number(setting))) restartTier();
+        let reconfigure = false;
+        if (active && setting != null) {
+          const mode = Number(setting);
+          if (Number.isInteger(mode) && mode >= 0 && mode <= 4) {
+            const changed = mode !== selectedMode && (mode === 4 || selectedMode === 4);
+            selectedMode = mode;
+            reconfigure = policy.select(mode) || changed;
+          }
+          const resolution = Number(activity.headers.get("X-Studio-Resolution"));
+          if (selectedMode === 4 && [0, 360, 480, 540, 720, 900, 1080, 1440, 2160].includes(resolution) && requestedResolution !== resolution) {
+            requestedResolution = resolution;
+            reconfigure = true;
+          }
+        }
         const fps = Number(activity.headers.get("X-Studio-Fps"));
-        if ([15, 30, 60].includes(fps) && requestedFps !== fps) {
+        if ([15, 24, 30, 45, 60].includes(fps) && requestedFps !== fps) {
           requestedFps = fps;
+          if (selectedMode === 4) reconfigure = true;
           policy.reset();
           captureAt = 0;
           if (encoder) scene.setFps(streamFps());
           resetSample(now);
         }
+        if (reconfigure) restartTier();
         if (active && activity.headers.get("X-Studio-Key") === "1") needKey = true;
         activeCheck = now + (active ? 240 : 160);
         if (active !== rendererActive) {
@@ -731,7 +752,7 @@ async function run() {
       if (!encoder) {
         // Probes follow the actual stream size. Some integrated encoders
         // support 1080p at 30 fps but cannot encode the full source.
-        choices ??= await encoderChoices(width, height, policy.tier);
+        choices ??= await encoderChoices(width, height, policy.tier, selectedMode === 4 ? requestedResolution : 0, selectedMode === 4 ? requestedFps : 0);
         if (abort.signal.aborted) break;
         if (policy.tier === full && choices[choice]?.hardwareAcceleration !== "prefer-hardware"
             && policy.limitTo(balanced)) {

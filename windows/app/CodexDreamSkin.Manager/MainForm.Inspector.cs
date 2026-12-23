@@ -443,8 +443,9 @@ internal sealed partial class MainForm
       };
       var hint = key switch
       {
-        "scene-performance" => "智能模式按设备能力和负载自动调整，画质优先保留原始清晰度。\n均衡最高 1080p、30 FPS，节能最高 720p、15 FPS。\n适用于所有实时场景，帧率不超过下方设置。",
-        "scene-fps" => "所有实时场景的帧率上限。实际帧率还取决于性能模式和设备负载。",
+        "scene-performance" => "智能模式按设备能力和负载自动调整，画质优先保留原始清晰度。\n均衡为 1080p、30 FPS，节能为 720p、15 FPS。\n手动修改帧率或分辨率后切换为自定义。",
+        "scene-fps" => "所有实时场景的帧率上限。实际帧率还取决于设备负载。",
+        "scene-resolution" => "所有实时场景的分辨率上限。",
         _ => null,
       };
       if (hint is not null)
@@ -559,6 +560,7 @@ internal sealed partial class MainForm
     }
     groups = appearance;
     AddSelect("液态玻璃", "glass-enabled", ["关闭", "开启"], [0, 1], 1);
+    AddSelect("顶部渐变", "glass-top-fade", ["关闭", "开启"], [0, 1], 1);
     var glassMap = new StudioGlassMap { Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 4), BackColor = Surface };
     groups.Controls.Add(glassMap);
     _toolTip.SetToolTip(glassMap, "选择区域或按方向键切换。圆点表示该区域有单独设置。");
@@ -764,8 +766,9 @@ internal sealed partial class MainForm
       finally { if (!_disposed) { focus.Enabled = true; RefreshStatus(); } }
     };
     groups.Controls.Add(focus);
-    AddSelect("性能模式", "scene-performance", ["智能模式", "画质优先", "均衡模式", "节能模式"], [0, 1, 2, 3], 0);
-    AddSelect("场景帧率上限", "scene-fps", ["15 FPS", "30 FPS", "60 FPS"], [15, 30, 60], 60);
+    AddSelect("性能模式", "scene-performance", ["智能模式", "画质优先", "均衡模式", "节能模式", "自定义"], [0, 1, 2, 3, 4], 0);
+    AddSelect("场景帧率上限", "scene-fps", ["15 FPS", "24 FPS", "30 FPS", "45 FPS", "60 FPS"], [15, 24, 30, 45, 60], 60);
+    AddSelect("场景分辨率上限", "scene-resolution", ["原始", "360p", "480p", "540p", "720p", "900p", "1080p", "1440p", "2160p"], [0, 360, 480, 540, 720, 900, 1080, 1440, 2160], 0);
     _inspectPlaylist.Dock = DockStyle.Top;
     _inspectPlaylist.Height = 53;
     _inspectPlaylist.Margin = new Padding(0, 10, 0, 6);

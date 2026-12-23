@@ -17,9 +17,9 @@ const applicationMenubar = '[data-app-shell-frame="true"][data-app-shell-applica
 const titlebar = '[data-app-shell-titlebar="true"][data-app-shell-application-menu-bar="true"]';
 const actions = new Set(["pause", "resume", "focus", "unfocus", "restore"]);
 const panelScales = new Set([85, 100, 115, 130, 150]);
-const glassDefaults = { enabled: true, blur: 12, gloss: 80, sidebar: false, titlebar: false };
+const glassDefaults = { enabled: true, blur: 12, gloss: 80, sidebar: false, titlebar: false, topFade: true };
 const glassFields = { "glass-enabled": "enabled", "glass-blur": "blur", "glass-gloss": "gloss",
-  "glass-sidebar": "sidebar", "glass-titlebar": "titlebar" };
+  "glass-sidebar": "sidebar", "glass-titlebar": "titlebar", "glass-top-fade": "topFade" };
 // The watcher, the embedded inspector and the native inspector share this
 // sparse format. A missing field follows the global material. Never accept
 // arbitrary CSS names or values from a renderer or a settings file.
@@ -222,10 +222,12 @@ function normalizeAction(action) {
     return value >= min && value <= max ? { kind, value } : null;
   }
   const allowed = kind === "set-panel-scale" ? panelScales.has(value)
-    : kind === "palette-mode" || kind === "scene-performance" ? value >= 0 && value <= 3
+    : kind === "palette-mode" ? value >= 0 && value <= 3
+    : kind === "scene-performance" ? value >= 0 && value <= 4
     : kind === "accent-color" ? value >= -1 && value <= 0xffffff
-    : kind === "scene-fps" ? [15, 30, 60].includes(value)
-    : ["glass-enabled", "glass-sidebar", "glass-titlebar"].includes(kind) ? value === 0 || value === 1
+    : kind === "scene-fps" ? [15, 24, 30, 45, 60].includes(value)
+    : kind === "scene-resolution" ? [0, 360, 480, 540, 720, 900, 1080, 1440, 2160].includes(value)
+    : ["glass-enabled", "glass-sidebar", "glass-titlebar", "glass-top-fade"].includes(kind) ? value === 0 || value === 1
     : kind === "glass-blur" ? value >= 0 && value <= 24
     : kind === "glass-gloss" ? value >= 0 && value <= 100
     : kind === "set-fit" ? value === 0 || value === 1
@@ -284,12 +286,19 @@ async function readStudioDefaults(pauseFile) {
   const value = { paused: saved.paused === true, focused: saved.focused === true };
   if (panelScales.has(saved.panelScale)) value.panelScale = saved.panelScale;
   if ([0, 1, 2, 3].includes(saved.paletteMode)) value.paletteMode = saved.paletteMode;
-  if ([15, 30, 60].includes(saved.sceneFps)) value.sceneFps = saved.sceneFps;
-  if ([0, 1, 2, 3].includes(saved.scenePerformance)) value.scenePerformance = saved.scenePerformance;
+  if ([15, 24, 30, 45, 60].includes(saved.sceneFps)) value.sceneFps = saved.sceneFps;
+  if ([0, 1, 2, 3, 4].includes(saved.scenePerformance)) value.scenePerformance = saved.scenePerformance;
+  if ([0, 360, 480, 540, 720, 900, 1080, 1440, 2160].includes(saved.sceneResolution)) value.sceneResolution = saved.sceneResolution;
+  // Older builds stored the global FPS cap separately from the mode ceiling.
+  if (value.sceneResolution == null && [2, 3].includes(value.scenePerformance)) {
+    value.sceneFps = Math.min(value.sceneFps ?? 60, value.scenePerformance === 2 ? 30 : 15);
+    value.sceneResolution = value.scenePerformance === 2 ? 1080 : 720;
+  }
   const glass = saved.glass;
   if (glass && typeof glass.enabled === "boolean" && Number.isInteger(glass.blur) && glass.blur >= 0 && glass.blur <= 24 &&
       Number.isInteger(glass.gloss) && glass.gloss >= 0 && glass.gloss <= 100 && typeof glass.sidebar === "boolean") {
     value.glass = { enabled: glass.enabled, blur: glass.blur, gloss: glass.gloss, sidebar: glass.sidebar,
+      topFade: glass.topFade !== false,
       ...(typeof glass.titlebar === "boolean" ? { titlebar: glass.titlebar } : {}) };
     const regions = readRegions(glass.regions);
     if (Object.keys(regions).length) value.glass.regions = regions;
@@ -511,8 +520,18 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
     if (action === "pause" || action === "resume") value.paused = action === "pause";
     else if (action.kind === "set-panel-scale") value.panelScale = action.value;
     else if (action.kind === "palette-mode") value.paletteMode = action.value;
-    else if (action.kind === "scene-fps") value.sceneFps = action.value;
-    else if (action.kind === "scene-performance") value.scenePerformance = action.value;
+    else if (action.kind === "scene-fps" || action.kind === "scene-resolution") {
+      value.sceneFps ??= 60;
+      value.sceneResolution ??= 0;
+      if (action.kind === "scene-fps") value.sceneFps = action.value;
+      else value.sceneResolution = action.value;
+      value.scenePerformance = 4;
+    }
+    else if (action.kind === "scene-performance") {
+      value.scenePerformance = action.value;
+      const preset = [[60, 0], [60, 0], [30, 1080], [15, 720]][action.value];
+      if (preset) [value.sceneFps, value.sceneResolution] = preset;
+    }
     else if (action.kind === "reset-filters") {
       value.effects = { ...effectDefaults, dim: value.effects?.dim ?? 0, flip: value.effects?.flip ?? 0 };
     }
@@ -877,7 +896,7 @@ export async function mountControls(session, source, preferences, widgetRevision
         swatches: window.${rendererKey}?.analysis?.swatches,
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
-        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-performance', 'scene-fps', ...Object.keys(fields), ...regional, 'reset-glass',
+        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-performance', 'scene-fps', 'scene-resolution', ...Object.keys(fields), ...regional, 'reset-glass',
           ...(selected.wallpaperIdentity ? ['accent-color'] : []),
           ...(Number.isFinite(selected.reveal) ? ['reset-filters', 'reset-framing', 'set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],
@@ -902,7 +921,7 @@ export async function mountControls(session, source, preferences, widgetRevision
         }, 15000);
         // A scene can rotate between choosing a mode and the watcher taking
         // the request. These device settings never write a wallpaper profile.
-        const playbackSetting = action.kind === 'scene-performance' || action.kind === 'scene-fps';
+        const playbackSetting = ['scene-performance', 'scene-fps', 'scene-resolution'].includes(action.kind);
         pending = {action, timer, resolve, reject, sent: false, identity: playbackSetting ? null : selected.wallpaperIdentity};
         console.debug('skin-studio:request-ready');
       }),
@@ -1303,7 +1322,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   console.log(await validateGeneratedPoster(process.argv[3], process.argv[4]));
 } else if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const [command, pauseFile, action, value] = process.argv.slice(2);
-  const requested = command === "setting" && /^(?:-1|\d{1,3})$/.test(value)
+  const numeric = action === "scene-resolution" ? /^\d{1,4}$/ : /^(?:-1|\d{1,3})$/;
+  const requested = command === "setting" && numeric.test(value)
     ? { kind: action, value: Number(value) }
     : command === "apply" && action !== "restore" && actions.has(action) ? action : null;
   if (!pauseFile || !requested || !normalizeAction(requested)) {

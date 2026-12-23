@@ -21,6 +21,7 @@ jobs:
       - run: ./windows/tests/installer-static.tests.ps1
       - run: node --test windows/studio-catalog/catalog.test.mjs
       - run: node windows/tests/studio-appearance.browser.test.mjs
+      - run: node windows/tests/studio-wallpaper-delivery.browser.test.mjs
       - run: node windows/tests/thread-switch.browser.test.mjs
       - run: node --test windows/tests/studio-clock.test.mjs windows/tests/studio-scene-residency.test.mjs windows/studio-scene/scene-widgets.test.mjs windows/studio-scene/media-widgets.test.mjs windows/studio-scene/scene-audio-templates.test.mjs
 

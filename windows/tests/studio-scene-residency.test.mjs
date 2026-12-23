@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const code = await readFile(new URL("../studio-scene/live-client.js", import.meta.url), "utf8");
 
 async function play({ mode = "variable", active = () => true, fps = () => 60, stopAt = 4300,
-  setting = () => 0, adapter = "Graphics", tickRate = () => 120, width = 2560, height = 1440 } = {}) {
+  setting = () => 0, resolution = () => 0, adapter = "Graphics", tickRate = () => 120, width = 2560, height = 1440 } = {}) {
   const encoders = [], packets = [], probes = [], rates = [], posters = [];
   let time = 0, stop, playing, opened = 0, closed = 0;
   const root = { dataset: { width: String(width), height: String(height) }, style: {} };
@@ -92,7 +92,8 @@ async function play({ mode = "variable", active = () => true, fps = () => 60, st
     async fetch(path, { body }) {
       if (path === "./activity") return { status: active(time) ? 204 : 202,
         headers: { get: name => name === "X-Studio-Fps" ? String(fps(time)) :
-          name === "X-Studio-Performance" ? setting(time)?.toString() ?? null : "0" } };
+          name === "X-Studio-Performance" ? setting(time)?.toString() ?? null :
+          name === "X-Studio-Resolution" ? String(resolution(time)) : "0" } };
       if (path === "./packet") packets.push(JSON.parse(body));
       return { ok: true };
     },
@@ -315,3 +316,12 @@ for (const mode of ["reject", "error", "throws", "blocked", "drops"]) {
     assert.ok(packets.length >= 35);
   });
 }
+
+
+test("custom resolution and frame rate change the live encoder", async () => {
+  const result = await play({ mode: "fixed", stopAt: 6000, setting: () => 4,
+    resolution: t => t < 2400 ? 720 : 480, fps: t => t < 4000 ? 24 : 45 });
+  assert.deepEqual(streamPlan(result), [[1280, 720, 24], [854, 480, 24], [854, 480, 45]]);
+  assert.equal(result.rates.at(-1), 45);
+  assert.ok(result.encoders.every(e => e.inputs[0].keyFrame));
+});

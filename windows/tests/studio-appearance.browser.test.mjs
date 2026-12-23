@@ -1042,6 +1042,50 @@ try {
     assert.deepEqual(await screenPixel(480, 56), menuColor, "Titlebar and menu have the same fill");
     assert.deepEqual(await screenPixel(130, 56), menuColor, "Sidebar matches both rows on a uniform backdrop");
   }
+  // Reproduce the real transparent border and both clipping ancestors. A
+  // screenshot with no fade at all must not pass this alignment check.
+  await evaluate(`(() => {
+    const page = document.createElement("div");
+    page.id = "join-probe";
+    page.setAttribute("data-app-shell-active-page", "true");
+    page.style.cssText = "position:absolute;top:34px;left:290px;width:140px;height:40px;z-index:80;background:white";
+    page.innerHTML = '<style>#join-probe .border-l-hairline{border-left:.5px solid;--app-shell-main-content-border-width:.5px}</style>' +
+      '<main data-app-shell-main-surface class="border-l-hairline" style="border-left-color: transparent">' +
+      '<div style="overflow:hidden"><div data-app-shell-main-pane data-app-shell-workspace-layout="split" style="position:relative;overflow:hidden;height:40px">' +
+      '<div data-app-shell-fade="true" class="pointer-events-none absolute inset-x-0 top-0 z-20 bg-[image:var(--app-shell-content-fade)]" ' +
+      'style="position:absolute;inset:0;background-image:linear-gradient(#000,transparent)"></div></div></div></main>';
+    document.querySelector("[data-app-shell-workspace-row]").append(page);
+  })()`);
+  try {
+    for (const enabled of [true, false]) {
+      const base = { enabled, sidebar:true, titlebar:true, blur:12, gloss:80 };
+      const apply = topFade => evaluate(`${active}.setStudioGlass(${JSON.stringify({ ...base, topFade })})`);
+      for (const topFade of [undefined, false, true]) {
+        assert.equal(await apply(topFade), true);
+        const left = await screenPixel(290, 74);
+        assert.deepEqual(left, await screenPixel(291, 74), "Gradient reaches the first column without a slit");
+        assert.equal(left[0] < (await screenPixel(290, 100))[0], topFade !== false,
+          "The native gradient remains visible by default, independently of glass");
+      }
+      assert.equal(await apply("false"), false);
+      await apply(false);
+    }
+    assert.deepEqual(await evaluate(`(() => {
+      const page = document.getElementById("join-probe");
+      const fade = page.querySelector("[data-app-shell-fade]");
+      const empty = getComputedStyle(fade).backgroundImage;
+      fade.append(document.createElement("span"));
+      const main = page.querySelector("main");
+      page.setAttribute("data-app-shell-active-page", "false");
+      const inactive = getComputedStyle(main).borderLeftWidth;
+      page.setAttribute("data-app-shell-active-page", "true");
+      main.style.borderLeftColor = "red";
+      return [empty, getComputedStyle(fade).backgroundImage.startsWith("linear-gradient"),
+        inactive, getComputedStyle(main).borderLeftWidth];
+    })()`), ["none", true, "1px", "1px"], "Keep nonempty routes, inactive pages and visible dividers intact");
+  } finally {
+    await evaluate('document.getElementById("join-probe").remove()');
+  }
   await evaluate(`${active}.setStudioGlass({enabled:true,sidebar:true,titlebar:true,blur:15,gloss:90})`);
   // Check both sides of the first physical sidebar row. With zero blur,
   // rounding the menu outwards at 110% used to double-paint this pixel.
@@ -2928,7 +2972,7 @@ try {
       beforeFps: !!(mode.compareDocumentPosition(fps) & Node.DOCUMENT_POSITION_FOLLOWING),
       hint: group.querySelector('#studio-scene-performance-hint').textContent,
       described: mode.getAttribute('aria-describedby') === fps.getAttribute('aria-describedby') };
-  })()`), { value: "0", options: [["0", "智能模式"], ["1", "画质优先"], ["2", "均衡模式"], ["3", "节能模式"]],
+  })()`), { value: "0", options: [["0", "智能模式"], ["1", "画质优先"], ["2", "均衡模式"], ["3", "节能模式"], ["4", "自定义"]],
     beforeFps: true, hint: "根据设备能力和实时负载，自动调整场景画质与帧率。", described: true });
   for (const mode of [1, 2, 3, 0]) {
     await evaluate(`(() => {
@@ -2936,12 +2980,22 @@ try {
       control.focus(); control.value = '${mode}'; control.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     assert.deepEqual(await readControlAction(session), { action: { kind: "scene-performance", value: mode } });
-    await updateControls(session, { ...previewPreferences, scenePerformance: mode, sceneFps: 60 }, true);
+    await updateControls(session, { ...previewPreferences, scenePerformance: mode, sceneFps: mode === 2 ? 30 : mode === 3 ? 15 : 60, sceneResolution: mode === 2 ? 1080 : mode === 3 ? 720 : 0 }, true);
     assert.deepEqual(await evaluate(`[${root}.querySelector('[data-setting="scene-performance"]').value,
-      ${root}.querySelector('[data-setting="scene-fps"]').value]`), [String(mode), "60"]);
+      ${root}.querySelector('[data-setting="scene-fps"]').value,
+      ${root}.querySelector('[data-setting="scene-resolution"]').value]`),
+      [String(mode), String(mode === 2 ? 30 : mode === 3 ? 15 : 60), String(mode === 2 ? 1080 : mode === 3 ? 720 : 0)]);
     assert.match(await evaluate(`${root}.querySelector('#studio-scene-performance-hint').textContent`),
       [/自动调整/, /原始清晰度/, /1080p · 30 FPS/, /720p · 15 FPS/][mode]);
   }
+  await evaluate(`(() => {
+    const res = ${root}.querySelector('[data-setting="scene-resolution"]');
+    res.value = '1440'; res.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.deepEqual(await readControlAction(session), { action: { kind: "scene-resolution", value: 1440 } });
+  await updateControls(session, { ...previewPreferences, scenePerformance: 4, sceneFps: 45, sceneResolution: 1440 }, true);
+  assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('select[data-setting^="scene-"]')].map(el => el.value)`),
+    ["4", "45", "1440"]);
   await updateControls(session, { ...previewPreferences, wallpaperIdentity: "a".repeat(64) }, true);
   await evaluate(`(() => {
     const mode = ${root}.querySelector('[data-setting="scene-performance"]');
@@ -2968,15 +3022,17 @@ try {
     const panel = ${root}.querySelector('.dock-controls');
     const mode = ${root}.querySelector('[data-setting="scene-performance"]');
     const cap = ${root}.querySelector('[data-setting="scene-fps"]');
+    const rr = ${root}.querySelector('[data-setting="scene-resolution"]').getBoundingClientRect();
     const group = mode.closest('section');
     group.scrollIntoView({ block: "center", behavior: "instant" });
     const mr = mode.getBoundingClientRect(), cr = cap.getBoundingClientRect();
     const bounds = group.getBoundingClientRect(), viewport = panel.getBoundingClientRect();
     const labels = [...group.querySelectorAll(".setting-caption label")];
-    return { oneLine: labels.length === 2 && labels.every(label =>
+    return { oneLine: labels.length === 3 && labels.every(label =>
         label.clientHeight <= 1.8 * parseFloat(getComputedStyle(label).fontSize)), aligned: Math.abs(mr.left - cr.left) < 1 && Math.abs(mr.width - cr.width) < 1 && mr.bottom <= cr.top,
       readable: group.scrollWidth <= group.clientWidth + 1 && bounds.top >= viewport.top - 1 &&
-        bounds.bottom <= viewport.bottom + 1 && mr.height > 20 && cr.height > 20 };
+        bounds.bottom <= viewport.bottom + 1 && mr.height > 20 && cr.height > 20 &&
+        Math.abs(cr.left - rr.left) < 1 && cr.bottom <= rr.top && rr.height > 20 };
   })()`);
   assert.deepEqual(renderBounds, { oneLine: true, aligned: true, readable: true }, "Full mode and cap controls fit in the narrow workspace");
   await screenshot("workspace-performance.png");
@@ -3631,11 +3687,14 @@ try {
   })()`);
   await evaluate(`${settingsRoot}.querySelector('.trigger').click();
     ${settingsRoot}.querySelector('[aria-label="外观菜单"] button').click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 10);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 11);
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting="scene-resolution"]').length`), 1);
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details [data-setting="scene-performance"]').length`), 1,
     "Closing the workspace restores exactly one mode control to the compact inspector");
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options .glass-controls [data-setting]').length`), 4,
     "The compact inspector restores the same four region controls after docking");
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting="glass-top-fade"]').length`), 1,
+    "Docking keeps exactly one independent gradient switch");
   const closedPreview = await evaluate(`(async () => {
     const shadow = ${settingsRoot};
     const input = shadow.querySelector('[data-setting="glass-gloss"]'), before = input.value;
@@ -3882,6 +3941,17 @@ try {
   await updateControls(session, {...topPrefs,glass:bothOn}, true, null, 706);
   await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false}});
   for (const area of ["menu","titlebar","sidebar","user","composer","assistant"]) assert.deepEqual(await toggleTop(area), ["false",true,"玻璃已关闭"]);
+  const fadeSwitch = `${settingsRoot}.querySelector('.glass-editor [data-setting="glass-top-fade"]')`;
+  assert.deepEqual(await evaluate(`((button) => [button.getAttribute("role"), button.getAttribute("aria-checked"),
+    button.disabled, button.offsetWidth > 0])(${fadeSwitch})`), ["switch", "true", false, true]);
+  await evaluate(`${fadeSwitch}.click()`);
+  assert.deepEqual((await readControlAction(session, 707)).action, {kind:"glass-top-fade",value:0});
+  await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false,topFade:false}}, true, null, 707);
+  await toggleTop("sidebar");
+  assert.equal(await evaluate(`${fadeSwitch}.getAttribute("aria-checked")`), "false");
+  await evaluate(`${fadeSwitch}.click()`);
+  assert.deepEqual((await readControlAction(session, 708)).action, {kind:"glass-top-fade",value:1});
+  await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false,topFade:true}}, true, null, 708);
   await updateControls(session, preferencesNow);
   await evaluate(`${settingsRoot}.querySelector('[data-region="sidebar"]').click()`);
   const constancy = await evaluate(`(() => {
@@ -4042,12 +4112,14 @@ try {
   await finishStudioWorkspace(session, { current: fixtureScene, favoritePlaylist: favorites,
     items: [bigLibrary[0],bigLibrary[1]], lists: [], imported: [] }, null, 902);
   assert.equal(await evaluate(`${settingsRoot}.querySelector('.studio-current strong').textContent`), fixtureScene.title);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 13,
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('#studio-page-play [data-setting]').length`), 14,
     "Reopening restores all framing and playback fields");
   await evaluate(`${dock}.click()`);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 10);
-  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('.region-options [data-setting]').length`), 4,
-    "The compact inspector restores the same four region controls after docking");
+  assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 11);
+  assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.region-options [data-setting]')].map(
+    item => item.dataset.setting.replace(/^region-[^-]+-/, ""))`),
+    ["enabled", "blur", "gloss", "transparency", "glass-top-fade"],
+    "Repeated docking keeps the four regional controls and one separate gradient switch");
   // Saving an older draft must not overwrite an edit made in the desktop.
   await evaluate(`${dock}.click()`);
   assert.equal((await readControlAction(session)).workspace.operation, "list");

@@ -1969,6 +1969,24 @@ html[data-dream-skin="active"] :is(.app-shell-main-content-top-fade, [data-app-s
   background-image: none !important;
 }
 
+/* The native workspace fade is clipped several levels inside main. Remove
+   only the transparent inset at its source, including the shell's matching
+   compensation. Never resize the sidebar or depend on the fade's opacity. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [data-app-shell-workspace-row] [data-app-shell-active-page="true"]
+  main[data-app-shell-main-surface].border-l-hairline[style*="border-left-color: transparent"] {
+  border-left-width: 0 !important;
+  --app-shell-main-content-border-width: 0px !important;
+}
+
+/* Leave Codex in charge of the gradient, including its scroll transitions.
+   Opting out hides only the empty conversation overlay, never the route. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-top-fade="off"]
+  [data-app-shell-workspace-row] main[data-app-shell-main-surface]
+  [data-app-shell-main-pane] [data-app-shell-fade="true"].pointer-events-none.absolute.inset-x-0.top-0[class*="--app-shell-content-fade"]:empty {
+  background-image: none !important;
+}
+
 /* The shell fade is also rendered on feature pages with no content toolbar.
    Clear only the empty decoration, preserving fades inside anchored panels. */
 html[data-dream-skin="active"] main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"])

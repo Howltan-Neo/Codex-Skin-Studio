@@ -94,13 +94,13 @@ test("mid-stream joins and a stalled decoder share fresh references without repl
     };
   }
   const a = viewer(), b = viewer();
-  let stopping = false, relay, scenePerformance;
+  let stopping = false, relay, scenePerformance, sceneResolution;
   try {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
     await publish(100, 1);
     relay = relayStudioScene(path.join(root, "pause"), () => ({
-      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30, scenePerformance,
+      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30, scenePerformance, sceneResolution,
     }), () => stopping);
     await until(async () => await heartbeat() === "30:100");
     assert.deepEqual([a.seen, b.seen], [[], []]);
@@ -123,6 +123,9 @@ test("mid-stream joins and a stalled decoder share fresh references without repl
     await until(async () => await heartbeat() === "30@1");
     scenePerformance = 2;
     await until(async () => await heartbeat() === "30@2");
+    scenePerformance = 4;
+    sceneResolution = 1440;
+    await until(async () => await heartbeat() === "30@4~1440");
     scenePerformance = 99;
     await until(async () => await heartbeat() === "30");
   } finally {

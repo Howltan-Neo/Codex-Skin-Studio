@@ -447,6 +447,9 @@
       }
       .glass-controls { min-width: 0; }
       .glass-controls .setting { min-height: 2.85em; }
+      .glass-fade { margin-top: .65em; padding-top: .4em; border-top: 1px solid var(--line); }
+      .glass-fade .setting-caption { flex-wrap: wrap; gap: .15em .7em; }
+      .glass-fade small { color: var(--muted); font-size: .87em; }
       .studio-controls-group.glass-editor { grid-column: 1 / -1; }
       .surface:not([data-studio-docked]) .glass-editor { margin-block: .62em; }
       @container workspace (min-width: 37em) {
@@ -474,7 +477,9 @@
         border-color: var(--line); background-color: var(--hover);
       }
       .setting select { min-width: min(9.4em, 100%); justify-self: end; }
-      .setting select:is([data-setting=scene-performance], [data-setting=scene-fps]) { width: 9.4em; }
+      .setting select:is([data-setting=scene-performance], [data-setting=scene-fps], [data-setting=scene-resolution]) {
+        width: 8.2em; min-width: 0;
+      }
       .surface :is(select,input[type=text]:not([inputmode]),input[type=number],input[type=search]):focus {
         border-color: var(--outline); background-color: var(--lift); box-shadow: 0 0 0 2px var(--wash); outline: none;
       }
@@ -1127,10 +1132,10 @@
     heading.setAttribute("aria-level", "2");
     panel.appendChild(heading);
     const resetValues = { "glass-enabled": 1, "set-reveal": 100, "set-transparency": 30, "set-zoom": 100,
-      "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80,
+      "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80, "glass-top-fade": 1,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
     const cancelPictureEdits = [];
-    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel } = {}) {
+    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
       const caption = document.createElement("label");
@@ -1145,6 +1150,13 @@
       caption.htmlFor = control.id;
       control.setAttribute("aria-label", label);
       control.setAttribute("data-setting", kind);
+      if (description) {
+        const hint = document.createElement("small");
+        hint.id = control.id + "-hint";
+        hint.textContent = description;
+        heading.appendChild(hint);
+        control.setAttribute("aria-describedby", hint.id);
+      }
       let abandoned = false;
       const commit = () => {
         if (abandoned) { refresh(); return; }
@@ -1656,6 +1668,11 @@
       ["透明度", "transparency", {}],
     ].map(([label, field, options]) =>
       [setting(label, regionKey(activeArea, field), { ...options, regional: true, container: regionControls }), field]);
+    const fadeRow = regionNode(editor, "glass-fade");
+    const topFade = setting("顶部渐变", "glass-top-fade", {
+      options: [[0, "关闭"], [1, "开启"]], container: fadeRow,
+      description: "让会话内容在标题栏下方逐渐淡出",
+    });
     function selectArea(area) {
       if (area === activeArea) return;
       activeArea = area;
@@ -1687,6 +1704,7 @@
       const actions = state.availableActions ?? [];
       const available = actions.includes(regionKey(activeArea, "reset"));
       regionDetails.hidden = editor.hidden = !available;
+      fadeRow.hidden = !actions.includes("glass-top-fade");
       if (!available) return;
       const global = field => pendingSettings.get("glass-" + field)?.value ?? state.glass?.[field];
       const overrides = area => {
@@ -1745,8 +1763,9 @@
     const y = setting("垂直位置", "set-y", { container: playback });
     const performanceHint = document.createElement("p");
     performanceHint.id = "studio-scene-performance-hint";
-    const performanceMode = setting("性能模式", "scene-performance", { container: playback, options: [[0, "智能模式"], [1, "画质优先"], [2, "均衡模式"], [3, "节能模式"]] });
-    const fps = setting("帧率上限", "scene-fps", { container: playback, options: [[15, "15 FPS"], [30, "30 FPS"], [60, "60 FPS"]] });
+    const performanceMode = setting("性能模式", "scene-performance", { container: playback, options: [[0, "智能模式"], [1, "画质优先"], [2, "均衡模式"], [3, "节能模式"], [4, "自定义"]] });
+    const fps = setting("帧率上限", "scene-fps", { container: playback, options: [[15, "15 FPS"], [24, "24 FPS"], [30, "30 FPS"], [45, "45 FPS"], [60, "60 FPS"]] });
+    const resolution = setting("分辨率上限", "scene-resolution", { container: playback, options: [[0, "原始"], ...[360, 480, 540, 720, 900, 1080, 1440, 2160].map(value => [value, `${value}p`])] });
     playback.appendChild(performanceHint);
     const effects = [
       ["模糊", "blur", { max: 24, unit: " px" }, 0],
@@ -2443,7 +2462,7 @@
       look.appendChild(editor);
       const material = group(look, "此壁纸的默认玻璃", quickGlass, "stack");
       material.setAttribute("data-wide", "");
-      addReset(material, "此壁纸的默认玻璃", quickGlass, "reset-glass");
+      addReset(material, "此壁纸的默认玻璃", [...quickGlass, topFade], "reset-glass");
       const rotation = group(play, "播放列表与自动轮播");
       rotation.classList.add("studio-rotation");
       const rotationControls = element("div", "studio-list-tools");
@@ -2481,9 +2500,10 @@
       const syncStatus = element("output");
       syncStatus.hidden = true;
       management.append(syncStatus);
-      const rendering = group(play, "实时渲染", [performanceMode, fps], "scene");
+      const rendering = group(play, "实时渲染", [performanceMode, fps, resolution], "scene");
       performanceMode.control.setAttribute("aria-describedby", performanceHint.id);
       fps.control.setAttribute("aria-describedby", performanceHint.id);
+      resolution.control.setAttribute("aria-describedby", performanceHint.id);
       rendering.appendChild(performanceHint);
       const widgetGroup = group(play, "场景组件", [], "scene");
       widgetGroup.classList.add("studio-widgets"); widgetGroup.hidden = true;
@@ -3676,7 +3696,7 @@
       if (switched) {
         // Old optimistic layers and drafts belong to the previous picture.
         // Keep the independent playback and workspace settings in the queue.
-        const scoped = kind => !["pause", "resume", "restore", "focus", "unfocus", "scene-fps", "scene-performance", "set-panel-scale"].includes(kind);
+        const scoped = kind => !["pause", "resume", "restore", "focus", "unfocus", "scene-fps", "scene-performance", "scene-resolution", "set-panel-scale"].includes(kind);
         for (const key of writes.keys()) if (scoped(key)) writes.delete(key);
         for (const key of pendingSettings.keys()) if (scoped(key)) pendingSettings.delete(key);
         livePreviews.clear();
@@ -3702,6 +3722,7 @@
         [palette, "palette-mode", state.paletteMode, 0],
         [performanceMode, "scene-performance", state.scenePerformance, 0],
         [fps, "scene-fps", state.sceneFps, 60],
+        [resolution, "scene-resolution", state.sceneResolution, 0],
         [scaling, "set-panel-scale", state.panelScale, 100],
         [fit, "set-fit", state.fit, 0],
         [zoom, "set-zoom", state.zoom, 100],
@@ -3710,13 +3731,14 @@
         [gloss, "glass-gloss", state.glass?.gloss, 80],
         [glassSidebar, "glass-sidebar", Number(state.glass?.sidebar ?? false), 0],
         [glassTitlebar, "glass-titlebar", Number(state.glass?.titlebar ?? false), 0],
+        [topFade, "glass-top-fade", Number(state.glass?.topFade ?? true), 1],
         [x, "set-x", Math.round((state.framing?.x ?? .5) * 100), 50],
         [y, "set-y", Math.round((state.framing?.y ?? .5) * 100), 50],
         ...effects.map(([item, field, fallback]) => [item, `effect-${field}`, state.effects?.[field], fallback]),
       ]) {
         const fitted = pendingSettings.get("set-fit")?.value ?? state.fit;
         item.control.disabled = !actions.includes(kind) || (["set-zoom", "set-x", "set-y"].includes(kind) && fitted === 1) ||
-          (kind.startsWith("glass-") && kind !== "glass-enabled" && !glassEnabled);
+          (kind.startsWith("glass-") && kind !== "glass-enabled" && kind !== "glass-top-fade" && !glassEnabled);
         if (!item.control.editing) {
           const selected = pendingSettings.get(kind)?.value ?? stored;
           item.paint(kind === "set-zoom" && fitted === 1 ? 100 : selected ?? fallback,
@@ -3728,6 +3750,7 @@
         "保留场景原始清晰度，尽量达到所选帧率。",
         "最高 1080p · " + Math.min(30, Number(fps.control.value)) + " FPS，兼顾流畅度和功耗。",
         "最高 720p · 15 FPS，减少场景渲染和编码开销。",
+        "使用自定义的帧率和分辨率上限。",
       ][performanceMode.control.selectedIndex];
       if (performanceHint.textContent !== hint) performanceHint.textContent = hint;
       paintRegions();
