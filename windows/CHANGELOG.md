@@ -1,5 +1,12 @@
 # Windows Changelog
 
+## 2.3.9
+
+[中文](../docs/releases/v2.3.9.md) · [English](../docs/releases/v2.3.9-en.md)
+
+- **WE 播单同步**。Windows 上，同一个 Steam 目录可能以不同大小写出现。Studio 现在只读取一次，避免重复识别播单导致同步失败。之前遇到此问题时，可再次点击「同步全部 WE 列表」，无需删除已有播单。
+- **从源码构建**。Windows 构建和测试会阻止 .NET SDK 首次运行时把临时工具目录写入持久 PATH。不会改动已有的 PATH 条目。
+
 ## 2.3.8
 
 [中文](../docs/releases/v2.3.8.md) · [English](../docs/releases/v2.3.8-en.md)
