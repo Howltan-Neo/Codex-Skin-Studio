@@ -101,11 +101,16 @@ if ($hostPackage -and !$Fresh) {
   $settings = Join-Path $state 'manager-settings.json'
   $fixtureDir = Join-Path $env:RUNNER_TEMP 'upgrade-wallpapers'
   [void][IO.Directory]::CreateDirectory($fixtureDir)
-  @{ LibraryPath = $fixtureDir } | ConvertTo-Json | Set-Content $settings -Encoding utf8
+  @{ LibraryPath = $fixtureDir; InterfaceTheme = 2; PreviewWidth = 371; CompactNavigation = $true } |
+    ConvertTo-Json | Set-Content $settings -Encoding utf8
   $active = Join-Path $state 'active-theme/theme.json'
   $theme = Get-Content $active -Raw | ConvertFrom-Json
   $theme.id = 'upgrade-fixture'
   $theme.name = 'Upgrade fixture'
+  $identity = 'a' * 64
+  $frame = @{ mode = 'cover'; zoom = 1.45; x = 0.25; y = 0.6 }
+  $theme | Add-Member -NotePropertyName wallpaperFramingIdentity -NotePropertyValue $identity -Force
+  $theme | Add-Member -NotePropertyName wallpaperFraming -NotePropertyValue $frame -Force
   $theme | ConvertTo-Json -Depth 75 | Set-Content $active -Encoding utf8
   $saved = Join-Path $state 'themes/upgrade-fixture'
   Copy-Item (Split-Path $active -Parent) $saved -Recurse
@@ -118,6 +123,23 @@ if ($hostPackage -and !$Fresh) {
   $imageHash = (Get-FileHash $archived.FullName).Hash
   $initialTheme = (Get-FileHash $active).Hash
   $initialSettings = (Get-FileHash $settings).Hash
+  $personalization = @{
+    'theme-preferences.json' = @{ schemaVersion = 1; themes = @{ 'upgrade-fixture' = @{ transparency = 41 } } }
+    'studio-appearance.json' = @{
+      version = 1; scenePerformance = 4; sceneFps = 45; sceneResolution = 1440
+      glass = @{ enabled = $true; blur = 13; gloss = 71; sidebar = $false; titlebar = $true }
+    }
+    "wallpaper-appearance/$identity.json" = @{ version = 1; settings = @{ 'set-transparency' = 37; 'glass-blur' = 9 } }
+    "wallpaper-framing/$identity.json" = $frame
+    "scene-widgets/$identity.json" = @{ clock = $false; audio = $true }
+  }
+  $retained = @{ $savedTheme = (Get-FileHash $savedTheme).Hash }
+  foreach ($entry in $personalization.GetEnumerator()) {
+    $file = Join-Path $state $entry.Key
+    [void][IO.Directory]::CreateDirectory((Split-Path $file -Parent))
+    [IO.File]::WriteAllText($file, ($entry.Value | ConvertTo-Json -Depth 8 -Compress), [Text.UTF8Encoding]::new($false))
+    $retained[$file] = (Get-FileHash $file).Hash
+  }
 }
 $rule = 'Studio offline setup ' + [Guid]::NewGuid().ToString('N')
 # Only the test guest and the two setup entrypoints are affected. The runner
@@ -139,7 +161,12 @@ if (-not $hostPackage) {
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
-if (!$Fresh) { Write-Host "PASS: $baseline to candidate retained manager settings and active theme." }
+if (!$Fresh) {
+  foreach ($entry in $retained.GetEnumerator()) {
+    if ((Get-FileHash -LiteralPath $entry.Key).Hash -cne $entry.Value) { throw 'Upgrade changed saved personalization.' }
+  }
+  Write-Host "PASS: $baseline to candidate retained manager, themes, glass, framing, wallpaper overrides and widgets."
+}
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }

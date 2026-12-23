@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts/common-windows.ps1')
+. (Join-Path $root 'scripts/theme-windows.ps1')
 
 # Verify profile dispatch without creating a real client or touching its data.
 $base = Join-Path $env:TEMP ('studio-profile-' + [guid]::NewGuid().ToString('N'))

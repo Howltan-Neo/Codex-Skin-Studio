@@ -10,9 +10,11 @@ param(
   [switch]$RequireUnpaused,
   [switch]$ExistingManagedSessionOnly,
   [int]$TaskbarWatcherFor,
+  [switch]$VerifyUpdateTray,
   [guid]$UpdateAttempt,
   [guid]$UpdateFromBrowser,
   [guid]$RecoverUpdateFrom,
+  [guid]$ReconnectFromBrowser,
   [int]$ReplaceCodexPid,
   [long]$ReplaceCodexStartedTicks,
   [long]$ReplaceCodexWindow,
@@ -26,10 +28,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($VerifyUpdateTray -and ($TaskbarWatcherFor -le 0 -or $PSBoundParameters.Count -ne 2)) {
+  throw 'Tray verification requires the existing taskbar watcher.'
+}
 $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 $ProfilePathExplicit = $PSBoundParameters.ContainsKey('ProfilePath') -and [bool]$ProfilePath
 $replacementRequested = $PSBoundParameters.ContainsKey('ReplaceCodexPid') -or $PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks')
 $reconnectRequested = $PSBoundParameters.ContainsKey('ReconnectCodexPid') -or $PSBoundParameters.ContainsKey('ReconnectCodexStartedTicks')
+if ($PSBoundParameters.ContainsKey('ReconnectFromBrowser') -and
+    (!$reconnectRequested -or !$RequireUnpaused -or $ReconnectFromBrowser -eq [guid]::Empty)) {
+  throw 'Update reconnect requires an unpaused session and a specific window.'
+}
 if ($OpenWithSkin -and ($PortExplicit -or $ProfilePathExplicit -or $RestartExisting -or $PromptRestart -or
     $reconnectRequested -or $ExistingManagedSessionOnly -or $ForegroundInjector -or $UpdateAttempt -or
     $UpdateFromBrowser -or $TaskbarWatcherFor -or $SavedThemeDirectory -or $RequireUnpaused)) {
@@ -75,6 +84,8 @@ if ($PSBoundParameters.ContainsKey('RecoverUpdateFrom')) {
   if ($handoff) {
     Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $handoff.Attempt -AcceptedAt $handoff.AttemptAt `
       -HandoffAt $handoff.HandoffAt -Launcher $PSCommandPath -ObserveOnly
+  } else {
+    Invoke-DreamSkinUpdateReopen -State $state -Root $root -Launcher $PSCommandPath -PrivateOnly
   }
   return
 }
@@ -103,6 +114,7 @@ if ($TaskbarWatcherFor) {
       $updateLogCursor = New-DreamSkinUpdaterLogCursor -LogRoot (Join-Path $env:LOCALAPPDATA 'Codex\Logs') `
         -ProcessId $browser.Id -Family "$($state.codexPackageFamilyName)" -Version "$($state.codexVersion)"
       $preflightDone = $false
+      $trayCheck = if ($VerifyUpdateTray) { @{ Round=0; Next=[DateTime]::UtcNow.AddSeconds(2); Done=$false } }
       $attemptId = $null
       $nextLogRead = [DateTime]::UtcNow
       do {
@@ -165,6 +177,11 @@ if ($TaskbarWatcherFor) {
             [void][CodexDreamSkin.TaskbarWindow]::UpdateWindows([uint32]$browser.Id, $codex.AppUserModelId, $codex.Executable, $false)
           } else {
             [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $browser.Id -StartedAt $state.managedCodexStartedAt)
+          }
+          if ($trayCheck -and !$trayCheck.Done -and !$urgent -and !$returning -and !$attaching -and
+              [DateTime]::UtcNow -ge $trayCheck.Next) {
+            try { Sync-DreamSkinUpdatedTray $codex $browser $state $root $trayCheck }
+            catch { Write-Verbose 'Tray registration check deferred.' }
           }
           if (!$preflightDone -and ('CodexDreamSkin.TaskbarWindow' -as [type])) {
             $preflightDone = $true
@@ -244,6 +261,8 @@ if ($TaskbarWatcherFor) {
         $attemptId = Read-DreamSkinUpdaterLog -Cursor $updateLogCursor
         if (!$attemptId -or $updateLogCursor.HasMore) { return }
         Invoke-DreamSkinUpdateReopen -State $state -Root $root -AttemptId $attemptId -AcceptedAt $updateLogCursor.AttemptAt -HandoffAt $updateLogCursor.HandoffAt -Launcher $PSCommandPath
+      } elseif ($browser.HasExited -and !$attemptId -and !$updateLogCursor.HasMore) {
+        Invoke-DreamSkinUpdateReopen -State $state -Root $root -Launcher $PSCommandPath -PrivateOnly
       }
     } finally {
       if ($updateLogCursor -and $updateLogCursor.PendingWindow -and $updateLogCursor.PendingWindow.Notice) {
@@ -353,6 +372,11 @@ try {
   }
 
   $previousState = Read-DreamSkinState -Path $StatePath
+  if ($ReconnectFromBrowser -and (!$previousState -or $previousState.watcherStopped -or
+      "$ReconnectFromBrowser" -cne "$($previousState.browserId)" -or
+      !(Test-DreamSkinSuccessorPackage $previousState $currentCodex))) {
+    throw 'The update reconnect was superseded or belongs to a different package.'
+  }
   if ($UpdateAttempt -or $UpdateFromBrowser) {
     $installedUpdate = Get-DreamSkinInstalledCodexUpdate -State $previousState -Installs @($currentCodex)
     if (!$UpdateAttempt -or !$UpdateFromBrowser -or !$installedUpdate.available -or $pauseWasSet -or
@@ -395,14 +419,33 @@ try {
     }
   }
   $expectedStartedAt = "$($previousState.managedCodexStartedAt)"
+  # A click can race Store registration or an earlier status read. Once the
+  # selected window owns the saved endpoint, it can only be reconnected. Never
+  # transfer a close request or a navigation hint to this private session.
+  if ($OpenWithSkin -and !$cdpIdentity -and $previousState) {
+    $hint = Get-DreamSkinPrivateWindowHint $previousState $currentCodex $StateRoot
+    if ($hint) {
+      if ($replacementRequested -and ($hint.Id -ne $ReplaceCodexPid -or $hint.StartedTicks -ne $ReplaceCodexStartedTicks -or
+          ($ReplaceCodexWindow -and $hint.Window.ToInt64() -ne $ReplaceCodexWindow))) {
+        throw 'The selected Studio window has changed.'
+      }
+      $ReconnectCodexPid = $hint.Id
+      $ReconnectCodexStartedTicks = $hint.StartedTicks
+      $reconnectRequested = $true
+      $replacementRequested = $false
+    }
+  }
   if ($reconnectRequested) {
-    if ($cdpIdentity -or !$candidateMatchesCurrent) { throw 'The saved Studio connection has changed.' }
-    $cdpIdentity = Get-DreamSkinReconnectIdentity -Codex $savedCodex -PreviousState $previousState -StateRoot $StateRoot `
-      -ProcessId $ReconnectCodexPid -StartedTicks $ReconnectCodexStartedTicks
+    if ($cdpIdentity) { throw 'The saved Studio connection has changed.' }
+    if ($candidateMatchesCurrent) { $codex = $savedCodex }
+    elseif (!(Test-DreamSkinSuccessorPackage $previousState $currentCodex)) {
+      throw 'The registered Studio package has changed unexpectedly.'
+    }
+    $cdpIdentity = Get-DreamSkinReconnectIdentity -Codex $codex -PreviousState $previousState -StateRoot $StateRoot `
+      -ProcessId $ReconnectCodexPid -StartedTicks $ReconnectCodexStartedTicks -ExpectedWindow $ReplaceCodexWindow
     if (!$cdpIdentity) { throw 'The requested Studio window could not be reconnected.' }
     $expectedPid = $ReconnectCodexPid
     $expectedStartedAt = [DateTime]::new($ReconnectCodexStartedTicks, [DateTimeKind]::Utc).ToString('o')
-    $codex = $savedCodex
   }
   $debugReady = $null -ne $cdpIdentity
   if ($ExistingManagedSessionOnly -and -not $debugReady) {
@@ -728,7 +771,7 @@ try {
         finally { $existingBrowser.Dispose() }
       }
     }
-    if ($OpenWithSkin -or $UpdateAttempt -or $reconnectRequested) {
+    if (($OpenWithSkin -or $UpdateAttempt -or $reconnectRequested) -and !$ReconnectFromBrowser) {
       [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
     }
     $verifyDeadline = (Get-Date).AddSeconds(90)
@@ -755,7 +798,7 @@ try {
       }
       if (-not $forceInjectedAfterVerifyFailure) {
         $forceInjectedAfterVerifyFailure = $true
-        if (-not $ExistingManagedSessionOnly) {
+        if (!$ExistingManagedSessionOnly -and !$ReconnectFromBrowser) {
           [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
         }
         $once = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
@@ -778,8 +821,18 @@ try {
     }
     try {
       [void](Set-DreamSkinManagedTaskbarIcon -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
+      if ($reconnectRequested -or $UpdateAttempt) {
+        try {
+          $trayId = Get-DreamSkinTrayIconId $codex.Executable
+          if ($trayId -and (Get-DreamSkinProcessStartedAt $expectedPid) -ceq $managedCodexStartedAt) {
+            [void][CodexDreamSkin.TaskbarWindow]::RefreshMissingTrayIcon([uint32]$expectedPid, $trayId)
+          }
+        } catch { Write-Verbose 'The native tray registration could not be confirmed.' }
+      }
       Clear-DreamSkinStandardHandleInheritance
-      $watchArgs = ConvertTo-DreamSkinArgumentLine -Arguments @('-NoProfile','-NonInteractive','-File',$PSCommandPath,'-TaskbarWatcherFor',"$($daemon.Id)")
+      $watchOptions = @('-NoProfile','-NonInteractive','-File',$PSCommandPath,'-TaskbarWatcherFor',"$($daemon.Id)")
+      if ($reconnectRequested -or $UpdateAttempt) { $watchOptions += '-VerifyUpdateTray' }
+      $watchArgs = ConvertTo-DreamSkinArgumentLine -Arguments $watchOptions
       Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList $watchArgs
     } catch {
       Write-Verbose 'Windows did not accept the managed window taskbar icon.'
@@ -849,6 +902,7 @@ try {
     throw $startupError
   }
 
+  if ($reconnectRequested -and $OpenWithSkin) { Write-Output 'studio-window-reconnected' }
   if (($OpenWithSkin -and $replacementRequested) -or $updateSwitch) {
     $switched = $false
     try {

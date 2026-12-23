@@ -66,6 +66,29 @@ if (ScenePreviewTests.RunSidecarFixture())
 var fixture = Directory.CreateTempSubdirectory("dreamskin-workshop-tests-");
 try
 {
+  var config = Path.Combine(fixture.FullName, "manager-settings.json");
+  var settingsStore = new SettingsStore(config);
+  settingsStore.Save(settingsStore.Load());
+  File.WriteAllText(config, """{"InterfaceTheme":2,"PreviewWidth":371,"OpenCodexAtLogin":true,"NextVersion":{"mode":7}}""");
+  var options = settingsStore.Load();
+  options.WindowWidth = 1200;
+  settingsStore.Save(options);
+  var kept = new SettingsStore(config).Load();
+  if (!kept.OpenCodexAtLogin || kept.InterfaceTheme != 2 || kept.PreviewWidth != 371 || kept.WindowWidth != 1200 ||
+      kept.AdditionalSettings?["NextVersion"].GetProperty("mode").GetInt32() != 7)
+    throw new InvalidOperationException("Upgrade lost Studio options.");
+  foreach (var broken in new[] { "null", "{", """{"PreviewWidth":"future"}""" })
+  {
+    File.WriteAllText(config, broken);
+    var fallback = settingsStore.Load();
+    try { settingsStore.Save(fallback); throw new InvalidOperationException("Saved fallback settings."); }
+    catch (IOException) { }
+    if (File.ReadAllText(config) != broken) throw new InvalidOperationException("Overwrote unreadable settings.");
+  }
+  File.WriteAllText(config, """{"InterfaceTheme":1}""");
+  settingsStore.Save(settingsStore.Load());
+  if (settingsStore.Load().InterfaceTheme != 1) throw new InvalidOperationException("Retry failed.");
+  Console.WriteLine("PASS: Studio preferences survive version changes, read failures and retry.");
   var previewSource = Directory.CreateDirectory(Path.Combine(fixture.FullName, "steamapps", "workshop", "content", "431960", "8721"));
   var proxySource = new FileInfo(Path.Combine(previewSource.FullName, "sample.mp4"));
   File.WriteAllText(proxySource.FullName, "original");

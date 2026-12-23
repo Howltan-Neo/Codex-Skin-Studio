@@ -23,6 +23,7 @@ internal sealed partial class DreamSkinService : IDisposable
   private readonly object _updateGate = new();
   private Process? _observedClient;
   private Guid _observedBrowser;
+  private (Guid Browser, int Pid, long Ticks) _lastUpdateReconnect;
 
   private sealed class PreloadedScene
   {
@@ -61,7 +62,10 @@ internal sealed partial class DreamSkinService : IDisposable
       return BindingFor(target) == WindowBinding.Recoverable ? target : null;
     }, cancellationToken);
     if (reconnect is not null && reconnect != candidate)
+    {
+      if (await Task.Run(() => AlreadyReconnected(reconnect), cancellationToken)) return;
       throw new SkinConnectionException("Codex 窗口已变化，请重新连接。");
+    }
     string[] arguments = candidate is null ? (openWindow ? ["-OpenWithSkin"] : []) :
     [
       "-ReconnectCodexPid", candidate.Pid.ToString(CultureInfo.InvariantCulture),
@@ -77,7 +81,10 @@ internal sealed partial class DreamSkinService : IDisposable
     {
       CheckStartupPrerequisites(result);
       if (candidate is not null)
+      {
+        if (await Task.Run(() => AlreadyReconnected(candidate), cancellationToken)) return;
         throw new SkinConnectionException("未能确认当前窗口的连接。窗口已保留，请稍后再点「重新连接」。");
+      }
       if (result.StandardError.Contains("A regular ChatGPT session is already running", StringComparison.Ordinal))
         throw new SkinConnectionException("普通 ChatGPT 已在运行。请保存草稿后在 Studio 点「重启并应用」。若窗口已收进托盘，请先从托盘打开它。");
       if (result.StandardError.Contains("Codex must be closed by the user", StringComparison.Ordinal))
@@ -88,15 +95,21 @@ internal sealed partial class DreamSkinService : IDisposable
     result.ThrowIfFailed("启动 Codex 动态壁纸");
   }
 
-  internal async Task<(bool Restored, bool Retained)> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
+  private bool AlreadyReconnected(CodexWindowIdentity expected) =>
+    CodexClientViewport.SingleWindow() == expected && BindingFor(expected) == WindowBinding.Managed &&
+    WatcherIsRunning() && !File.Exists(Path.Combine(_runtime.StateRoot, "paused"));
+
+  internal async Task<(bool Restored, bool Retained, bool Reconnected)> RestartWithSkinAsync(CodexWindowIdentity expected, bool resume, Guid? thread, CancellationToken token)
   {
     if (await Task.Run(() => CodexClientViewport.SingleWindow() != expected || WatcherIsRunning() ||
           BindingFor(expected) != WindowBinding.Ordinary, token))
     {
       // The window the user saw is gone or changed. Do not transfer close
       // consent to its successor. Opening our own profile is still safe.
+      if (await Task.Run(() => AlreadyReconnected(expected), token)) return (false, false, true);
       await StartAsync(token, openWindow: true);
-      return (false, true);
+      var connected = await Task.Run(() => AlreadyReconnected(expected), token);
+      return (false, !connected, connected);
     }
     var arguments = new List<string>
     {
@@ -120,6 +133,7 @@ internal sealed partial class DreamSkinService : IDisposable
     if (result.ExitCode != 0)
     {
       CheckStartupPrerequisites(result);
+      if (await Task.Run(() => AlreadyReconnected(expected), token)) return (false, false, true);
       var stillOpen = await Task.Run(() => CodexClientViewport.SingleWindow() == expected, token);
       if (!stillOpen && await Task.Run(() => CodexClientViewport.SingleWindow() is { } current &&
           BindingFor(current) == WindowBinding.Recoverable, token))
@@ -129,7 +143,8 @@ internal sealed partial class DreamSkinService : IDisposable
         : "未能确认皮肤已经就绪，请稍后再试。");
     }
     return (result.StandardOutput.Contains("studio-selection-restored", StringComparison.Ordinal),
-      result.StandardOutput.Contains("studio-original-retained", StringComparison.Ordinal));
+      result.StandardOutput.Contains("studio-original-retained", StringComparison.Ordinal),
+      result.StandardOutput.Contains("studio-window-reconnected", StringComparison.Ordinal));
   }
 
   public (bool Paused, bool Focused) GetPlaybackPreferences()
@@ -1241,19 +1256,67 @@ internal sealed partial class DreamSkinService : IDisposable
   {
     var status = ReadStatus(out var framing, out var window);
     if (!status.WatcherRunning && window is { } target)
-      status = BindingFor(target) switch
+    {
+      var binding = BindingFor(target, out var predecessor);
+      status = binding switch
       {
         WindowBinding.Ordinary => status with { RestartTarget = target },
         WindowBinding.Recoverable => status with { ReconnectTarget = target },
         _ => status,
       };
+      if (!status.Paused && binding == WindowBinding.Recoverable && predecessor != Guid.Empty)
+        _ = ReconnectUpdatedWindowAsync(predecessor, target);
+    }
     return (status, visible ? ReadStudioSettings(previewIdentity ?? status.AppearanceIdentity, status, framing) : null);
   }
 
   private enum WindowBinding { Ordinary, Managed, Recoverable, Unknown }
 
-  private WindowBinding BindingFor(CodexWindowIdentity target)
+  // Also works if Studio was closed during the Store update. Use the existing
+  // status read to schedule one bounded recovery per successor. Only
+  // PowerShell can authorize the new version, private profile and browser.
+  private async Task ReconnectUpdatedWindowAsync(Guid previous, CodexWindowIdentity target)
   {
+    var key = (previous, target.Pid, target.StartedUtcTicks);
+    lock (_updateGate)
+    {
+      if (_disposed || _lastUpdateReconnect == key) return;
+      _lastUpdateReconnect = key;
+    }
+    try
+    {
+      // The tray has no status timer. Retry independently of the UI when
+      // the new browser owns the port but has not finished loading a page.
+      for (var attempt = 0; attempt < 3; attempt++)
+      {
+        if (attempt > 0)
+        {
+          await Task.Delay(TimeSpan.FromSeconds(attempt * 2)).ConfigureAwait(false);
+          lock (_updateGate)
+            if (_disposed || _lastUpdateReconnect != key) return;
+          if (File.Exists(Path.Combine(_runtime.StateRoot, "paused")) || WatcherIsRunning() ||
+              CodexClientViewport.SingleWindow() != target ||
+              BindingFor(target, out var current) != WindowBinding.Recoverable || current != previous) return;
+        }
+        var result = await _runner.RunScriptAsync(_runtime.StartScript, [
+          "-RequireUnpaused", "-ReconnectFromBrowser", previous.ToString("D"),
+          "-ReconnectCodexPid", target.Pid.ToString(CultureInfo.InvariantCulture),
+          "-ReconnectCodexStartedTicks", target.StartedUtcTicks.ToString(CultureInfo.InvariantCulture)
+        ], CancellationToken.None, captureOutput: false, timeoutMilliseconds: PowerShellRunner.StartTimeoutMilliseconds)
+          .ConfigureAwait(false);
+        if (result.ExitCode == 0) { WatcherIsRunning(); return; }
+      }
+    }
+    catch (Exception error) when (error is InvalidOperationException or IOException or TimeoutException or
+      System.ComponentModel.Win32Exception or UnauthorizedAccessException or OperationCanceledException)
+    { /* A manual reconnect remains available. */ }
+  }
+
+  private WindowBinding BindingFor(CodexWindowIdentity target) => BindingFor(target, out _);
+
+  private WindowBinding BindingFor(CodexWindowIdentity target, out Guid predecessor)
+  {
+    predecessor = Guid.Empty;
     try
     {
       using var state = ReadStateFile(Path.Combine(_runtime.StateRoot, "state.json"), 1024 * 1024, optional: true);
@@ -1267,7 +1330,25 @@ internal sealed partial class DreamSkinService : IDisposable
       if (root.TryGetProperty("profilePath", out var profile) &&
           string.Equals(profile.GetString(), Path.Combine(_runtime.StateRoot, "cdp-profile"), StringComparison.OrdinalIgnoreCase) &&
           root.TryGetProperty("port", out var port) && port.TryGetInt32(out var number) &&
-          CodexClientViewport.OwnsStudioPort(target.Pid, number)) return WindowBinding.Recoverable;
+          CodexClientViewport.OwnsStudioPort(target.Pid, number))
+      {
+        if ((!root.TryGetProperty("watcherStopped", out var stopped) || stopped.ValueKind == JsonValueKind.False) &&
+            root.TryGetProperty("browserId", out var browser) && browser.ValueKind == JsonValueKind.String &&
+            browser.TryGetGuid(out var previous) && root.TryGetProperty("codexExe", out var oldPath) &&
+            oldPath.ValueKind == JsonValueKind.String && target.StartedUtcTicks > started.UtcDateTime.Ticks)
+        {
+          try
+          {
+            using var client = Process.GetProcessById(target.Pid);
+            if (client.StartTime.ToUniversalTime().Ticks == target.StartedUtcTicks &&
+                client.MainModule?.FileName is { } path && !string.Equals(path, oldPath.GetString(), StringComparison.OrdinalIgnoreCase))
+              predecessor = previous;
+          }
+          catch (Exception error) when (error is ArgumentException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or NotSupportedException) { /* Optional hint only. */ }
+        }
+        return WindowBinding.Recoverable;
+      }
       return WindowBinding.Ordinary;
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)

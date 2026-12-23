@@ -11,6 +11,29 @@ import { runInNewContext } from "node:vm";
 import { createStudioLookDeadline } from "../scripts/injector.mjs";
 import { applyStudioAction, mountControls, readStudioPreferences, refreshWallpaperLook, restoreStudioSelection, restoreStudioNotification, studioWallpaperIdentity, watchStudioWidgets } from "../scripts/studio-session.mjs";
 
+test("upgrades preserve global settings across a restart and refuse to overwrite unreadable state", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-upgrade-"));
+  try {
+    const pause = join(root, "paused"), settings = join(root, "studio-appearance.json");
+    const glass = { enabled: true, sidebar: false, titlebar: true, blur: 13, gloss: 71, topFade: false };
+    await writeFile(settings, "\uFEFF" + JSON.stringify({ version: 1, glass, future: { choice: 3 } }));
+    await applyStudioAction(pause, { kind: "scene-fps", value: 45 });
+    const saved = await readStudioPreferences(pause);
+    assert.deepEqual(saved.glass, glass);
+    assert.equal(saved.sceneFps, 45);
+    assert.deepEqual(JSON.parse(await readFile(settings, "utf8")).future, { choice: 3 });
+    for (const broken of ["{", "null", '{"version":2,"glass":{"blur":22}}']) {
+      await writeFile(settings, broken);
+      await readStudioPreferences(pause);
+      await assert.rejects(applyStudioAction(pause, "resume"), /已保留原文件/);
+      assert.equal(await readFile(settings, "utf8"), broken);
+    }
+    await writeFile(settings, JSON.stringify({ version: 1, glass }));
+    await applyStudioAction(pause, "pause");
+    assert.deepEqual((await readStudioPreferences(pause)).glass, glass);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("legacy and malformed mode values keep automatic playback and the user's frame cap", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "studio-performance-"));
   try {

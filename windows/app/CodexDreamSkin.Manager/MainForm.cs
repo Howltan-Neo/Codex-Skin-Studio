@@ -2398,10 +2398,11 @@ internal sealed partial class MainForm : Form
       link = prompt.ThreadId;
       resume = prompt.Resume;
     }
-    (bool Restored, bool Retained) result = default;
+    (bool Restored, bool Retained, bool Reconnected) result = default;
     await RunLaunchAsync("正在重开…", "正在打开新窗口并验证皮肤…",
       async () => result = await _service.RestartWithSkinAsync(target, resume, link, _lifetime.Token),
-      () => result.Retained ? "普通客户端仍在运行。请在原窗口选择「文件 → 退出 ChatGPT」，再回到皮肤窗口点「重试」。"
+      () => result.Reconnected ? "已在原窗口恢复皮肤，会话已保留。"
+        : result.Retained ? "普通客户端仍在运行。请在原窗口选择「文件 → 退出 ChatGPT」，再回到皮肤窗口点「重试」。"
         : result.Restored ? "已恢复会话并应用皮肤。"
         : link.HasValue ? "已应用皮肤，已请求打开指定会话。"
         : resume ? "已应用皮肤，未确认回到原会话。" : "已重启并应用皮肤。");

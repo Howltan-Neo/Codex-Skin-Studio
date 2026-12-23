@@ -225,6 +225,9 @@ internal sealed class AppSettings
   public bool AllRotationShuffle { get; set; }
   public bool WallpaperRotationEnabled { get; set; }
   public bool FavoriteRotationEnabled { get; set; }
+  // Preserve options introduced by a newer Studio when rolling back and upgrading again.
+  [JsonExtensionData]
+  public Dictionary<string, JsonElement>? AdditionalSettings { get; set; }
 }
 
 internal sealed class SettingsStore
@@ -235,28 +238,31 @@ internal sealed class SettingsStore
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
   };
 
-  public SettingsStore()
-  {
-    SettingsPath = Path.Combine(
+  private bool _readFailed;
+  private bool _loadedExisting;
+  public SettingsStore() : this(Path.Combine(
       Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
       "CodexSkinStudio",
-      "manager-settings.json");
-  }
+      "manager-settings.json")) { }
+
+  internal SettingsStore(string settingsPath) => SettingsPath = settingsPath;
 
   public string SettingsPath { get; }
 
   public AppSettings Load()
   {
+    _readFailed = true;
+    _loadedExisting = false;
     try
     {
       var file = new FileInfo(SettingsPath);
-      if (!file.Exists || file.Length > 4 * 1024 * 1024 || (file.Attributes & FileAttributes.ReparsePoint) != 0)
+      if ((File.GetAttributes(SettingsPath) & FileAttributes.ReparsePoint) != 0 || file.Length > 4 * 1024 * 1024)
       {
         return new AppSettings();
       }
 
       var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions)
-        ?? new AppSettings();
+        ?? throw new JsonException("Empty settings.");
       if (string.IsNullOrWhiteSpace(settings.LibraryPath))
       {
         settings.LibraryPath = string.Empty;
@@ -289,7 +295,14 @@ internal sealed class SettingsStore
       if (settings.FavoriteRotationEnabled && settings.FavoriteWallpapers is { WallpaperIds.Length: > 0 })
         settings.WallpaperRotationEnabled = false;
       else settings.FavoriteRotationEnabled = false;
+      _readFailed = false;
+      _loadedExisting = true;
       return settings;
+    }
+    catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+    {
+      _readFailed = false;
+      return new AppSettings();
     }
     catch
     {
@@ -299,13 +312,18 @@ internal sealed class SettingsStore
 
   public void Save(AppSettings settings)
   {
+    // Automatic window/playlist saves must not commit fallback values after a failed upgrade read.
+    if (_readFailed) throw new IOException("暂时无法读取原有设置，已保留原文件。请稍后重新打开 Studio。");
     var directory = Path.GetDirectoryName(SettingsPath)!;
     Directory.CreateDirectory(directory);
     var temporary = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
     try
     {
-      File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
-      File.Move(temporary, SettingsPath, true);
+      var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, JsonOptions);
+      if (bytes.Length > 4 * 1024 * 1024) throw new IOException("设置文件过大，已保留原文件。");
+      File.WriteAllBytes(temporary, bytes);
+      File.Move(temporary, SettingsPath, _loadedExisting);
+      _loadedExisting = true;
     }
     finally
     {
