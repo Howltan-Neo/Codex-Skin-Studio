@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,6 +50,37 @@ test('playlist snapshots distinguish source failures, empty lists and stale refe
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test('Windows Steam path casing cannot duplicate a WE source or merge distinct same-name lists',
+  { skip: process.platform !== 'win32' }, async () => {
+    const base = await mkdtemp(join(tmpdir(), 'skin-studio-steam-roots-'));
+    try {
+      const primary = join(base, 'Steam');
+      const alias = join(base, 'STEAM');
+      const secondary = join(base, 'other');
+      const config = (root) => join(root, 'steamapps', 'common', 'wallpaper_engine', 'config.json');
+      const row = { name: 'Same', items: ['123'] };
+      for (const root of [primary, secondary]) {
+        await mkdir(join(root, 'steamapps', 'common', 'wallpaper_engine'), { recursive: true });
+        await writeFile(config(root), JSON.stringify({
+          first: { general: { playlists: [row, row] } },
+          second: { general: { playlists: [row] } },
+        }));
+      }
+      const snapshot = async (...steamRoots) =>
+        (await createCatalog({ steamRoots, autoDiscover: false })).playlistSnapshot();
+      const expected = await snapshot(primary, secondary);
+      assert.equal(expected.status, 'complete');
+      assert.equal(new Set(expected.playlists.map(p => p.id)).size, 6);
+      assert.equal(expected.unresolvedCount, 6);
+      assert.deepEqual(await snapshot(primary, alias, secondary), expected);
+      assert.deepEqual(await snapshot(alias, secondary, primary), expected);
+      await writeFile(config(secondary), '{');
+      assert.equal((await snapshot(primary, alias, secondary)).status, 'partial');
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
 
 test('bounds filesystem reads and restores catalog order when metadata finishes out of order', async () => {
   const rows = Array.from({ length: 41 }, (_, i) => i);
@@ -128,7 +159,7 @@ test('discovers projects safely and returns stable path-free records', async () 
     assert.equal(gallery.Slides.applyMode, 'preview');
     assert.equal(gallery.Application.applyPath, null);
     assert.equal(gallery.EscapeFile.applyPath, null);
-    assert.equal(gallery['mine.png'].projectDirectory, custom);
+    assert.equal(gallery['mine.png'].projectDirectory, await realpath(custom));
     const fullScene = catalog.resolveLocal(byTitle.Scene.id).main;
     await truncate(fullScene, 192 * 1024 * 1024);
     assert.equal((await listNativeGallery(options)).find((row) => row.id === byTitle.Scene.id).scenePath, fullScene);

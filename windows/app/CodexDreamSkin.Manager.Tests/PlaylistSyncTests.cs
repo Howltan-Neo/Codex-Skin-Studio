@@ -31,11 +31,16 @@ internal static class PlaylistSyncTests
       "Deleting a source must stop its rotation, not silently rotate the entire library");
     var empty = PlaylistSync.Plan(settings, library with { Playlists = [latest with { WallpaperIds = [] }] });
     Require(empty.Selected == latest.Id && !empty.Enabled, "An empty list cannot rotate");
-    foreach (string status in new[] { "missing", "invalid", "partial" })
+    foreach (var invalid in new[] {
+      library with { PlaylistSnapshot = new("missing", 0) },
+      library with { PlaylistSnapshot = new("invalid", 0) },
+      library with { PlaylistSnapshot = new("partial", 0) },
+      library with { Playlists = [latest, latest] },
+    })
     {
-      try { PlaylistSync.Plan(settings, library with { PlaylistSnapshot = new(status, 0) }); }
+      try { PlaylistSync.Plan(settings, invalid); }
       catch (InvalidOperationException) { continue; }
-      throw new InvalidOperationException("Untrusted snapshot " + status);
+      throw new InvalidOperationException($"Accepted untrusted snapshot {invalid.PlaylistSnapshot?.Status} with {invalid.Playlists.Length} rows");
     }
     using var gif = new MemoryStream();
     var encoder = new GifBitmapEncoder();

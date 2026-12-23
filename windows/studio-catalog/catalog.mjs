@@ -250,6 +250,22 @@ async function enumerateRoot(root, source, records) {
   }
 }
 
+function rootKey(root) {
+  const absolute = resolve(root);
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+}
+
+// Steam probes and libraryfolders.vdf can spell the same root differently.
+// Match playlist identity before scanning, keeping the first path for I/O.
+function distinctRoots(roots) {
+  const unique = new Map();
+  for (const root of roots) {
+    const key = rootKey(root);
+    if (!unique.has(key)) unique.set(key, root);
+  }
+  return [...unique.values()];
+}
+
 /** Build a local catalog; only snapshot() is suitable for the renderer. */
 export async function createCatalog({ steamRoots = [], customRoots = [], autoDiscover = true } = {}) {
   const records = new Map();
@@ -271,12 +287,13 @@ export async function createCatalog({ steamRoots = [], customRoots = [], autoDis
       } catch { /* A missing Steam library index is normal. */ }
     }
   }
-  const installRoots = new Set(install ? [install] : []);
-  for (const library of libraries) {
+  const installCandidates = install ? [install] : [];
+  for (const library of distinctRoots(libraries)) {
     const candidate = join(library, 'steamapps', 'common', 'wallpaper_engine');
-    if (await isDirectory(candidate)) installRoots.add(candidate);
+    if (await isDirectory(candidate)) installCandidates.push(candidate);
     await enumerateRoot(join(library, 'steamapps', 'workshop', 'content', APP_ID), 'workshop', records);
   }
+  const installRoots = distinctRoots(installCandidates);
   for (const root of installRoots) {
     await enumerateRoot(join(root, 'projects', 'defaultprojects'), 'wallpaper-engine', records);
     await enumerateRoot(join(root, 'projects', 'myprojects'), 'wallpaper-engine', records);
@@ -326,7 +343,7 @@ export async function createCatalog({ steamRoots = [], customRoots = [], autoDis
             if (items.size >= 1000 && !items.has(id)) { statuses.push('partial'); continue; }
             items.add(id);
           }
-          const identity = JSON.stringify([process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root),
+          const identity = JSON.stringify([rootKey(root),
             row.profileName, row.name.toLowerCase(), row.occurrence]);
           playlists.push({
             id: `steam-${createHash('sha256').update(identity).digest('hex').slice(0, 24)}`,
