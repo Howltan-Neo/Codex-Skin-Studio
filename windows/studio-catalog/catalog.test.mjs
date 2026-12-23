@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -159,7 +159,7 @@ test('discovers projects safely and returns stable path-free records', async () 
     assert.equal(gallery.Slides.applyMode, 'preview');
     assert.equal(gallery.Application.applyPath, null);
     assert.equal(gallery.EscapeFile.applyPath, null);
-    assert.equal(gallery['mine.png'].projectDirectory, custom);
+    assert.equal(gallery['mine.png'].projectDirectory, await realpath(custom));
     const fullScene = catalog.resolveLocal(byTitle.Scene.id).main;
     await truncate(fullScene, 192 * 1024 * 1024);
     assert.equal((await listNativeGallery(options)).find((row) => row.id === byTitle.Scene.id).scenePath, fullScene);
