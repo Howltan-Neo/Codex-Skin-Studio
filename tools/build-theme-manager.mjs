@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// This CLI owns its process. Override even a differently cased inherited key on Windows.
+process.env.DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
 const result = spawnSync(process.env.DOTNET || "dotnet", [
   "publish", path.join(root, "windows/theme-manager/App/DreamSkin.ThemeManager.csproj"),
   "-c", "Release", "-r", "win-x64", "--self-contained", "true",

@@ -5,6 +5,15 @@ import { fileURLToPath } from "node:url";
 const release = await readFile(fileURLToPath(new URL("../../.github/workflows/release.yml", import.meta.url)), "utf8");
 const ci = await readFile(fileURLToPath(new URL("../../.github/workflows/ci.yml", import.meta.url)), "utf8");
 
+// setup-dotnet probes the SDK before any repository script runs. The upgrade
+// job can also build legacy sources that predate our local process guard.
+for (const [workflow, job] of [[ci, "test"], [release, "package"], [release, "install"]]) {
+  const block = workflow.replaceAll("\r\n", "\n").split(`\n  ${job}:\n`)[1]?.split(/\n  [\w-]+:/)[0];
+  const header = block?.split(/\n    steps:/)[0];
+  assert.match(header, /^    env:\n(?:      .*\n)*?      DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'$/m, job);
+}
+assert.match(ci, /windows\/tests\/dotnet-path\.tests\.ps1/);
+
 assert.match(release, /paths: \[windows\/VERSION\]/g);
 assert.doesNotMatch(release, /macos\/|runs-on:\s*macos|\.dmg\b/i);
 assert.doesNotMatch(ci, /macos\/|runs-on:\s*macos/i);

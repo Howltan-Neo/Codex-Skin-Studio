@@ -18,8 +18,14 @@ existing runtime and rejects linked or redirected paths.
 Requires .NET SDK 8 or newer and Node.js for the packaging helper. No installed
 .NET runtime is required by the published self-contained `win-x64` executable.
 
-```sh
-dotnet run --project windows/theme-manager/Tests/DreamSkin.ThemeManager.Tests.csproj -c Release
+Use the guarded Windows workspace even for one-off SDK probes. See the
+[Windows build rules](../../docs/skin-studio/windows-preview.md#临时构建与-path-保护).
+
+```powershell
+& ./windows/dev/with-build-workspace.ps1 {
+  dotnet run --disable-build-servers --project windows/theme-manager/Tests/DreamSkin.ThemeManager.Tests.csproj -c Release
+  if ($LASTEXITCODE) { throw 'Theme tests failed' }
+}
 node tools/build-theme-manager.mjs
 ```
 
@@ -29,8 +35,11 @@ executable path when it is not on PATH.
 
 On Windows, run the native integration checks under the test user's session:
 
-```sh
-dotnet run --project windows/theme-manager/NativeTests/DreamSkin.ThemeManager.NativeTests.csproj -c Release
+```powershell
+& ./windows/dev/with-build-workspace.ps1 {
+  dotnet run --disable-build-servers --project windows/theme-manager/NativeTests/DreamSkin.ThemeManager.NativeTests.csproj -c Release
+  if ($LASTEXITCODE) { throw 'Native theme tests failed' }
+}
 ```
 
 These check mutex contention and recycle an isolated generated fixture, then
