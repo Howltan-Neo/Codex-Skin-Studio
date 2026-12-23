@@ -1,5 +1,13 @@
 # Windows Changelog
 
+## 2.4.1
+
+[中文](../docs/releases/v2.4.1.md) · [English](../docs/releases/v2.4.1-en.md)
+
+- **更新后重新连接**。Microsoft Store 更新 Codex 后，Studio 会重新核对客户端和会话，在同一窗口短暂重试连接，并检查官方托盘图标是否恢复。
+- **壁纸显示**。修复工作区底色遮住壁纸的问题，避免壁纸已加载，聊天区域却只显示纯色。
+- **保留个性化设置**。升级 Studio 刷新内置主题时保留已有取景和透明度。遇到暂时读不到或无法识别的外观配置时，不再用默认值覆盖它。
+
 ## 2.4.0
 
 [中文](../docs/releases/v2.4.0.md) · [English](../docs/releases/v2.4.0-en.md)

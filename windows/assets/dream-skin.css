@@ -1858,6 +1858,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] body {
   background: transparent !important;
 }
 
+/* 26.1218 paints the workspace on its backing's ::before, above the
+   image, video and scene layers. Keep the native outline and local glass
+   intact, even when the titlebar glass is disabled or the page remounts. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-app-shell-workspace-row] [data-app-shell-surface-backing],
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-app-shell-workspace-row] [data-app-shell-surface-backing]::before {
+  background: transparent !important;
+}
+
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] body::before {
   content: "";
   position: fixed;

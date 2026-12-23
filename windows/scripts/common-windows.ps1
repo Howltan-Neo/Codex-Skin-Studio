@@ -1093,7 +1093,10 @@ function Get-DreamSkinRegisteredCodexInstalls {
   $installs = @()
   foreach ($package in $packages) {
     $install = ConvertTo-DreamSkinCodexInstall -Package $package
-    if ($null -ne $install) { $installs += $install }
+    if ($null -ne $install) {
+      $install | Add-Member -NotePropertyName RegisteredPackageVerified -NotePropertyValue $true
+      $installs += $install
+    }
   }
   return $installs
 }
@@ -1711,16 +1714,7 @@ function Invoke-DreamSkinHiddenProfileWake {
     Assert-DreamSkinNoReparseComponents -Path $profile
     $entry = Get-DreamSkinToastProcessRecord $Browser.Id ([IO.Path]::GetFileName($Codex.Executable))
     if (!$entry -or $entry.ExecutablePath -ine $Codex.Executable -or $entry.SessionId -ne $Browser.SessionId) { return }
-    $line = $entry.CommandLine
-    if (!(Test-DreamSkinReconnectCommand $line $Codex.Executable $State.port $profile)) {
-      $aliasPath = Get-DreamSkinVerifiedExecutionAlias -Codex $Codex
-      if (!$aliasPath) { return }
-      $prefix = '"' + $aliasPath + '" '
-      if ($aliasPath -notmatch '\s' -and $line.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        $line = $aliasPath + ' ' + $line.Substring($prefix.Length)
-      }
-      if (!(Test-DreamSkinReconnectCommand $line $aliasPath $State.port $profile)) { return }
-    }
+    if (!(Test-DreamSkinStudioLaunchCommand $entry.CommandLine $Codex $State.port $profile)) { return }
     if ($Browser.HasExited -or !(Test-DreamSkinUpdateSessionCurrent $Root $State) -or
         ($Signals -and !$Signals.CanRestoreTray($PlainId))) { return }
     $null = Start-DreamSkinCodexDirect -Codex $Codex -Arguments @("--user-data-dir=$profile")
@@ -2072,15 +2066,23 @@ function Test-DreamSkinUpdateSessionCurrent {
   param([string]$Root, [object]$Original)
   if (Test-DreamSkinPaused -StateRoot $Root) { return $false }
   $current = Read-DreamSkinState -Path (Join-Path $Root 'state.json')
-  return [bool]($current -and $current.browserId -ceq $Original.browserId -and
+  return [bool]($current -and !$current.watcherStopped -and $current.browserId -ceq $Original.browserId -and
     $current.injectorStartedAt -ceq $Original.injectorStartedAt -and
     $current.managedCodexStartedAt -ceq $Original.managedCodexStartedAt -and
     $current.managedCodexPid -eq $Original.managedCodexPid)
 }
 
 function Invoke-DreamSkinUpdateReopen {
-  param([object]$State, [string]$Root, [guid]$AttemptId, [DateTimeOffset]$AcceptedAt, [string]$Launcher, [object]$HandoffAt, [switch]$ObserveOnly)
-  $until = [DateTime]::UtcNow.AddMinutes(3)
+  param([object]$State, [string]$Root, [guid]$AttemptId, [DateTimeOffset]$AcceptedAt, [string]$Launcher,
+    [object]$HandoffAt, [switch]$ObserveOnly, [switch]$PrivateOnly)
+  # Without a completed updater handoff we may only reconnect to an already
+  # running private successor. A normal exit must never cause a new launch.
+  if ($PrivateOnly -and ($State.watcherStopped -or !$State.browserId -or
+      !(Test-DreamSkinPathEqual $State.profilePath (Join-Path $Root 'cdp-profile')))) { return }
+  $until = if ($PrivateOnly) { [DateTime]::UtcNow.AddSeconds(35) } else { [DateTime]::UtcNow.AddMinutes(3) }
+  $registrationDelay = 2
+  $pendingWindow = $null
+  $attempts = 0
   $quietSince = $null
   $hiddenSince = $null
   $closeRequested = $false
@@ -2090,10 +2092,45 @@ function Invoke-DreamSkinUpdateReopen {
     try { $installs = @(Get-DreamSkinRegisteredCodexInstalls) }
     catch { Start-Sleep -Seconds 2; continue }
     $update = Get-DreamSkinInstalledCodexUpdate -State $state -Installs $installs
+    # The browser can exit before the old registration goes away. Only the
+    # reconnect-only observer may wait without a confirmed update handoff.
+    if ($PrivateOnly -and !$update.available) {
+      Start-Sleep -Seconds $registrationDelay
+      $registrationDelay = [Math]::Min(8, $registrationDelay * 2)
+      continue
+    }
     if ($update.available) {
       $newCodex = $installs | Where-Object { $_.PackageFamilyName -ceq $state.codexPackageFamilyName -and
         "$($_.Version)" -ceq "$($update.installedVersion)" } | Select-Object -First 1
       if ($newCodex) {
+        if (Test-DreamSkinSuccessorPackage $state $newCodex) {
+          $hint = Get-DreamSkinPrivateWindowHint $state $newCodex $root
+          if ($hint) {
+            if (!(Test-DreamSkinUpdateSessionCurrent $root $state) -or $state.watcherStopped) { return }
+            if ((Get-DreamSkinProcessStartedAt $state.injectorPid) -ceq $state.injectorStartedAt) {
+              Start-Sleep -Seconds 1
+              continue
+            }
+            $arguments = @('-NoProfile','-NonInteractive','-File',$Launcher,'-RequireUnpaused',
+              '-ReconnectFromBrowser',"$($state.browserId)",'-ReconnectCodexPid',"$($hint.Id)",
+              '-ReconnectCodexStartedTicks',"$($hint.StartedTicks)")
+            # A private window can exist before its page is ready. Never
+            # overlap workers, switch owners, or fall back to a fresh launch
+            # after the first reconnect. The child repeats all identity checks.
+            if ($pendingWindow -and ($pendingWindow.Id -ne $hint.Id -or
+                $pendingWindow.StartedTicks -ne $hint.StartedTicks -or $pendingWindow.Window -ne $hint.Window)) { return }
+            $pendingWindow = $hint
+            $attempts++
+            $worker = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList (ConvertTo-DreamSkinArgumentLine -Arguments $arguments) -PassThru
+            try {
+              if (!$worker.WaitForExit(30000) -or $worker.ExitCode -eq 0 -or $attempts -ge 3) { return }
+            } finally { $worker.Dispose() }
+            Start-Sleep -Seconds (2 * $attempts)
+            continue
+          }
+        }
+        if ($pendingWindow) { return }
+        if ($PrivateOnly) { Start-Sleep -Seconds 2; continue }
         $processes = @(Get-DreamSkinCodexProcesses -Codex $newCodex)
         $ready = $false
         if ($processes.Count -eq 0) {
@@ -2316,6 +2353,61 @@ function Get-DreamSkinTaskbarCompilerOptions {
   return @{}
 }
 
+function Get-DreamSkinTrayIconId {
+  param([string]$Executable)
+  # Explorer may encode the Program Files prefix using its known-folder ID.
+  $paths = @($Executable)
+  $programs = [Environment]::GetFolderPath('ProgramFiles') + '\'
+  if ($Executable.StartsWith($programs, [StringComparison]::OrdinalIgnoreCase)) {
+    $paths += '{6D809377-6AF0-444B-8957-A3773F02200E}\' + $Executable.Substring($programs.Length)
+  }
+  $matchesFound = @()
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Control Panel\NotifyIconSettings')
+  if (!$key) { return }
+  try {
+    if ($key.SubKeyCount -gt 2048) { return }
+    foreach ($name in $key.GetSubKeyNames()) {
+      $child = $key.OpenSubKey($name)
+      if (!$child) { continue }
+      try {
+        $path = $child.GetValue('ExecutablePath', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $id = [guid]::Empty
+        if ($path -is [string] -and $path -in $paths -and
+            [guid]::TryParse([string]$child.GetValue('IconGuid'), [ref]$id) -and $id -ne [guid]::Empty) {
+          $matchesFound += $id
+        }
+      } finally { $child.Dispose() }
+    }
+  } finally { $key.Dispose() }
+  $unique = @($matchesFound | Select-Object -Unique)
+  if ($unique.Count -eq 1) { return $unique[0] }
+}
+
+# A successful post to Electron is asynchronous. Recheck from the existing
+# watcher after registration and once the retiring client has released its
+# icon. Never poll beyond this startup window or touch another application.
+function Sync-DreamSkinUpdatedTray {
+  param([object]$Codex, [object]$Browser, [object]$State, [string]$Root, [hashtable]$Schedule)
+  if (!$Schedule -or $Schedule.Done -or [DateTime]::UtcNow -lt $Schedule.Next) { return }
+  $Schedule.Round++
+  $Schedule.Done = $Schedule.Round -ge 4
+  $Schedule.Next = [DateTime]::UtcNow.AddSeconds([Math]::Pow(2, $Schedule.Round))
+  if ($Browser.HasExited -or $Browser.Id -ne $State.managedCodexPid -or
+      $Browser.StartTime.ToUniversalTime().ToString('o') -cne $State.managedCodexStartedAt -or
+      !(Test-DreamSkinPathEqual $Browser.Path $Codex.Executable) -or
+      !(Test-DreamSkinUpdateSessionCurrent $Root $State)) {
+    $Schedule.Done = $true
+    return
+  }
+  $id = Get-DreamSkinTrayIconId $Codex.Executable
+  if (!$id -or $Browser.HasExited) { return }
+  if ([CodexDreamSkin.TaskbarWindow]::HasTrayIcon($id)) {
+    if ($Schedule.Round -ge 3) { $Schedule.Done = $true }
+    return
+  }
+  [void][CodexDreamSkin.TaskbarWindow]::RefreshMissingTrayIcon([uint32]$Browser.Id, $id)
+}
+
 function Set-DreamSkinManagedTaskbarIcon {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,
@@ -2374,6 +2466,44 @@ namespace CodexDreamSkin {
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    // Explorer can keep the new registration in NotifyIconSettings even when
+    // the old host removed the shared icon late during a Store handoff.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconIdentifier { public uint Size; public IntPtr Window; public uint Id; public Guid Guid; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconRect { public int Left, Top, Right, Bottom; }
+    [DllImport("shell32.dll", ExactSpelling=true)]
+    private static extern int Shell_NotifyIconGetRect(ref IconIdentifier icon, out IconRect rect);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string name);
+
+    public static bool HasTrayIcon(Guid iconId) {
+      if (iconId == Guid.Empty) return false;
+      var icon = new IconIdentifier { Size = (uint)Marshal.SizeOf(typeof(IconIdentifier)), Guid = iconId };
+      IconRect rect;
+      return Shell_NotifyIconGetRect(ref icon, out rect) >= 0;
+    }
+
+    public static bool RefreshMissingTrayIcon(uint process, Guid iconId) {
+      if (process == 0 || iconId == Guid.Empty || HasTrayIcon(iconId)) return false;
+      IntPtr host = IntPtr.Zero;
+      if (!EnumWindows(delegate(IntPtr window, IntPtr data) {
+        uint pid;
+        if (GetWindowThreadProcessId(window, out pid) == 0 || pid != process || IsWindowVisible(window)) return true;
+        var cls = new System.Text.StringBuilder(80);
+        if (GetClassName(window, cls, cls.Capacity) == 0 || cls.ToString() != "OwlElectron_NotifyIconHostWindow") return true;
+        if (host != IntPtr.Zero) return false;
+        host = window;
+        return true;
+      }, IntPtr.Zero) || host == IntPtr.Zero) return false;
+      // Ask only the verified client's own existing tray host to re-register.
+      // Never broadcast, create an imitation icon or change user preferences.
+      uint owner;
+      uint message = RegisterWindowMessage("TaskbarCreated");
+      return message != 0 && GetWindowThreadProcessId(host, out owner) != 0 && owner == process &&
+        !HasTrayIcon(iconId) && PostMessage(host, message, IntPtr.Zero, IntPtr.Zero);
+    }
 
     // Reuse the taskbar sweep. No idle CIM queries, second timer, or resident
     // helper. A process with an already visible window is never a candidate.
@@ -4505,13 +4635,68 @@ function Test-DreamSkinReconnectCommand {
     '(?: codex://threads/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?\z')
 }
 
+function Test-DreamSkinStudioLaunchCommand {
+  param([string]$Command, [object]$Codex, [int]$Port, [string]$Profile)
+  if (Test-DreamSkinReconnectCommand $Command $Codex.Executable $Port $Profile) { return $true }
+  if (!$Command -or $Command.Length -gt 32768) { return $false }
+  # CreateProcess can quote the verified package execution alias even without
+  # spaces. Normalize argv[0] alone, leaving every argument and quote intact.
+  $aliasPath = Get-DreamSkinVerifiedExecutionAlias -Codex $Codex
+  if (!$aliasPath) { return $false }
+  $prefix = '"' + $aliasPath + '" '
+  if ($aliasPath -notmatch '\s' -and $Command.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+    $Command = $aliasPath + ' ' + $Command.Substring($prefix.Length)
+  }
+  return Test-DreamSkinReconnectCommand $Command $aliasPath $Port $Profile
+}
+
+function Test-DreamSkinSuccessorPackage {
+  param([object]$State, [object]$Codex)
+  # The Store replaces the version component of both the full name and
+  # installation directory. No other change of identity is accepted.
+  if (!$State -or !$Codex.RegisteredPackageVerified -or $Codex.SignatureKind -cne 'Store' -or
+      $Codex.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or
+      $State.codexPackageFamilyName -cne $Codex.PackageFamilyName -or
+      !(Get-DreamSkinCodexStatePathCandidate $State)) { return $false }
+  $update = Get-DreamSkinInstalledCodexUpdate -State $State -Installs @($Codex)
+  if (!$update.available -or $update.runningVersion -cne "$($State.codexVersion)" -or
+      $update.installedVersion -cne "$($Codex.Version)" -or
+      $Codex.PackageFullName -cnotmatch '^OpenAI\.Codex_\d+\.\d+\.\d+\.\d+_(x64|arm64)__2p2nqsd0c76g0$') { return $false }
+  $previous = $Codex.PackageFullName.Replace("_$($update.installedVersion)_", "_$($update.runningVersion)_")
+  if ($previous -ceq $Codex.PackageFullName -or $previous -cne $State.codexPackageFullName -or
+      [IO.Path]::GetFileName($Codex.PackageRoot) -cne $Codex.PackageFullName) { return $false }
+  return Test-DreamSkinPathEqual $State.codexPackageRoot (Join-Path (Split-Path $Codex.PackageRoot -Parent) $previous)
+}
+
+# A hint for selecting the non-destructive branch only. The operation lock,
+# current Store identity, exact command and endpoint are checked at reconnect.
+function Get-DreamSkinPrivateWindowHint {
+  param([object]$State, [object]$Codex, [string]$Root)
+  if (!$State.port -or !$State.browserId -or !$Codex.RegisteredPackageVerified -or
+      !(Test-DreamSkinPathEqual (Join-Path $Root 'cdp-profile') $State.profilePath)) { return }
+  $listeners = @(Get-DreamSkinPortListeners -Port $State.port)
+  if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -cne '127.0.0.1') { return }
+  $client = Get-Process -Id $listeners[0].OwningProcess -ErrorAction SilentlyContinue
+  if (!$client) { return }
+  try {
+    if ($client.HasExited -or $client.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
+        !(Test-DreamSkinPathEqual $client.Path $Codex.Executable) -or
+        $client.MainWindowHandle -eq [IntPtr]::Zero) { return }
+    return [pscustomobject]@{ Id = $client.Id; StartedTicks = $client.StartTime.ToUniversalTime().Ticks; Window = $client.MainWindowHandle }
+  } finally { $client.Dispose() }
+}
+
 function Get-DreamSkinReconnectIdentity {
   param([object]$Codex, [object]$PreviousState, [string]$StateRoot,
-        [int]$ProcessId, [long]$StartedTicks)
+        [int]$ProcessId, [long]$StartedTicks, [long]$ExpectedWindow = 0)
   $profile = Join-Path $StateRoot 'cdp-profile'
+  $upgraded = $PreviousState.codexPackageFullName -cne $Codex.PackageFullName
+  $oldStart = [DateTimeOffset]::MinValue
   if (!$PreviousState -or !$Codex -or !$Codex.RegisteredPackageVerified -or
       !$PreviousState.managedCodexPid -or !$PreviousState.managedCodexStartedAt -or
-      !$PreviousState.browserId -or $PreviousState.codexPackageFullName -cne $Codex.PackageFullName -or
+      !$PreviousState.browserId -or ($upgraded -and (!(Test-DreamSkinSuccessorPackage $PreviousState $Codex) -or
+        ![DateTimeOffset]::TryParse("$($PreviousState.managedCodexStartedAt)", [ref]$oldStart) -or
+        $StartedTicks -le $oldStart.UtcTicks)) -or
       !(Test-DreamSkinPathEqual $profile $PreviousState.profilePath) -or
       (Get-DreamSkinProcessStartedAt $PreviousState.managedCodexPid) -ceq $PreviousState.managedCodexStartedAt -or
       ($PreviousState.injectorStartedAt -and
@@ -4527,7 +4712,7 @@ function Get-DreamSkinReconnectIdentity {
     $null = $target.Handle
     $created = $target.StartTime.ToUniversalTime()
     $window = $target.MainWindowHandle
-    if ($target.HasExited -or $created.Ticks -ne $StartedTicks -or
+    if ($target.HasExited -or $created.Ticks -ne $StartedTicks -or ($ExpectedWindow -and $window -ne $ExpectedWindow) -or
         $target.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId -or
         !(Test-DreamSkinPathEqual $target.Path $Codex.Executable) -or
         !(Test-DreamSkinOwnedMainWindow $ProcessId $window) -or (Test-DreamSkinExternalDebugger $target)) {
@@ -4538,19 +4723,31 @@ function Get-DreamSkinReconnectIdentity {
         $entry.SessionId -ne $target.SessionId -or
         [Math]::Abs(($created - $entry.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1 -or
         !(Test-DreamSkinPathEqual $entry.ExecutablePath $Codex.Executable) -or
-        !(Test-DreamSkinReconnectCommand $entry.CommandLine $Codex.Executable $port $profile)) {
+        !(Test-DreamSkinStudioLaunchCommand $entry.CommandLine $Codex $port $profile)) {
       throw 'The window was not started with the exact Studio profile and loopback arguments.'
     }
-    for ($pass = 0; $pass -lt 2; $pass++) {
+    # During a Store relaunch the native window can precede its app:// page.
+    # Only wait for a missing page, checking owner and window on every retry.
+    $identity = $null
+    $pageDeadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
       $listeners = @(Get-DreamSkinPortListeners -Port $port)
       if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $ProcessId -or
           $listeners[0].LocalAddress -cne '127.0.0.1' -or $target.HasExited) {
         throw 'The Studio loopback listener changed.'
       }
-      if (!$pass) { $identity = Get-DreamSkinVerifiedCdpIdentity -Port $port -Codex $Codex }
-    }
+      if ($null -ne $identity) { break }
+      $identity = Get-DreamSkinVerifiedCdpIdentity -Port $port -Codex $Codex
+      if (!$identity) {
+        if (!$upgraded -or [DateTime]::UtcNow -ge $pageDeadline) { break }
+        Start-Sleep -Milliseconds 350
+        $target.Refresh()
+        if ($target.MainWindowHandle -ne $window) { throw 'The Studio window changed during startup.' }
+      }
+    } while ($true)
     $target.Refresh()
     if (!$identity -or !$identity.BrowserId -or $identity.TargetCount -lt 1 -or $target.HasExited -or
+        ($upgraded -and $identity.BrowserId -ceq $PreviousState.browserId) -or
         $target.MainWindowHandle -ne $window -or !(Test-DreamSkinOwnedMainWindow $ProcessId $window)) {
       throw 'The Studio browser did not retain the verified window and page.'
     }

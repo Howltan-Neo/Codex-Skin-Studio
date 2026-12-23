@@ -275,14 +275,20 @@ export async function readInstalledCodexUpdate(pauseFile, browserId) {
   finally { await handle?.close(); }
 }
 
-async function readStudioDefaults(pauseFile) {
+async function readStudioDefaults(pauseFile, editing = null) {
   if (!pauseFile) return studioDefaults;
   const file = path.join(path.dirname(pauseFile), "studio-appearance.json");
   if (!await verifyManagedFile(file)) return studioDefaults;
   let saved;
-  try { saved = JSON.parse(await fs.readFile(file, "utf8")); }
-  catch (error) { if (error instanceof SyntaxError) return studioDefaults; throw error; }
-  if (saved?.version !== 1) return studioDefaults;
+  try { saved = JSON.parse((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "")); }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  if (saved?.version !== 1) {
+    // Rendering can use defaults. A pause, resume or mode change must never
+    // replace a partially written or newer settings file with those defaults.
+    if (editing) throw new Error("无法读取当前版本的外观设置，已保留原文件。");
+    return studioDefaults;
+  }
+  if (editing) editing.original = saved;
   const value = { paused: saved.paused === true, focused: saved.focused === true };
   if (panelScales.has(saved.panelScale)) value.panelScale = saved.panelScale;
   if ([0, 1, 2, 3].includes(saved.paletteMode)) value.paletteMode = saved.paletteMode;
@@ -516,7 +522,8 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
     await delay(40);
   }
   try {
-    const value = { ...await readStudioPreferences(pauseFile) };
+    const editing = {};
+    const value = { ...await readStudioDefaults(pauseFile, editing) };
     if (action === "pause" || action === "resume") value.paused = action === "pause";
     else if (action.kind === "set-panel-scale") value.panelScale = action.value;
     else if (action.kind === "palette-mode") value.paletteMode = action.value;
@@ -552,7 +559,7 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
       value.effects = { ...(value.effects ?? effectDefaults), [action.kind.slice(7)]: action.value };
     }
     else value.focused = action === "focus";
-    await writeManagedFile(file, JSON.stringify({ version: 1, ...value }));
+    await writeManagedFile(file, JSON.stringify({ ...editing.original, version: 1, ...value }));
     return identity ? mergeLook(value, await readLook(lookPath(pauseFile, identity))) : value;
   } finally {
     await fs.rmdir(lockDirectory);

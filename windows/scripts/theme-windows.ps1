@@ -1272,7 +1272,8 @@ function Initialize-DreamSkinThemeStore {
   if (Test-Path -LiteralPath $activeTheme -PathType Leaf) {
     $activeId = ''
     try {
-      $activeId = "$((Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata).Theme.id)"
+      $currentPack = Read-DreamSkinTheme -ThemeDirectory $paths.Active -SkipImageMetadata
+      $activeId = "$($currentPack.Theme.id)"
     } catch {}
     $refreshSource = $null
     if ($activeId -ceq $bundledPresetId) { $refreshSource = $assetRoot }
@@ -1280,16 +1281,30 @@ function Initialize-DreamSkinThemeStore {
       (Test-Path -LiteralPath $gothicSourceTheme -PathType Leaf)) { $refreshSource = $gothicSource }
     if ($null -ne $refreshSource) {
       $sourcePack = Read-DreamSkinTheme -ThemeDirectory $refreshSource
-      $sourceJson = Read-DreamSkinUtf8File -Path $sourcePack.ThemePath
-      $activeJson = Read-DreamSkinUtf8File -Path $activeTheme
-      if ($sourceJson -cne $activeJson) {
+      $current = $currentPack.Theme
+      $identity = Get-DreamSkinWallpaperFramingIdentity -ThemeId $activeId
+      # A user-selected replacement keeps the preset ID but has a media
+      # identity. Legacy replacements can have just a generated art-* name.
+      $stock = if ($current.wallpaperFramingIdentity) {
+        $current.wallpaperFramingIdentity -ceq $identity
+      } else { $current.image -notlike 'art-*' }
+      if ($stock -and $currentPack.MediaType -ceq 'image') {
+        $next = $sourcePack.Theme
+        $frame = ConvertTo-DreamSkinWallpaperFraming -Value $current.wallpaperFraming
+        if ($current.wallpaperFramingIdentity -or $frame) {
+          Set-DreamSkinWallpaperSelectionFraming -Theme $next -Paths $paths -Identity $identity -Framing $frame -KeepThemeFraming
+        }
+        if ($null -ne $current.media.opacity) {
+          $next | Add-Member -NotePropertyName media -NotePropertyValue ([pscustomobject]@{
+            type = 'image'; playbackRate = 1; opacity = Get-DreamSkinThemeMediaOpacity -Theme $current
+          }) -Force
+        }
         $sourceImageName = [System.IO.Path]::GetFileName($sourcePack.ImagePath)
         $refreshedImage = Join-Path $paths.Active $sourceImageName
-        Assert-DreamSkinNoReparseComponents -Path $refreshedImage
-        Copy-Item -LiteralPath $sourcePack.ImagePath -Destination $refreshedImage -Force
-        Assert-DreamSkinNoReparseComponents -Path $refreshedImage
-        Assert-DreamSkinImageFile -Path $refreshedImage
-        Copy-Item -LiteralPath $sourcePack.ThemePath -Destination $activeTheme -Force
+        Copy-DreamSkinPresetIfChanged -Source $sourcePack.ImagePath -Destination $refreshedImage
+        if (($next | ConvertTo-Json -Depth 8 -Compress) -cne ($current | ConvertTo-Json -Depth 8 -Compress)) {
+          Write-DreamSkinTheme -ThemeDirectory $paths.Active -Theme $next
+        }
       }
     }
   }

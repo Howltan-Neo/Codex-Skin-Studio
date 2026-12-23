@@ -2042,6 +2042,7 @@ try {
   & (Join-Path $PSScriptRoot 'config-startup-rollback.tests.ps1') -Root $Root
   & (Join-Path $PSScriptRoot 'studio-unskinned-restart.tests.ps1') -Root $Root
   & (Join-Path $PSScriptRoot 'studio-reconnect.tests.ps1') -Root $Root
+  & (Join-Path $PSScriptRoot 'studio-upgrade-preferences.tests.ps1') -Root $Root
   & (Join-Path $PSScriptRoot 'start-result-contract.tests.ps1') -Root $Root
   & (Join-Path $PSScriptRoot 'tray-apply-result.tests.ps1')
   & (Join-Path $PSScriptRoot 'start-cdp-failure-appearance-recovery.tests.ps1') -Root $Root

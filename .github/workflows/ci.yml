@@ -38,3 +38,6 @@ jobs:
           ./windows/tests/live-upgrade.tests.ps1
           ./windows/tests/studio-release-check.tests.ps1
           ./windows/tests/studio-unskinned-restart.tests.ps1
+          ./windows/tests/studio-reconnect.tests.ps1
+          ./windows/tests/studio-upgrade-preferences.tests.ps1
+          ./windows/tests/tray-profile-wake.tests.ps1

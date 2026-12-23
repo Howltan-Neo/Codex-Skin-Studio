@@ -205,6 +205,7 @@ try {
       button.bg-primary-solid:disabled{opacity:.4}
       #question-card.rounded-3xl{border-radius:1.5rem}
       #rename-save{background:var(--color-background-primary-solid,#222);color:var(--color-text-primary-solid,#fff)}
+      [data-app-shell-surface-backing]::before{content:"";position:absolute;inset:0;z-index:-1;background:rgb(51 33 25);pointer-events:none}
       [data-app-shell-surface-backing]::after{content:"";position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 .5px rgb(255 255 255 / .08);pointer-events:none}
     </style>
     <div id="root" data-app-shell-frame="true" data-app-shell-application-menu-bar="true" style="--app-shell-titlebar-top-inset:8px">
@@ -511,6 +512,30 @@ try {
     throw new Error("The static wallpaper did not return after removing the scene");
   })()`);
   const fullPixel = await screenPixel();
+  // On 26.1218 the shell paints above the wallpaper even when the scene
+  // decoder is running. Check the compositor, not just the canvas contents.
+  const backingSelector = '[data-app-shell-workspace-row] [data-app-shell-surface-backing]';
+  const backingStyle = await evaluate(`(() => {
+    const backing = document.querySelector('${backingSelector}');
+    const original = backing.style.cssText;
+    backing.style.cssText = 'position:fixed;inset:70px 0 0 290px;isolation:isolate;pointer-events:none';
+    return original;
+  })()`);
+  assert.deepEqual(await screenPixel(), fullPixel, "The full-height workspace backing must not cover the image");
+  assert.equal(await evaluate(`(async () => {
+    const tile = document.createElement("canvas");
+    const ctx = tile.getContext("2d");
+    ctx.fillStyle = "#16b973";
+    ctx.fillRect(0, 0, tile.width, tile.height);
+    return ${active}.setStudioSceneFrame(tile.toDataURL("image/jpeg"));
+  })()`), true);
+  const livePixel = await screenPixel();
+  assert.ok(livePixel[0] < 50 && livePixel[1] > 155 && livePixel[2] > 85,
+    `Live wallpaper must reach the window, got ${livePixel}`);
+  await evaluate(`(() => {
+    ${active}.clearStudioSceneFrame();
+    document.querySelector('${backingSelector}').style.cssText = ${JSON.stringify(backingStyle)};
+  })()`);
   const reframed = { ...blueAlt, revision: "presentation-test", theme: { ...blueAlt.theme, artKey: "changed",
     media: { ...blueAlt.theme.media, opacity: 0 }, userTransparency: 100,
     wallpaperFraming: { mode: "contain", zoom: 1, x: 0.5, y: 0.5 } } };
@@ -2619,6 +2644,12 @@ try {
   const badVideo = await makePayload("bad-video", "bg.webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), { type: "video" });
   await applyToSession(session, moving);
   assert.equal(await evaluate(`${active}.themeId`), "moving");
+  assert.equal(await evaluate(`(() => {
+    const backing = document.querySelector('${backingSelector}').cloneNode(false);
+    document.querySelector('[data-app-shell-workspace-row]').append(backing);
+    try { return getComputedStyle(backing, '::before').backgroundColor; }
+    finally { backing.remove(); }
+  })()`), "rgba(0, 0, 0, 0)", "Remounting the page during video playback must not restore the opaque backing");
   assert.match(await evaluate(`${active}.mediaUrl`), /^blob:/);
   assert.ok(await evaluate(`(async () => {
     const renderer = ${active};
@@ -3560,6 +3591,8 @@ try {
   assert.equal(await evaluate("document.documentElement.style.getPropertyValue('--ds-user-surface-alpha')"), "");
 
   await removeFromSession(session);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${backingSelector}'), '::before').backgroundColor`),
+    "rgb(51, 33, 25)", "Removing the skin restores the native surface");
   assert.equal(await evaluate("document.getElementById('root').hasAttribute('data-dream-titlebar-pane')"), false);
   assert.equal(await evaluate("document.querySelectorAll('[data-dream-titlebar-layer]').length"), 0);
   assert.deepEqual(await evaluate(`({sameDocument: window.documentMarker === 42,
