@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -48,29 +47,44 @@ internal static class ReleaseNotesParser
   }
 }
 
-internal sealed record StudioRelease(Version Version, string Notes, long Size, string Sha256);
+internal sealed record StudioRelease(Version Version, string Notes, long Size, string Sha256)
+{
+  // Never use a download URL supplied by a manifest, a feed, or a mirror.
+  internal long? InstallerAssetId { get; init; }
+}
 
-internal sealed class StudioReleaseClient : IDisposable
+internal sealed class ChecksumUnavailableException(Exception inner)
+  : HttpRequestException("Could not reach the release checksum.", inner);
+
+internal sealed partial class StudioReleaseClient : IDisposable
 {
   private const string Repository = "Howltan-Neo/Codex-Skin-Studio";
   private const long MaximumInstaller = 512L * 1024 * 1024;
-  private static readonly Regex StableTag = new(@"^v(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$", RegexOptions.CultureInvariant);
-  private static readonly Regex Digest = new(@"^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant);
+  private static readonly Regex StableTag = new(@"\Av(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z", RegexOptions.CultureInvariant);
+  private static readonly Regex Digest = new(@"\A[a-fA-F0-9]{64}\z", RegexOptions.CultureInvariant);
   private readonly HttpClient client;
+  private readonly TimeSpan _connectBudget;
+  private readonly TimeSpan _idleBudget;
+
+  private static Uri ApiAsset(long id) => new($"https://api.github.com/repos/{Repository}/releases/assets/{id}");
+  private static readonly Uri LatestApi = new($"https://api.github.com/repos/{Repository}/releases/latest");
+  internal const string MirrorHost = "gh-proxy.com";
 
   public StudioReleaseClient() : this(new SocketsHttpHandler
   {
     AllowAutoRedirect = false, UseCookies = false, Credentials = null,
-    PooledConnectionIdleTimeout = TimeSpan.FromSeconds(20), MaxConnectionsPerServer = 2
+    PooledConnectionIdleTimeout = TimeSpan.FromSeconds(20), MaxConnectionsPerServer = 4,
+    ConnectTimeout = TimeSpan.FromSeconds(6), MaxResponseDrainSize = 0
   }) { }
 
   public void Dispose() => client.Dispose();
 
-  internal StudioReleaseClient(HttpMessageHandler handler)
+  internal StudioReleaseClient(HttpMessageHandler handler, TimeSpan? connectBudget = null, TimeSpan? idleBudget = null)
   {
-    client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+    _connectBudget = connectBudget ?? TimeSpan.FromSeconds(9);
+    _idleBudget = idleBudget ?? TimeSpan.FromSeconds(12);
+    client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     client.DefaultRequestHeaders.UserAgent.ParseAdd("CodexSkinStudio");
-    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
   }
 
   private static string Tag(Version version)
@@ -99,18 +113,32 @@ internal sealed class StudioReleaseClient : IDisposable
       ((uri.IdnHost.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
         uri.AbsolutePath.StartsWith($"/{Repository}/releases/", StringComparison.Ordinal)) ||
        (uri.IdnHost.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) &&
-        uri.AbsolutePath == $"/repos/{Repository}/releases/latest" && uri.Query.Length == 0) ||
+        (uri.AbsolutePath == LatestApi.AbsolutePath || IsApiAsset(uri)) && uri.Query.Length == 0) ||
        uri.IdnHost.Equals("release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
        uri.IdnHost.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
        uri.IdnHost.Equals("github-releases.githubusercontent.com", StringComparison.OrdinalIgnoreCase));
   }
 
-  private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken token, bool follow = true)
+  private static bool IsApiAsset(Uri uri)
+  {
+    const string prefix = "/repos/" + Repository + "/releases/assets/";
+    return uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal) &&
+      long.TryParse(uri.AbsolutePath.AsSpan(prefix.Length), out var id) && id > 0 && uri == ApiAsset(id);
+  }
+
+  private static bool IsTransportError(Exception error, CancellationToken token) =>
+    !token.IsCancellationRequested && error is HttpRequestException or OperationCanceledException;
+
+  private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri uri, CancellationToken token,
+    bool follow = true, RangeHeaderValue? range = null)
   {
     for (var redirects = 0; redirects <= 5; redirects++)
     {
       if (!Allowed(uri)) throw new InvalidDataException("Untrusted release URL.");
       using var request = new HttpRequestMessage(method, uri);
+      request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(uri == LatestApi
+        ? "application/vnd.github+json" : "application/octet-stream"));
+      request.Headers.Range = range;
       var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
       if (!follow || (int)response.StatusCode is not (301 or 302 or 303 or 307 or 308))
         return response;
@@ -122,18 +150,55 @@ internal sealed class StudioReleaseClient : IDisposable
     throw new InvalidDataException("Too many release redirects.");
   }
 
+  // User opt-in only. Send just the public canonical asset path. Never send a
+  // signed redirect, follow a mirror redirect, or let the mirror choose a version.
+  private async Task<HttpResponseMessage> MirrorAsync(Version version, string name, RangeHeaderValue? range, CancellationToken token)
+  {
+    var uri = new Uri($"https://{MirrorHost}/{ReleaseAsset(version, name).AbsoluteUri}");
+    using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+    request.Headers.Range = range;
+    var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+    if ((int)response.StatusCode is >= 300 and < 400)
+    {
+      response.Dispose();
+      throw new HttpRequestException("Mirror redirect refused.");
+    }
+    return response;
+  }
+
+  private static async Task<Stream> NetworkStreamAsync(HttpResponseMessage response, CancellationToken token)
+  {
+    try { return await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false); }
+    catch (IOException error) { throw new HttpRequestException("Could not open response stream.", error); }
+  }
+
+  // Classify failed reads as transport errors without catching disk writes.
+  private static async ValueTask<int> ReadNetworkAsync(Stream input, Memory<byte> buffer, CancellationToken token)
+  {
+    try { return await input.ReadAsync(buffer, token).ConfigureAwait(false); }
+    catch (IOException error)
+    {
+      token.ThrowIfCancellationRequested();
+      throw new HttpRequestException("Interrupted network response.", error);
+    }
+  }
+
   private static async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, int limit, CancellationToken token)
   {
     if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("Release metadata is too large.");
-    await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+    await using var input = await NetworkStreamAsync(response, token).ConfigureAwait(false);
     using var output = new MemoryStream();
     var buffer = new byte[8192];
-    int count;
-    while ((count = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false)) != 0)
+    while (true)
     {
+      int count = await ReadNetworkAsync(input, buffer, token).ConfigureAwait(false);
+      if (count == 0) break;
       if (output.Length + count > limit) throw new InvalidDataException("Release metadata is too large.");
       output.Write(buffer, 0, count);
     }
+    if (response.Content.Headers.ContentLength is long length && output.Length != length)
+      throw new HttpRequestException("Incomplete release metadata.");
     return output.ToArray();
   }
 
@@ -158,11 +223,46 @@ internal sealed class StudioReleaseClient : IDisposable
       foreach (var item in element.EnumerateArray()) RejectDuplicateProperties(item);
   }
 
-  private async Task<string> ChecksumAsync(Version version, CancellationToken token)
+  private static long? AssetId(JsonElement asset) =>
+    asset.TryGetProperty("id", out var id) && id.TryGetInt64(out var value) && value > 0 ? value : null;
+
+  private async Task<string> ChecksumAsync(Version version, long? assetId, string? manifestHash,
+    bool useMirror, CancellationToken token)
   {
-    using var response = await SendAsync(HttpMethod.Get, ReleaseAsset(version, "SHA256SUMS.txt"), token).ConfigureAwait(false);
-    response.EnsureSuccessStatusCode();
-    var text = Encoding.UTF8.GetString(await ReadBoundedAsync(response, 65536, token).ConfigureAwait(false));
+    const string name = "SHA256SUMS.txt";
+    async Task<byte[]> FetchAsync(Uri? url)
+    {
+      using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+      budget.CancelAfter(_connectBudget);
+      using var response = url is null
+        ? await MirrorAsync(version, name, null, budget.Token).ConfigureAwait(false)
+        : await SendAsync(HttpMethod.Get, url, budget.Token).ConfigureAwait(false);
+      response.EnsureSuccessStatusCode();
+      if (response.StatusCode != HttpStatusCode.OK) throw new InvalidDataException("Invalid checksum response.");
+      return await ReadBoundedAsync(response, 65536, budget.Token).ConfigureAwait(false);
+    }
+
+    // Reuse the connection that just returned the official release instead
+    // of requiring github.com as well as api.github.com on every check.
+    var sources = new List<Uri?>(3);
+    if (useMirror && manifestHash != null) sources.Add(null);
+    if (assetId.HasValue) sources.Add(ApiAsset(assetId.Value));
+    sources.Add(ReleaseAsset(version, name));
+    byte[] bytes;
+    for (int i = 0; ; i++)
+    {
+      try { bytes = await FetchAsync(sources[i]).ConfigureAwait(false); break; }
+      catch (Exception e) when (IsTransportError(e, token))
+      {
+        if (i + 1 < sources.Count) continue;
+        if (manifestHash != null) throw new ChecksumUnavailableException(e);
+        throw;
+      }
+    }
+    if (manifestHash != null && !CryptographicOperations.FixedTimeEquals(
+        SHA256.HashData(bytes), Convert.FromHexString(manifestHash)))
+      throw new InvalidDataException("Checksum file digest mismatch.");
+    var text = Encoding.UTF8.GetString(bytes);
     var expected = FileName(version);
     string? found = null;
     foreach (var line in text.Split('\n'))
@@ -175,88 +275,89 @@ internal sealed class StudioReleaseClient : IDisposable
     return found ?? throw new InvalidDataException("Installer checksum missing.");
   }
 
-  public async Task<StudioRelease?> CheckAsync(Version current, CancellationToken token)
+  private async Task<byte[]> LatestMetadataAsync(CancellationToken token)
   {
-    using var response = await SendAsync(HttpMethod.Get,
-      new Uri($"https://api.github.com/repos/{Repository}/releases/latest"), token).ConfigureAwait(false);
-    Version version;
-    string notes = "";
-    long size;
-    string? apiHash = null;
-    if (response.StatusCode is HttpStatusCode.Forbidden or (HttpStatusCode)429)
-    {
-      using var latest = await SendAsync(HttpMethod.Head, new Uri($"https://github.com/{Repository}/releases/latest"), token, false).ConfigureAwait(false);
-      if ((int)latest.StatusCode is not (301 or 302 or 307 or 308) || latest.Headers.Location is not { IsAbsoluteUri: true } location ||
-          !Allowed(location) || location.Host != "github.com" || location.Query.Length != 0 ||
-          !location.AbsolutePath.StartsWith($"/{Repository}/releases/tag/", StringComparison.Ordinal))
-        throw new InvalidDataException("Invalid latest release redirect.");
-      version = ParseTag(location.AbsolutePath[($"/{Repository}/releases/tag/").Length..]);
-      if (version <= current) return null;
-      using var installer = await SendAsync(HttpMethod.Head, ReleaseAsset(version, FileName(version)), token).ConfigureAwait(false);
-      installer.EnsureSuccessStatusCode();
-      size = ValidateSize(installer.Content.Headers.ContentLength);
-    }
-    else
-    {
-      response.EnsureSuccessStatusCode();
-      using var doc = JsonDocument.Parse(await ReadBoundedAsync(response, 1024 * 1024, token).ConfigureAwait(false));
-      var root = doc.RootElement;
-      RejectDuplicateProperties(root);
-      if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
-        throw new InvalidDataException("Latest release is not stable.");
-      version = ParseTag(root.GetProperty("tag_name").GetString() ?? "");
-      if (version <= current) return null;
-      notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String ? body.GetString() ?? "" : "";
-      if (notes.Length > 65536) throw new InvalidDataException("Release notes are too large.");
-      var name = FileName(version);
-      var assets = root.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("name").GetString() == name).ToArray();
-      if (assets.Length != 1) throw new InvalidDataException("Installer asset is missing or duplicated.");
-      var asset = assets[0];
-      size = ValidateSize(asset.GetProperty("size").GetInt64());
-      var digest = asset.GetProperty("digest").GetString() ?? "";
-      if (!digest.StartsWith("sha256:", StringComparison.Ordinal) || !Digest.IsMatch(digest[7..]))
-        throw new InvalidDataException("GitHub installer digest is missing or invalid.");
-      apiHash = digest[7..].ToLowerInvariant();
-    }
-    var checksum = await ChecksumAsync(version, token).ConfigureAwait(false);
-    if (apiHash != null && !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(apiHash), Convert.FromHexString(checksum)))
-      throw new InvalidDataException("GitHub digest and checksum disagree.");
-    return new StudioRelease(version, notes, size, checksum);
+    using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+    budget.CancelAfter(_connectBudget);
+    using var response = await SendAsync(HttpMethod.Get, LatestApi, budget.Token).ConfigureAwait(false);
+    response.EnsureSuccessStatusCode();
+    return await ReadBoundedAsync(response, 1024 * 1024, budget.Token).ConfigureAwait(false);
   }
 
-  public async Task DownloadAsync(StudioRelease release, string destination, IProgress<int> progress, CancellationToken token)
+  private async Task<StudioRelease?> CheckWebAsync(Version current, CancellationToken token)
   {
-    ValidateSize(release.Size);
-    if (!Digest.IsMatch(release.Sha256)) throw new InvalidDataException("Invalid installer checksum.");
-    var stopwatch = Stopwatch.StartNew();
-    var created = false;
-    try
+    using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+    budget.CancelAfter(_connectBudget);
+    using var latest = await SendAsync(HttpMethod.Head, new Uri($"https://github.com/{Repository}/releases/latest"), budget.Token, false).ConfigureAwait(false);
+    if ((int)latest.StatusCode >= 400) latest.EnsureSuccessStatusCode();
+    if ((int)latest.StatusCode is not (301 or 302 or 307 or 308) || latest.Headers.Location is not { IsAbsoluteUri: true } location ||
+        !Allowed(location) || location.Host != "github.com" || location.Query.Length != 0 ||
+        !location.AbsolutePath.StartsWith($"/{Repository}/releases/tag/", StringComparison.Ordinal))
+      throw new InvalidDataException("Invalid latest release redirect.");
+    var version = ParseTag(location.AbsolutePath[($"/{Repository}/releases/tag/").Length..]);
+    if (version <= current) return null;
+    using var installer = await SendAsync(HttpMethod.Head, ReleaseAsset(version, FileName(version)), budget.Token).ConfigureAwait(false);
+    installer.EnsureSuccessStatusCode();
+    var size = ValidateSize(installer.Content.Headers.ContentLength);
+    // With no official API digest, only the official checksum is authoritative.
+    var hash = await ChecksumAsync(version, null, null, false, token).ConfigureAwait(false);
+    return new StudioRelease(version, "", size, hash);
+  }
+
+  public async Task<StudioRelease?> CheckAsync(Version current, CancellationToken token, bool useMirror = false)
+  {
+    byte[] metadata;
+    try { metadata = await LatestMetadataAsync(token).ConfigureAwait(false); }
+    catch (Exception apiError) when (IsTransportError(apiError, token))
     {
-      await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
-      created = true;
-      using var response = await SendAsync(HttpMethod.Get, ReleaseAsset(release.Version, FileName(release.Version)), token).ConfigureAwait(false);
-      response.EnsureSuccessStatusCode();
-      if (response.Content.Headers.ContentLength is long length && length != release.Size)
-        throw new InvalidDataException("Installer size does not match.");
-      await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-      using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-      var buffer = new byte[65536];
-      long total = 0;
-      int count;
-      while ((count = await input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+      // Never bypass invalid metadata or a rejected redirect. Retry the API
+      // once after a connectivity failure, but not a rate-limit response.
+      try { return await CheckWebAsync(current, token).ConfigureAwait(false); }
+      catch (Exception error) when (IsTransportError(error, token) &&
+        apiError is not HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests })
       {
-        total += count;
-        if (total > release.Size) throw new InvalidDataException("Installer exceeds expected size.");
-        hash.AppendData(buffer, 0, count);
-        await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
-        if (stopwatch.ElapsedMilliseconds >= 150) { progress?.Report((int)(total * 99 / release.Size)); stopwatch.Restart(); }
+        metadata = await LatestMetadataAsync(token).ConfigureAwait(false);
       }
-      progress?.Report(-1);
-      if (total != release.Size || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(release.Sha256)))
-        throw new InvalidDataException("Installer checksum or size mismatch.");
-      await output.FlushAsync(token).ConfigureAwait(false);
-      progress?.Report(100);
     }
-    catch { if (created) File.Delete(destination); throw; }
+    using var doc = JsonDocument.Parse(metadata);
+    var root = doc.RootElement;
+    RejectDuplicateProperties(root);
+    if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
+      throw new InvalidDataException("Latest release is not stable.");
+    var version = ParseTag(root.GetProperty("tag_name").GetString() ?? "");
+    if (version <= current) return null;
+    var notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String ? body.GetString() ?? "" : "";
+    if (notes.Length > 65536) throw new InvalidDataException("Release notes are too large.");
+    var name = FileName(version);
+    var assets = root.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("name").GetString() == name).ToArray();
+    if (assets.Length != 1) throw new InvalidDataException("Installer asset is missing or duplicated.");
+    var asset = assets[0];
+    var size = ValidateSize(asset.GetProperty("size").GetInt64());
+    var digest = asset.GetProperty("digest").GetString() ?? "";
+    if (!digest.StartsWith("sha256:", StringComparison.Ordinal) || !Digest.IsMatch(digest[7..]))
+      throw new InvalidDataException("GitHub installer digest is missing or invalid.");
+    var apiHash = digest[7..].ToLowerInvariant();
+    var installerId = AssetId(asset);
+    long? manifestId = null;
+    string? manifestHash = null;
+    var manifests = root.GetProperty("assets").EnumerateArray()
+      .Where(a => a.GetProperty("name").GetString() == "SHA256SUMS.txt").ToArray();
+    if (manifests.Length > 1) throw new InvalidDataException("Duplicate checksum asset.");
+    if (manifests.Length == 1)
+    {
+      var manifest = manifests[0];
+      manifestId = AssetId(manifest);
+      if (manifest.TryGetProperty("digest", out var value) && value.ValueKind != JsonValueKind.Null)
+      {
+        var sum = value.GetString() ?? "";
+        if (!sum.StartsWith("sha256:", StringComparison.Ordinal) || !Digest.IsMatch(sum[7..]))
+          throw new InvalidDataException("Invalid manifest digest.");
+        manifestHash = sum[7..];
+      }
+    }
+    var checksum = await ChecksumAsync(version, manifestId, manifestHash, useMirror, token).ConfigureAwait(false);
+    if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(apiHash), Convert.FromHexString(checksum)))
+      throw new InvalidDataException("GitHub digest and checksum disagree.");
+    return new StudioRelease(version, notes, size, checksum) { InstallerAssetId = installerId };
   }
 }
