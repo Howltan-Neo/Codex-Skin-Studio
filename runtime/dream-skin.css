@@ -1680,7 +1680,7 @@ html[data-dream-wallpaper-colors] {
 }
 
 html[data-dream-wallpaper-colors],
-html[data-dream-wallpaper-colors] #root aside.app-shell-left-panel {
+html[data-dream-wallpaper-colors] #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) {
   --color-accent: var(--ds-auto-accent) !important;
   --color-background-primary-solid: var(--ds-auto-accent) !important;
   --color-background-primary-solid-hover: var(--ds-auto-button-hover) !important;
@@ -1804,28 +1804,28 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 /* Codex derives a separate accent palette on the sidebar itself. Its
    foreground must resolve against the same material as the rest of the shell. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  #root aside.app-shell-left-panel {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) {
   --wallpaper-sidebar-text: var(--ds-auto-text);
   --color-text: var(--ds-auto-text);
   --color-text-disabled: color-mix(in srgb, var(--ds-auto-muted) 65%, transparent);
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  #root aside.app-shell-left-panel [data-app-navigation-rail] button[data-variant="ghost"] {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) [data-app-navigation-rail] button[data-variant="ghost"] {
   color: var(--ds-auto-muted);
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
-  #root aside.app-shell-left-panel [data-app-navigation-rail] button[data-variant="ghost"]:is([data-selected], :hover, :focus-visible) {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) [data-app-navigation-rail] button[data-variant="ghost"]:is([data-selected], :hover, :focus-visible) {
   color: var(--ds-auto-text);
 }
 
-html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside.app-shell-left-panel
+html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"])
   [data-app-navigation-rail] button[data-variant="ghost"]:is([data-selected], :hover, :focus-visible) {
   background-color: var(--ds-auto-hover);
 }
 
-html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside.app-shell-left-panel
+html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"])
   [data-app-navigation-rail] button[data-variant="ghost"][data-selected] {
   background-color: var(--ds-auto-selected);
 }
@@ -1833,17 +1833,17 @@ html[data-dream-wallpaper-colors][data-dream-wallpaper-palette] #root aside.app-
 /* The native conversation row normally uses a neutral ghost fill. Keep its
    hit target and geometry intact and carry a manually chosen tint into it. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
-  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row] {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) [data-app-action-sidebar-thread-row] {
   --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-auto-accent) 13%, transparent);
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
-  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]) {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]) {
   background-color: color-mix(in srgb, var(--ds-auto-surface) 82%, var(--ds-auto-accent));
   box-shadow: inset 3px 0 var(--ds-auto-accent);
   color: var(--ds-auto-text);
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-picked-color]
-  #root aside.app-shell-left-panel [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]):hover {
+  #root aside:is(.app-shell-left-panel, [data-app-shell-floating-left-panel="true"]) [data-app-action-sidebar-thread-row]:is([aria-current="page"], [data-app-action-sidebar-thread-selected="true"]):hover {
   background-color: var(--ds-auto-selected);
 }
 
@@ -2957,6 +2957,18 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   border-start-start-radius: 0;
 }
 
+/* Pages keeps the title, editor and tables in a single scrolling viewport.
+   Frost its stationary canvas, including the scrollbar gutter, only while
+   wallpaper is visible. Leave sibling tabs and the pane resizer alone. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]:is(
+  [data-dream-art-ready="true"], :has(#codex-dream-skin-media), :has(#codex-skin-studio-scene[data-ready]))
+  [data-app-shell-focus-area="right-panel"] [data-page-document-canvas="true"] {
+  --ds-material-base: editor;
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b /
+    max(var(--ds-wallpaper-reading-opacity), var(--ds-scrub-opacity, var(--ds-wallpaper-editor-opacity)))) !important;
+  backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18)));
+}
+
 /* Feature pages share a reading surface across descriptions, search and
    results. Paint the backing below the content without changing hit areas. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
@@ -2990,6 +3002,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]:not([data-dream-s
   margin-block-start: 0 !important;
   border-block-start: var(--app-shell-titlebar-top-inset, 0px) solid transparent;
   background-clip: border-box;
+}
+
+/* The toolbar can mount a separate floating list instead of the old rail.
+   Keep a readable backing over the transcript even with sidebar blur off.
+   The panel itself owns the native clipping, corners and hit targets. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  #root aside[data-app-shell-floating-left-panel="true"] {
+  background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-popup-opacity, .96)) !important;
 }
 
 /* The collapsed rail's hover panel floats over live transcript text. A rail
@@ -3122,6 +3142,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   box-shadow: inset -1px 0 var(--ds-area-shine);
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="sidebar"]
+  #root aside[data-app-shell-floating-left-panel="true"],
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="sidebar"]
   [data-app-shell-frame][data-app-shell-application-menu-bar][data-app-shell-sidebar-open="false"]
   aside.app-shell-left-panel [data-sidebar-navigation-root] [data-slate-sidebar-content] {
   --ds-material-target: sidebar;
@@ -3213,7 +3235,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
   :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
       [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, [data-dot-request-card], aside.app-shell-left-panel,
-      [data-app-shell-titlebar], [data-slate-sidebar-content], [data-turn-activity-window], [data-history-section],
+      [data-app-shell-titlebar], [data-slate-sidebar-content], [data-app-shell-floating-left-panel], [data-turn-activity-window], [data-history-section],
       [data-live-response-surface], [class~="group/activity-header"], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::before,
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::after {

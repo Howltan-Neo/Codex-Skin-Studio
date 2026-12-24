@@ -54,10 +54,8 @@ internal sealed class ReleaseNotesPanel : Panel
   internal void SetContent(string raw)
   {
     var (blocks, headings, intro) = ReleaseNotesParser.ParseContent(raw);
-    _summary = intro ?? blocks.FirstOrDefault(s => s.StartsWith('•'))?.TrimStart('•', ' ') ??
-      "此版本暂未提供更新说明。你的壁纸和设置会保留。";
-    int end = _summary.IndexOf('。');
-    if (end > 0) _summary = _summary[..(end + 1)];
+    _summary = intro ?? blocks.Where((_, i) => !headings.Contains(i)).FirstOrDefault()?.TrimStart('•', ' ') ??
+      "暂时无法显示此版本的更新说明。";
     // Assign plain text only. Never interpret remote content as RTF or clickable links.
     var content = new System.Text.StringBuilder();
     var offsets = new int[Math.Min(100, blocks.Count)];
@@ -68,11 +66,14 @@ internal sealed class ReleaseNotesPanel : Panel
       content.Append(blocks[i]);
     }
     _body.Text = content.ToString();
-    for (var i = 0; i < Math.Min(100, blocks.Count); i++)
+    int indent = TextRenderer.MeasureText("•  ", _body.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+    for (var i = 0; i < offsets.Length; i++)
     {
       var text = blocks[i];
       var bullet = text.StartsWith('•');
-      var endOfTitle = bullet ? text.IndexOf('：') : -1;
+      _body.Select(offsets[i], 0);
+      _body.SelectionHangingIndent = bullet ? indent : 0;
+      var endOfTitle = bullet ? text.IndexOfAny(['：', '　']) : -1;
       if (headings.Contains(i) || endOfTitle is > 0 and < 32)
       {
         _body.Select(offsets[i], headings.Contains(i) ? text.Length : endOfTitle);

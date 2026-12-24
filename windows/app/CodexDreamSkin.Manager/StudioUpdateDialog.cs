@@ -132,7 +132,7 @@ internal sealed class StudioUpdateDialog : Form
   private static string ReadCurrentNotes()
   {
     using var stream = typeof(StudioUpdateDialog).Assembly.GetManifestResourceStream(
-      LocalWorkspace ? "Studio.WorkspaceNotes.md" : "Studio.ReleaseNotes.md");
+      "Studio.ReleaseNotes.md");
     if (stream == null) return "";
     using var reader = new StreamReader(stream);
     return reader.ReadToEnd();
@@ -294,6 +294,7 @@ internal sealed class StudioUpdateDialog : Form
     {
       if (IsDisposed || !Visible) return;
       _checksumBlocked = error is ChecksumUnavailableException;
+      _notes.SetContent(ReadCurrentNotes());
       _title.Text = "暂时无法检查更新";
       _status.Text = error switch
       {
