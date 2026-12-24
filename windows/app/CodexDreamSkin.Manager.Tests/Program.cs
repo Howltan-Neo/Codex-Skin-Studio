@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using CodexDreamSkin.Manager;
 
 await ReleaseClientTests.RunAsync();
@@ -28,6 +29,13 @@ var sameTitle = new WallpaperEngineGalleryItem("same", "Same title", "scene", "o
 var published = new DreamSkinStatus(true, true, false, sameTitle.Title, "art-new.jpg", WallpaperKind.Image,
   100, FramingIdentity: WallpaperEngineGalleryItem.MediaIdentity(sceneSource));
 Check(published.MatchesScenePoster(sameTitle), "A verified live scene can rejoin its own first frame.");
+var oldPrefix = new string('山', 120);
+var oldPoster = published with { ActiveTheme = oldPrefix };
+var fullScene = sameTitle with { Title = oldPrefix + "🌄 原版" };
+Check(oldPoster.MatchesScenePoster(fullScene) &&
+      !oldPoster.MatchesScenePoster(fullScene with { ScenePath = Path.GetFullPath("other/scene.pkg") }) &&
+      !(oldPoster with { ActiveTheme = oldPrefix[..119] }).MatchesScenePoster(fullScene),
+  "an upgrade recovers old truncated titles only with the exact source identity");
 Check(published.MayBeScenePoster &&
       published.MatchPublishedScene([sameTitle with { ScenePath = Path.GetFullPath("other/scene.pkg") },
         sameTitle with { Type = "picture" }, sameTitle]) == sameTitle &&
@@ -62,6 +70,32 @@ await ScenePreviewFrameTests.RunAsync();
 if (ScenePreviewTests.RunSidecarFixture())
 {
   return;
+}
+
+CheckWorkspaceTitles();
+
+static void CheckWorkspaceTitles()
+{
+  var maxTitle = string.Concat(Enumerable.Repeat("🌙", 2048));
+  foreach (var size in new[] { 1, 215, 5000 })
+  {
+    var labels = Enumerable.Repeat(maxTitle, size).Append("短标题").ToArray();
+    var snapshot = new
+    {
+      current = new { title = maxTitle },
+      items = labels.Select((title, index) => new { id = $"workshop-{index}", title, type = "scene" }),
+    };
+    var bytes = new WorkspaceLibraryReply(snapshot, labels).Serialize(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    using var parsed = JsonDocument.Parse(bytes);
+    var data = parsed.RootElement.GetProperty("data");
+    var items = data.GetProperty("items");
+    var first = items[0].GetProperty("title").GetString()!;
+    Check(bytes.Length <= 1_500_000 && items.GetArrayLength() == size + 1 &&
+      items[size].GetProperty("title").GetString() == "短标题" && items[size].GetProperty("id").GetString() == $"workshop-{size}" &&
+      data.GetProperty("current").GetProperty("title").GetString() == maxTitle &&
+      (size == 1 ? first == maxTitle : first.EndsWith('…') && !first.Contains('\ufffd')),
+      $"workspace keeps every ID and the full current name for {size} long titles in a bounded reply");
+  }
 }
 
 var fixture = Directory.CreateTempSubdirectory("dreamskin-workshop-tests-");
@@ -166,6 +200,21 @@ try
   WriteFixture(scene);
 
   Check(Resolve(imports, out var changed).Count == 2 && !changed, "online imports resolve");
+  var originalName = string.Concat(Enumerable.Repeat("🌙", 2046)) + "后缀";
+  var named = Reference("1002", "scene.pkg", originalName);
+  Check(Resolve([named], out changed, "后缀").Single().Name == originalName && !changed,
+    "a 2048-scalar title remains searchable and is not replaced by the scene file name");
+  named.Name = "Night train" + new string(' ', 48) + "[4K]";
+  Check(Resolve([named], out changed, "TRAIN [4K]").Single().Name == named.Name && !changed,
+    "single-space search finds a padded title and preserves its original spacing");
+  named.Name = string.Concat(Enumerable.Repeat("🌙", 2049));
+  var shortened = Resolve([named], out changed).Single();
+  Check(shortened.Name == string.Concat(Enumerable.Repeat("🌙", 2047)) + "…" &&
+    shortened.WallpaperEngineReference == named && !changed && named.Name.Length == 4098,
+    "an oversized title only shortens its display copy, never the stored reference");
+  named.Name = "bad\u0000name";
+  Check(Resolve([named], out changed).Single().Name == "scene" && !changed,
+    "invalid control characters still use a safe display name");
   var offlineRoot = Path.Combine(fixture.FullName, "offline");
   Directory.Move(workshopRoot, offlineRoot);
   Check(Resolve(imports, out changed).Count == 0 && !changed && imports.SequenceEqual([video, scene]),

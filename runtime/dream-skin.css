@@ -3503,10 +3503,17 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   }
 }
 
+/* A diagram caption can be a bare text node next to the image. Tint the
+   box's text, leaving the native prose token intact for the SVG paper. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
   [data-markdown-text-style="assistant-message"] [data-dil-response]
-  [data-d-text-flow][data-d-component="caption"]:not(:where([data-d-component="card"] *, [data-d-component="badge"] *)) {
+  :is([data-d-component="caption"], [data-d-component="box"]:has(> img[data-d-component="svg"])):not(:where(
+    [data-d-component="card"] *, [data-d-component="badge"] *)) {
   color: var(--ds-auto-muted) !important;
+
+  :where(& > img[data-d-component="svg"]) {
+    color: var(--color-text-prose);
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]

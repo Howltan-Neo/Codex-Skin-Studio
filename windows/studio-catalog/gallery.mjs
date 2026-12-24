@@ -2,6 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCatalog, mapCatalogItems } from './catalog.mjs';
+import { catalogWallpaperTitle } from '../assets/theme-preferences.mjs';
 
 const imageFormats = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const previewFormats = new Set([...imageFormats, '.gif', '.bmp', '.avif']);
@@ -45,7 +46,7 @@ async function buildGallery(catalog) {
     // These paths are for the native manager's own process. The public catalog CLI stays path-free.
     return {
       id: item.id,
-      title: String(item.title || 'Wallpaper Engine').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120),
+      title: catalogWallpaperTitle(item.title),
       type: item.type,
       source: item.source,
       rating: item.rating,

@@ -36,7 +36,7 @@ internal static class WallpaperEngineReferenceCatalog
         WorkshopId = item.WorkshopId,
         WorkshopRoot = item.WorkshopRoot,
         RelativePath = item.RelativePath,
-        Name = item.Name,
+        Name = WallpaperTitle.Limit(item.Name),
       });
       added++;
     }
@@ -60,7 +60,7 @@ internal static class WallpaperEngineReferenceCatalog
         continue;
       }
       if (item is not null && (string.IsNullOrWhiteSpace(normalizedSearch) ||
-          item.Name.Contains(normalizedSearch, StringComparison.CurrentCultureIgnoreCase) ||
+          WallpaperTitle.Matches(item.Name, normalizedSearch) ||
           item.Path.Contains(normalizedSearch, StringComparison.CurrentCultureIgnoreCase)))
       {
         resolved.Add(item);
@@ -296,8 +296,8 @@ internal static class WallpaperEngineReferenceCatalog
         return Resolution.Invalid;
       }
 
-      var name = IsSafeName(import.Name)
-        ? import.Name.Trim()
+      var name = !string.IsNullOrWhiteSpace(import.Name) && !import.Name.Any(char.IsControl)
+        ? WallpaperTitle.Limit(import.Name.Trim())
         : Path.GetFileNameWithoutExtension(mediaPath);
       var info = new FileInfo(mediaPath);
       item = new WallpaperItem(
@@ -358,9 +358,6 @@ internal static class WallpaperEngineReferenceCatalog
   private static bool HasValidPathComponents(string path) =>
     path.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries)
       .All(component => component is not ("." or "..") && component.IndexOfAny(InvalidFileNameCharacters) < 0);
-
-  private static bool IsSafeName(string? value) => !string.IsNullOrWhiteSpace(value) &&
-    value.Trim().Length <= 120 && !value.Any(char.IsControl);
 
   private static bool IsInside(string root, string candidate)
   {

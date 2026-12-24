@@ -77,7 +77,7 @@ internal sealed class WallpaperCatalog : IDisposable
         {
           token.ThrowIfCancellationRequested();
           if (!string.IsNullOrWhiteSpace(normalized) &&
-              !item.Name.Contains(normalized, StringComparison.CurrentCultureIgnoreCase) &&
+              !WallpaperTitle.Matches(item.Name, normalized) &&
               !item.Path.Contains(normalized, StringComparison.CurrentCultureIgnoreCase)) continue;
           matches.Add(item);
           if (matches.Count == maxResults) break;

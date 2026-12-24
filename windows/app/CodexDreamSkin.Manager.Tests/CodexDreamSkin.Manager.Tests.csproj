@@ -32,6 +32,7 @@
     <Compile Include="../CodexDreamSkin.Manager/MediaFoundationPreview.cs" Link="MediaFoundationPreview.cs" />
     <None Include="../../tests/fixtures/studio-color-bars.webm" Link="studio-color-bars.webm" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../CodexDreamSkin.Manager/Models.cs" Link="Models.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/WorkspaceLibraryReply.cs" Link="WorkspaceLibraryReply.cs" />
     <Compile Include="../CodexDreamSkin.Manager/PlaylistSync.cs" Link="PlaylistSync.cs" />
     <Compile Include="../CodexDreamSkin.Manager/SceneArtwork.cs" Link="SceneArtwork.cs" />
     <Compile Include="../CodexDreamSkin.Manager/SceneArtwork.Layers.cs" Link="SceneArtwork.Layers.cs" />

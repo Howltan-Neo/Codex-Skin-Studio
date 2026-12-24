@@ -69,10 +69,15 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/installer/buil
 
 ## 回归检查
 
+Windows 图库、工作区和渲染器按 Unicode 码点处理壁纸名，最多完整保留 2,048 个。外部标题过长时只缩短显示名称，保留源文件、创意工坊编号和原有取景。手动保存的主题超长时会提示修改。搜索时可用一个空格代替连续空格。工作区列表超过通信大小限制时会进一步缩短列表标签，当前壁纸名称和 Studio 中的原始条目不受影响。
+
+调整名称处理或更新运行时后，运行下面的长标题测试。它覆盖旧版 80、120 字符边界、表情符号、长空格、场景预览、视频引用、保存与重载。不要把壁纸名长度用于校验主题包、ID、文件路径或播放列表名。涉及主题导入的测试要顺序运行，以免争用同一个导入锁。
+
 ```powershell
-node tools/sync-runtime-assets.mjs --check
+node tools/sync-runtime-assets.mjs --check --windows-only
 node windows/scripts/injector.mjs --self-test
-node --test windows/studio-catalog/catalog.test.mjs
+node --test windows/studio-catalog/catalog.test.mjs windows/tests/wallpaper-titles.test.mjs
+node windows/tests/studio-wallpaper-delivery.browser.test.mjs
 node windows/tests/studio-appearance.test.mjs
 node windows/tests/studio-appearance.browser.test.mjs
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File windows/tests/studio-startup-safety.tests.ps1

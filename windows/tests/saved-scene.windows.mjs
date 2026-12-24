@@ -49,11 +49,13 @@ try {
   const replacementUrl = url("replacement-stream-0002");
   const refreshedUrl = url("refreshed-stream-0003");
   await fs.mkdir(project, { recursive: true });
-  await writeJson(path.join(project, "project.json"), { type: "scene", title: "Workshop scene" });
+  const sceneTitle = "Workshop scene " + "🌌".repeat(160);
+  await writeJson(path.join(project, "project.json"), { type: "scene", title: sceneTitle });
   await fs.writeFile(scene, "test scene package");
   await fs.copyFile(blankImage, path.join(project, "preview.png"));
 
   const original = await command("UseSceneStream", ...sceneArguments(originalUrl));
+  assert.equal(original.name, sceneTitle);
   assert.equal(original.mediaType, "scene");
   await command("SetReveal", "-Percent", "37");
   const activeCss = path.join(activeDirectory, "theme.css");

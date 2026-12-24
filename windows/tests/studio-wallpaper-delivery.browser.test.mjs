@@ -10,11 +10,13 @@ try {
   const dir = join(profile, "delivery");
   await mkdir(dir);
   await copyFile(resolve("windows/tests/fixtures/studio-color-bars.webm"), join(dir, "bg.webm"));
+  const videoName = "长标题🌙".repeat(32) + ' "$&" 4K';
   await writeFile(join(dir, "theme.json"), JSON.stringify({
-    schemaVersion: 1, id: "delivery", image: "bg.webm", media: { type: "video" },
+    schemaVersion: 1, id: "delivery", name: videoName, image: "bg.webm", media: { type: "video" },
   }));
   const image = await loadPayload();
   const video = await loadPayload(dir);
+  assert.equal(video.theme.name, videoName);
   await evaluate(`document.body.innerHTML = '<main data-app-shell-main-surface></main>'`);
   let attempts = 0, calls = 0;
   const session = { async evaluate(expr) {
@@ -76,8 +78,9 @@ try {
     return canvas.toDataURL().split(",")[1];
   })()`);
   await writeFile(join(dir, "bg.png"), Buffer.from(picture, "base64"));
+  const longTitle = "月🌕".repeat(1024);
   await writeFile(join(dir, "theme.json"), JSON.stringify({
-    schemaVersion: 1, id: "updated", image: "bg.png", wallpaperFramingIdentity: identity,
+    schemaVersion: 1, id: "updated", name: longTitle, image: "bg.png", wallpaperFramingIdentity: identity,
     wallpaperFraming: { mode: "cover", zoom: 1.5, x: .25, y: .75 },
   }));
   await applyStudioAction(pause, { kind: "glass-gloss", value: 75 });
@@ -101,6 +104,7 @@ try {
     assert.ok(ready);
     assert.equal(await evaluate(`!!${active}`), false);
     const current = await loadPayload(dir), newSession = { evaluate, send: command };
+    assert.equal(current.theme.name, longTitle);
     const settings = await readStudioPreferences(pause, current.wallpaperIdentity);
     const controls = studioControlValues(settings, current);
     assert.equal(await deliverWallpaper(newSession, current, settings, controls), true);

@@ -1034,7 +1034,7 @@ internal sealed class WallpaperEngineDialog : Form
       if (_rating is not null && !StringComparer.OrdinalIgnoreCase.Equals(_rating,
           string.IsNullOrWhiteSpace(item.Rating) ? "unknown" : item.Rating)) continue;
       if (filter > 0 && item.TypeLabel != _filter.Options[filter]) continue;
-      if (query.Length != 0 && !item.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) &&
+      if (query.Length != 0 && !WallpaperTitle.Matches(item.Title, query) &&
           !item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
       rows.Add(item);
     }

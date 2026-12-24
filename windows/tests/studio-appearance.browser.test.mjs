@@ -2007,6 +2007,17 @@ try {
         <img id="diagram-dark-ink" data-d-component="svg" style="color:#1a1c1f" src="${diagramImage('#1a1c1f')}" alt="Comparator">
         <img id="diagram-light-ink" data-d-component="svg" style="color:#f1f2f3" src="${diagramImage('#f1f2f3')}" alt="Comparator">
         <img id="diagram-unrelated-image" src="${diagramImage('#1a1c1f')}" alt="Ordinary image">
+        <div id="diagram-bare" data-d-component="box" data-d-has-border>
+          <img data-d-component="svg" style="color:var(--color-text-prose)" alt="Circuit">A and B have equal potential.
+        </div>
+        <div id="diagram-pending" data-d-component="box"><img data-d-component="svg" alt="">Loading diagram</div>
+        <div data-d-component="box">
+          <img id="diagram-inherited" data-d-component="svg" alt="Equivalent circuit">
+          <span id="diagram-caption" data-d-text-flow data-d-component="caption">Equivalent circuit</span>
+        </div>
+        <div data-d-component="card" style="background:var(--fixture-card)">
+          <div id="diagram-native" data-d-component="box"><img data-d-component="svg" alt="Quiz">Native card</div>
+        </div>
       </div><div data-dil-response>
         <button id="structured-unrelated-button" class="fixture-quiz-submit" data-d-component="button" data-d-block data-color="primary" data-variant="solid">Other action</button>
       </div></div>
@@ -2073,7 +2084,10 @@ try {
   ].entries()) {
     const wallpaper = await makePayload(`auto-${index}`, "bg.png", Buffer.from(await picture(color), "base64"));
     await evaluate(`document.documentElement.dataset.theme = '${native}';
-      document.getElementById('structured').dataset.theme = '${native}'`);
+      document.getElementById('structured').dataset.theme = '${native}';
+      for (const img of document.querySelectorAll('#structured [data-d-component="box"]:not(#diagram-pending) > img[data-d-component="svg"]')) {
+        img.src = ${JSON.stringify(diagramImage(native === "dark" ? "#f0f1f3" : "#1a1c1f"))};
+      }`);
     await applyToSession(session, wallpaper);
     await evaluate(`(async () => {
       ${active}.setStudioPaletteMode(0);
@@ -2143,10 +2157,21 @@ try {
         return before === read();
       } finally { card.style.cssText = old; }
     })()`), true, "Quota colors must be independent of inline style attributes");
-    const graphicChecks = [["#diagram-dark-ink", "#diagram-dark-ink"], ["#diagram-light-ink", "#diagram-light-ink"]];
+    const graphicChecks = ["#diagram-dark-ink", "#diagram-light-ink", "#diagram-bare img"]
+      .map(selector => [selector, selector]);
     const diagramRatios = await evaluate(`(${contrastOf})(${JSON.stringify(graphicChecks)}, ${palette === "light" ? 0 : 255})`);
     assert.ok(diagramRatios.every(ratio => ratio >= 7), `${palette} native diagram contrast: ${diagramRatios}`);
     assert.equal(await evaluate("getComputedStyle(document.getElementById('diagram-unrelated-image')).backgroundColor"), "rgba(0, 0, 0, 0)");
+    // A bare text node inherits from the box. The SVG still needs its original ink to choose paper.
+    const nativeInk = native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)";
+    assert.deepEqual(await evaluate(`["#diagram-bare img", "#diagram-inherited", "#diagram-native"]
+      .map(s => getComputedStyle(document.querySelector(s)).color)`),
+      [nativeInk, nativeInk, nativeInk], "Keep the diagram ink and native card independent of wallpaper colors");
+    const captions = ["#diagram-bare", "#diagram-caption", "#diagram-pending"].map(selector => [selector, "#assistant"]);
+    for (const backdrop of [0, 255]) {
+      const contrast = await evaluate(`(${contrastOf})(${JSON.stringify(captions)}, ${backdrop})`);
+      assert.ok(contrast.every(value => value >= 4.5), `${palette} diagram captions on ${backdrop}: ${contrast}`);
+    }
     const [radioContrast] = await evaluate(`(${contrastOf})([["#structured-radio", "#assistant"]], ${palette === "light" ? 0 : 255})`);
     assert.ok(radioContrast >= 3, `The radio outline has ${radioContrast} contrast`);
     assert.deepEqual(await evaluate(`(() => {
@@ -2268,6 +2293,8 @@ try {
       "rgba(0, 0, 0, 0)", "Disabling the wallpaper palette removes the table tint");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
       native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('diagram-bare')).color"), nativeInk,
+      "Disabling the wallpaper palette restores the native diagram caption");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('root')).color"),
       native === "dark" ? "rgb(255, 255, 255)" : "rgb(16, 16, 16)");
     const nativeQuizRatios = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks)}, ${native === "dark" ? 255 : 0})`);
@@ -3917,6 +3944,7 @@ try {
   const bigLibrary = Array.from({length: 5000}, (_,index) => ({
     id: "big-" + index, title: "山与海 [ " + index + " ]", type: "scene", canApply: true, cover: false,
   }));
+  bigLibrary[3020].title += "🌌".repeat(160) + " Night train" + " ".repeat(48) + "[4K]";
   await finishStudioWorkspace(session, { current: fixtureScene, items: bigLibrary, lists: [], imported: [], favoritePlaylist: favorites });
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
   // The same editor is mounted inside the docked wallpaper workspace.
@@ -4065,11 +4093,15 @@ try {
     const restored = Math.abs(top-root.querySelector('.studio-grid').scrollTop)<1;
     find.value = '海 [ 227 ]'; find.dispatchEvent(new Event('input'));
     const found = root.querySelector('.studio-tile')?.dataset.id;
+    find.value = 'TRAIN [4K]'; find.dispatchEvent(new Event('input'));
+    const padded = root.querySelector('.studio-tile');
+    const preserved = padded?.dataset.id === "big-3020" &&
+      padded.querySelector('.tile-hit').title.includes("Night train" + " ".repeat(48) + "[4K]");
     find.value = 'no such wallpaper'; find.dispatchEvent(new Event('input'));
     const empty = !root.querySelector('.studio-empty').hidden;
     root.querySelector('.studio-empty button').click();
-    return [visible, restored, found, empty, find.value];
-  })()`), [["big-4999"], true, "big-227", true, ""]);
+    return [visible, restored, found, preserved, empty, find.value];
+  })()`), [["big-4999"], true, "big-227", true, true, ""]);
   assert.deepEqual(await evaluate(`(() => {
     const root = ${settingsRoot}, grid = root.querySelector('.studio-grid');
     const original = Array.from(grid.children);

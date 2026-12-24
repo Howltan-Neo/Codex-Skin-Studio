@@ -1,7 +1,43 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace CodexDreamSkin.Manager;
+
+// Display names are independent of paths, playlist names and package IDs.
+// Match the Workshop scanner and PowerShell on Unicode scalar boundaries.
+internal static class WallpaperTitle
+{
+  internal const int MaxCodePoints = 2048;
+
+  // An older gallery kept only 120 UTF-16 units. This is a hint for matching
+  // the original media identity, never enough on its own to select a source.
+  internal static bool IsLegacyPrefix(string? stored, string title) =>
+    stored is { Length: 120 } && title.Length > 120 && title.StartsWith(stored, StringComparison.Ordinal);
+
+  // Workshop authors sometimes pad a title with many spaces before a suffix.
+  // Ignore the padding for search only, without changing the persisted name.
+  internal static bool Matches(string title, string query)
+  {
+    if (title.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return true;
+    if (!title.Contains("  ") && !query.Contains("  ")) return false;
+    static string Compact(string s) => System.Text.RegularExpressions.Regex.Replace(s, " {2,}", " ");
+    return Compact(title).Contains(Compact(query), StringComparison.CurrentCultureIgnoreCase);
+  }
+
+  internal static string Limit(string title, int max = MaxCodePoints)
+  {
+    if (title.Length <= max) return title;
+    int count = 0, end = 0, last = 0;
+    foreach (var rune in title.EnumerateRunes())
+    {
+      if (++count > max) return title[..last] + "…";
+      last = end;
+      end += rune.Utf16SequenceLength;
+    }
+    return title;
+  }
+}
 
 internal enum WallpaperKind
 {
@@ -168,7 +204,8 @@ internal sealed record DreamSkinStatus(
   internal bool MatchesScenePoster(WallpaperEngineGalleryItem? item) =>
     MayBeScenePoster &&
     item is { Type: "scene", ScenePath: { } scene } && Path.IsPathFullyQualified(scene) &&
-    item.Title == ActiveTheme && FramingIdentity is { Length: 64 } identity &&
+    (item.Title == ActiveTheme || WallpaperTitle.IsLegacyPrefix(ActiveTheme, item.Title)) &&
+    FramingIdentity is { Length: 64 } identity &&
     identity.Equals(WallpaperEngineGalleryItem.MediaIdentity(scene), StringComparison.OrdinalIgnoreCase);
 
   internal WallpaperEngineGalleryItem? MatchPublishedScene(IEnumerable<WallpaperEngineGalleryItem> items) =>

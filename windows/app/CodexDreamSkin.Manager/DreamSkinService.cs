@@ -423,7 +423,7 @@ internal sealed partial class DreamSkinService : IDisposable
         var action = item.ApplyMode == "reference" && !scene ? "UseWallpaperEngine" : "SetWallpaper";
         var args = new List<string> { "-Action", action, "-Path", candidate.Host?.FirstFrame ?? path };
         if (scene) args.AddRange(new[] { "-FramingSourcePath", path });
-        if (action == "SetWallpaper") args.AddRange(new[] { "-Name", item.Title });
+        args.AddRange(new[] { "-Name", item.Title });
         args.Add("-WaitForSceneReady");
         var video = item.ApplyMode is "reference" or "video";
         candidate.Command = _runner.RunScriptAsync(_runtime.ManagerCommandScript, args,
@@ -641,8 +641,7 @@ internal sealed partial class DreamSkinService : IDisposable
       return item.ApplyMode ?? "image";
     if (item.ApplyMode == "reference")
     {
-      if (framing is { } crop) await ApplyWallpaperEngineAsync(path, crop, cancellationToken);
-      else await ApplyWallpaperEngineAsync(path, cancellationToken);
+      await ApplyWallpaperEngineCoreAsync(path, framing, cancellationToken, item.Title);
     }
     else if (item.ApplyMode == "preview" && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
     {
@@ -696,7 +695,7 @@ internal sealed partial class DreamSkinService : IDisposable
     ApplyWallpaperEngineCoreAsync(mediaPath, framing, cancellationToken);
 
   private async Task<SavedTheme> ApplyWallpaperEngineCoreAsync(
-    string mediaPath, WallpaperFraming? framing, CancellationToken cancellationToken)
+    string mediaPath, WallpaperFraming? framing, CancellationToken cancellationToken, string? displayName = null)
   {
     if (string.IsNullOrWhiteSpace(mediaPath))
     {
@@ -714,8 +713,9 @@ internal sealed partial class DreamSkinService : IDisposable
       }
       else
       {
-        result = await ApplyNonSceneCommandAsync(
-          WithFraming(new[] { "-Action", "UseWallpaperEngine", "-Path", mediaPath }, framing), operation, cancellationToken);
+        var arguments = new List<string> { "-Action", "UseWallpaperEngine", "-Path", mediaPath };
+        if (!string.IsNullOrWhiteSpace(displayName)) arguments.AddRange(new[] { "-Name", displayName });
+        result = await ApplyNonSceneCommandAsync(WithFraming(arguments, framing), operation, cancellationToken);
       }
       var theme = ParseThemeResult(result.StandardOutput);
       await EnsureWatcherAsync(cancellationToken);
@@ -1376,7 +1376,7 @@ internal sealed partial class DreamSkinService : IDisposable
         framing = WallpaperFraming.Read(theme.RootElement);
         if (theme.RootElement.TryGetProperty("name", out var nameElement))
         {
-          activeTheme = nameElement.GetString();
+          if (nameElement.GetString() is { } name) activeTheme = WallpaperTitle.Limit(name);
         }
         if (theme.RootElement.TryGetProperty("id", out var idElement) &&
             idElement.ValueKind == JsonValueKind.String)

@@ -331,7 +331,8 @@ internal sealed class WallpaperRotation : IDisposable
 
   internal WallpaperEngineGalleryItem? ResolveActive(DreamSkinStatus status, IEnumerable<WallpaperEngineGalleryItem> items)
   {
-    var matching = items.Where(item => item.Title == status.ActiveTheme).ToArray();
+    var matching = items.Where(item => item.Title == status.ActiveTheme ||
+      WallpaperTitle.IsLegacyPrefix(status.ActiveTheme, item.Title)).ToArray();
     if (status.FramingIdentity is { Length: 64 } identity)
     {
       foreach (var item in matching)
@@ -344,6 +345,8 @@ internal sealed class WallpaperRotation : IDisposable
         }
       }
     }
+    // Without a confirmed media identity, never resolve by a legacy prefix.
+    if (status.ActiveTheme is { Length: 120 }) matching = matching.Where(item => item.Title == status.ActiveTheme).ToArray();
     if (matching.SingleOrDefault(item => item.Id == _current) is { } current)
       return current with { ApplyMode = _currentMode ?? current.ApplyMode };
     return matching.Length == 1 ? matching[0] : null;
