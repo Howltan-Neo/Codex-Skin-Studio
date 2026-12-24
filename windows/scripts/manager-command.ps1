@@ -166,9 +166,7 @@ switch ($Action) {
     if (-not $Path) { throw "$Action requires -Path." }
     $fullPath = [System.IO.Path]::GetFullPath($Path)
     $framingPath = if ($FramingSourcePath) { $FramingSourcePath } else { $fullPath }
-    $displayName = if (Test-DreamSkinWallpaperEngineDisplayName -Value $Name) {
-      $Name.Trim()
-    } else { [System.IO.Path]::GetFileNameWithoutExtension($fullPath) }
+    $displayName = ConvertTo-DreamSkinWallpaperTitle -Value $Name
     if ($Action -ceq 'UseScenePreview') {
       $reference = Get-DreamSkinSceneProjectFromPath -ScenePath $fullPath
       $projectDirectory = Split-Path -Parent $reference.MediaPath
@@ -180,7 +178,10 @@ switch ($Action) {
         }
       } | Select-Object -First 1
       if (-not $fullPath) { throw '此场景没有可用于 Codex 的预览图，当前外观保持不变。' }
-      $displayName = "$($reference.WorkshopId) · 场景预览"
+      if (-not $displayName) { $displayName = $reference.Name }
+    } elseif (-not $displayName) {
+      $displayName = ConvertTo-DreamSkinWallpaperTitle -Value ([System.IO.Path]::GetFileNameWithoutExtension($fullPath))
+      if (-not $displayName) { $displayName = 'Wallpaper' }
     }
     $result = Set-DreamSkinActiveTheme -ImagePath $fullPath -Theme $null -InheritActiveTheme -SynchronizeCommit `
       -Name $displayName -StateRoot $StateRoot `

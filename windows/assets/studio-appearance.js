@@ -3150,7 +3150,7 @@
         // The manager exposes up to 5,000 projects. A closed library needs
         // neither the search index nor its individual card controls.
         if (gallery.hidden && (snapshot.items?.length ?? 0) > 24) return;
-        const filter = search.value.trim().toLocaleLowerCase();
+        const filter = search.value.trim().replace(/ {2,}/g, " ").toLocaleLowerCase();
         const typeFilter = type.value, ratingFilter = rating.value;
         const members = !editing && !favoritesOnly && selectedMembers() ? new Set(selectedMembers()) : null;
         const previousId = matched[selectedIndex]?.id;
@@ -3158,7 +3158,7 @@
           if ((typeFilter && item.type !== typeFilter) || (ratingFilter && (item.rating || "unknown") !== ratingFilter) ||
               (favoritesOnly ? !marked.has(item.id) : members && !members.has(item.id))) return false;
           if (!filter) return true;
-          if (!searchText.has(item)) searchText.set(item, item.title.toLocaleLowerCase());
+          if (!searchText.has(item)) searchText.set(item, item.title.replace(/ {2,}/g, " ").toLocaleLowerCase());
           return searchText.get(item).includes(filter);
         });
         const located = locatedId && (!members || members.has(locatedId)) && (!favoritesOnly || marked.has(locatedId)) && !editing && locatedId === snapshot.current?.id
@@ -3393,7 +3393,8 @@
           updateTileState(tiles.get(applyingId));
         }
         try {
-          const result = await send(kind, fields);
+          // The long title is only needed for local progress feedback.
+          const result = await send(kind, kind === "apply" ? { id: fields.id } : fields);
           if (closed) return false;
           if (kind === "status" && statusFailed) {
             workspaceError = "";

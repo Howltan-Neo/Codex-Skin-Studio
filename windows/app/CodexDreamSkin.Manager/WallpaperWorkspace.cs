@@ -130,7 +130,9 @@ internal sealed class WallpaperWorkspace : IDisposable
       }, null);
       // The dispatcher can complete after a cancelled pipe, so its JSON input
       // must outlive the scheduled operation.
-      reply = JsonSerializer.SerializeToUtf8Bytes(new { success = true, data = await ready.Task.ConfigureAwait(false) }, Json);
+      var data = await ready.Task.ConfigureAwait(false);
+      reply = data is WorkspaceLibraryReply library ? library.Serialize(Json) :
+        JsonSerializer.SerializeToUtf8Bytes(new { success = true, data }, Json);
     }
     catch (Exception error) when (error is not OperationCanceledException)
     {
@@ -148,7 +150,7 @@ internal sealed class WallpaperWorkspace : IDisposable
       };
       reply = JsonSerializer.SerializeToUtf8Bytes(new { success = false, error = message }, Json);
     }
-    if (reply.Length > 1_500_000) return;
+    if (reply.Length > WorkspaceLibraryReply.MaxBytes) return;
     BinaryPrimitives.WriteInt32LittleEndian(prefix, reply.Length);
     await pipe.WriteAsync(prefix, token).ConfigureAwait(false);
     await pipe.WriteAsync(reply, token).ConfigureAwait(false);
@@ -348,7 +350,9 @@ internal sealed class WallpaperWorkspace : IDisposable
       or JsonException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException
       or System.ComponentModel.Win32Exception) { /* Keep the rest of the workspace usable. */ }
     var mode = active?.ApplyMode;
-    return new
+    var labels = rows?.Select(item => item.Title).ToArray();
+    var added = rows?.Select(item => _rotation.TryGetAddedAt(item.Id)).ToArray();
+    var snapshot = new
     {
       current = new
       {
@@ -382,20 +386,23 @@ internal sealed class WallpaperWorkspace : IDisposable
       nameRanks,
       typeRanks,
       canRotateStandard = _rotation.CanRotateStandard,
-      items = rows?.Select(item => new
+      // Enumerate the response-local labels during serialization so a large
+      // list can be encoded again without repeating the requested operation.
+      items = rows?.Select((item, i) => new
       {
         item.Id,
-        item.Title,
+        title = labels![i],
         item.Type,
         item.Source,
         item.Rating,
-        addedAt = _rotation.TryGetAddedAt(item.Id),
+        addedAt = added![i],
         item.CanApply,
         cover = item.PreviewPath is not null || item.ScenePath is not null || item.PosterPath is not null,
         live = item.ScenePath is not null,
         item.ApplyMode
       }),
     };
+    return labels is null ? snapshot : new WorkspaceLibraryReply(snapshot, labels);
   }
 
   private async Task<object> LoadCoversAsync(JsonElement request, CancellationToken token)

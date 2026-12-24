@@ -3,6 +3,7 @@
 }
 
 $script:DreamSkinMaxImageBytes = 16 * 1024 * 1024
+$script:DreamSkinWallpaperTitleLimit = 2048
 $script:DreamSkinValidatedImageKey = $null
 $script:DreamSkinMaxVideoBytes = 128 * 1024 * 1024
 $script:DreamSkinMaxWorkshopVideoBytes = 256 * 1024 * 1024
@@ -882,6 +883,8 @@ function Read-DreamSkinWallpaperEngineProject {
       throw 'Wallpaper Engine project file must be MP4 or WebM.'
     }
   }
+  $title = if ($project.title -is [string]) { ConvertTo-DreamSkinWallpaperTitle -Value $project.title }
+  if (-not $title) { $title = $workshopId }
   return [pscustomobject]@{
     WorkshopRoot = [System.IO.Path]::GetFullPath($workshopRoot)
     WorkshopDirectory = $directory
@@ -889,7 +892,7 @@ function Read-DreamSkinWallpaperEngineProject {
     RelativePath = $mediaPath.Substring($directory.TrimEnd('\').Length).TrimStart('\')
     MediaPath = $mediaPath
     MediaType = $mediaType
-    Name = if ($project.title) { "$($project.title)" } else { $workshopId }
+    Name = $title
   }
 }
 
@@ -924,12 +927,24 @@ function Get-DreamSkinWallpaperEngineReferenceFromMediaPath {
   throw 'Wallpaper Engine media must be inside steamapps\workshop\content\431960\<WorkshopID>.'
 }
 
-function Test-DreamSkinWallpaperEngineDisplayName {
+function ConvertTo-DreamSkinWallpaperTitle {
   param([AllowNull()][string]$Value)
-  if (-not $Value) { return $false }
+  if (-not $Value) { return $null }
   $trimmed = $Value.Trim()
-  return $trimmed.Length -gt 0 -and $trimmed.Length -le 120 -and
-    $trimmed -notmatch '[\u0000-\u001f\ufffd]' -and $trimmed -notmatch '锟'
+  if (-not $trimmed -or $trimmed -match '[\u0000-\u001f\u007f-\u009f\ufffd]' -or $trimmed -match '锟') {
+    return $null
+  }
+  if ($trimmed.Length -le $script:DreamSkinWallpaperTitleLimit) { return $trimmed }
+  # Workshop titles are display data. Shorten only the display copy, never
+  # the media path or ID. Reserve one whole scalar for the ellipsis.
+  $index = 0
+  for ($count = 0; $index -lt $trimmed.Length; $count++) {
+    if ($count -eq $script:DreamSkinWallpaperTitleLimit) { return $trimmed.Substring(0, $last) + [char]0x2026 }
+    $last = $index
+    if ([char]::IsSurrogatePair($trimmed, $index)) { $index++ }
+    $index++
+  }
+  return $trimmed
 }
 
 function Get-DreamSkinWallpaperEngineDisplayName {
@@ -937,18 +952,17 @@ function Get-DreamSkinWallpaperEngineDisplayName {
     [Parameter(Mandatory = $true)][object]$Reference,
     [AllowNull()][object]$Project
   )
-  $fileName = [System.IO.Path]::GetFileNameWithoutExtension($Reference.MediaPath)
-  $title = if ($Project -and $Project.title) { "$($Project.title)" } else { $null }
-  if (-not (Test-DreamSkinWallpaperEngineDisplayName -Value $title)) { $title = $null }
-  if (-not (Test-DreamSkinWallpaperEngineDisplayName -Value $fileName)) {
+  $fileName = ConvertTo-DreamSkinWallpaperTitle -Value ([System.IO.Path]::GetFileNameWithoutExtension($Reference.MediaPath))
+  $title = if ($Project -and $Project.title -is [string]) { ConvertTo-DreamSkinWallpaperTitle -Value $Project.title }
+  if (-not $fileName) {
     $fileName = "Wallpaper Engine $($Reference.WorkshopId)"
   }
   if ($title -and $Project -and $Project.file -and
-      "$($Project.file)" -ceq $Reference.RelativePath) {
-    return $title.Trim()
+      "$($Project.file)".Replace('/', '\') -ieq $Reference.RelativePath) {
+    return $title
   }
-  if ($title) { return ($title.Trim() + ' · ' + $fileName.Trim()) }
-  return $fileName.Trim()
+  if ($title) { return ConvertTo-DreamSkinWallpaperTitle -Value ($title + ' · ' + $fileName) }
+  return $fileName
 }
 
 function Get-DreamSkinSteamLibraryPaths {
@@ -1011,16 +1025,9 @@ function Get-DreamSkinWallpaperEngineProjects {
         # loop videos, which would appear as duplicate entries and cannot retain
         # their original effects when directly referenced by Codex.
         $reference = Read-DreamSkinWallpaperEngineProject -ProjectDirectory $directory.FullName
-        $name = "$($reference.Name)"
-        if (-not (Test-DreamSkinWallpaperEngineDisplayName -Value $name)) {
-          $name = [System.IO.Path]::GetFileNameWithoutExtension($reference.MediaPath)
-        }
-        if (-not (Test-DreamSkinWallpaperEngineDisplayName -Value $name)) {
-          $name = "Wallpaper Engine $($reference.WorkshopId)"
-        }
         $projects += [pscustomobject]@{
           WorkshopId = $reference.WorkshopId
-          Name = $name.Trim()
+          Name = $reference.Name
           WorkshopRoot = $reference.WorkshopRoot
           ProjectDirectory = $reference.WorkshopDirectory
           RelativePath = $reference.RelativePath
@@ -1442,6 +1449,7 @@ function Set-DreamSkinActiveWallpaperEngineTheme {
     [AllowNull()][object]$WallpaperFraming,
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio')
   )
+  $Name = ConvertTo-DreamSkinWallpaperTitle -Value $Name
   if ($MediaPath) {
     $reference = Get-DreamSkinWallpaperEngineReferenceFromMediaPath -MediaPath $MediaPath
     $project = $null
@@ -1650,6 +1658,7 @@ function Set-DreamSkinActiveSceneStreamTheme {
     $theme = $LoadedTheme.Theme | ConvertTo-Json -Depth 8 | ConvertFrom-Json
     $opacity = Get-DreamSkinThemeMediaOpacity -Theme $theme
   } else {
+    $Name = ConvertTo-DreamSkinWallpaperTitle -Value $Name
     if (-not $Name) { $Name = $reference.Name }
     $theme = [pscustomobject]@{
       schemaVersion = 1
@@ -1936,8 +1945,11 @@ function Save-DreamSkinCurrentTheme {
     [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexSkinStudio')
   )
   $trimmed = $Name.Trim()
-  if (-not $trimmed -or $trimmed.Length -gt 80 -or $trimmed -match '[\u0000-\u001f]') {
-    throw 'Theme name must be between 1 and 80 visible characters.'
+  $count = if ($trimmed -and $trimmed.Length -le (2 * $script:DreamSkinWallpaperTitleLimit)) {
+    Get-DreamSkinUnicodeScalarCount -Value $trimmed
+  } else { -1 }
+  if ($count -lt 1 -or $count -gt $script:DreamSkinWallpaperTitleLimit -or $trimmed -match '[\u0000-\u001f\u007f-\u009f]') {
+    throw "Theme name must be between 1 and $script:DreamSkinWallpaperTitleLimit visible characters."
   }
   $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $paths.Root -Root $paths.Root

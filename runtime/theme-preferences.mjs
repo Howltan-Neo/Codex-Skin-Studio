@@ -2,6 +2,29 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+// Display metadata is independent of package IDs, media paths and playlist
+// names. Count Unicode scalars, as the Windows manager does, not UTF-16 units.
+export const WALLPAPER_TITLE_LIMIT = 2048;
+
+export function catalogWallpaperTitle(value) {
+  const title = typeof value === "string"
+    ? value.toWellFormed().replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").trim() : "";
+  return limitWallpaperTitle(title || "Wallpaper Engine");
+}
+
+export function limitWallpaperTitle(title) {
+  if (title.length <= WALLPAPER_TITLE_LIMIT) return title;
+  // Bound work on untrusted Workshop metadata. Keep the original project and
+  // lookup ID intact, even if only a prefix of its title can be displayed.
+  let count = 0, end = 0, last = 0;
+  for (const point of title) {
+    if (++count > WALLPAPER_TITLE_LIMIT) return title.slice(0, last) + "…";
+    last = end;
+    end += point.length;
+  }
+  return title;
+}
+
 // A wallpaper-only attachment never enables the full skin. Filter the trusted
 // stylesheet before hashing or copying it into each renderer, and before any
 // validated community CSS is appended. A different UI mode gets a new payload.

@@ -19,7 +19,7 @@ jobs:
       - run: node tools/build-theme-manager.mjs
       - run: ./windows/app/build-manager.ps1
       - run: ./windows/tests/installer-static.tests.ps1
-      - run: node --test windows/studio-catalog/catalog.test.mjs
+      - run: node --test windows/studio-catalog/catalog.test.mjs windows/tests/wallpaper-titles.test.mjs
       - run: node windows/tests/studio-appearance.browser.test.mjs
       - run: node windows/tests/studio-wallpaper-delivery.browser.test.mjs
       - run: node windows/tests/thread-switch.browser.test.mjs

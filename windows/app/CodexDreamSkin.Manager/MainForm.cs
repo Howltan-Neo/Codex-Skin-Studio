@@ -1449,7 +1449,7 @@ internal sealed partial class MainForm : Form
         var imported = WallpaperEngineReferenceCatalog.ResolveAndPrune(imports, query, out var changed);
         IEnumerable<WallpaperRotation.LocalRow> selection = local;
         if (query.Length > 0)
-          selection = selection.Where(row => row.File.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+          selection = selection.Where(row => WallpaperTitle.Matches(row.File.Name, query) ||
             row.File.Path.Contains(query, StringComparison.CurrentCultureIgnoreCase));
         if (imported.Count > 0)
           selection = selection.Concat(imported.Select(file => new WallpaperRotation.LocalRow(file,

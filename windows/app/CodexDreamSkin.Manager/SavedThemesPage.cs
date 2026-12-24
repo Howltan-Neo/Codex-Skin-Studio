@@ -123,7 +123,9 @@ internal sealed class SavedThemesPage : UserControl
     savePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     savePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
     _nameBox.Hint = "为当前主题命名";
-    _nameBox.MaxLength = 80;
+    // WinForms counts UTF-16 units. Allow two per scalar and leave room
+    // to report an overlong paste rather than saving a clipped name.
+    _nameBox.MaxLength = WallpaperTitle.MaxCodePoints * 2 + 1;
     _nameBox.AccessibleName = "当前主题名称";
     _nameBox.TextChanged += (_, _) => UpdateSave();
     _nameBox.KeyDown += (_, e) =>
@@ -180,6 +182,12 @@ internal sealed class SavedThemesPage : UserControl
   internal async Task RefreshThemesAsync(bool save = false, bool reuse = false)
   {
     if (_busy) return;
+    var name = _nameBox.Text.Trim();
+    if (save && WallpaperTitle.Limit(name) != name)
+    {
+      Failed?.Invoke($"主题名称最多 {WallpaperTitle.MaxCodePoints} 个字符，请缩短后再保存。");
+      return;
+    }
     _refreshPending = false;
     if (reuse && _loaded && _themes.Selected is { } previous)
       ThemeSelected?.Invoke(previous, false);
@@ -193,7 +201,7 @@ internal sealed class SavedThemesPage : UserControl
       if (!save && _themes.ItemCount == 0) _themes.SetEmpty("正在读取主题…");
       if (save)
       {
-        var saved = await _service.SaveCurrentThemeAsync(_nameBox.Text.Trim(), _token);
+        var saved = await _service.SaveCurrentThemeAsync(name, _token);
         if (IsDisposed) return;
         id = saved.Id;
         _nameBox.Clear();

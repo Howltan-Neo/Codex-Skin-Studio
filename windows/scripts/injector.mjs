@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { builtInThemeCss, normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
+import { builtInThemeCss, limitWallpaperTitle, normalizeWallpaperFraming, readThemeTransparency, themePreferencesPath } from "../assets/theme-preferences.mjs";
 import { constants as fsConstants, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.4.2";
+const SKIN_VERSION = "2.4.3";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -95,6 +95,7 @@ function startCompatProfileFetch() {
   }).catch(() => false);
 }
 const MAX_ART_BYTES = 16 * 1024 * 1024;
+const MAX_THEME_METADATA_BYTES = 1024 * 1024; // Read-DreamSkinThemeMetadata
 const MAX_SAFE_CSS_BYTES = 256 * 1024;
 const MAX_VIDEO_BYTES = 128 * 1024 * 1024;
 const MAX_WORKSHOP_VIDEO_BYTES = 256 * 1024 * 1024;
@@ -739,7 +740,9 @@ async function loadSafeCss(themeRoot) {
 export async function loadTheme(themeDir, preferenceOptions = {}) {
   const realThemeDir = await fs.realpath(themeDir);
   const themePath = path.join(realThemeDir, "theme.json");
+  if ((await fs.stat(themePath)).size > MAX_THEME_METADATA_BYTES) throw new Error("Theme metadata exceeds 1 MiB");
   const themeText = await fs.readFile(themePath, "utf8");
+  if (Buffer.byteLength(themeText) > MAX_THEME_METADATA_BYTES) throw new Error("Theme metadata exceeds 1 MiB");
   const raw = JSON.parse(themeText);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Theme root must be an object");
@@ -879,7 +882,9 @@ export async function loadTheme(themeDir, preferenceOptions = {}) {
   const theme = {
     schemaVersion: 1,
     id: normalizeThemeText(raw.id, "custom", 80, "id", themePath),
-    name: normalizeThemeText(raw.name, "Codex Dream Skin", 80, "name", themePath),
+    // Old installations could already have saved a longer Workshop title.
+    // Validate the entire string before shortening only its display value.
+    name: limitWallpaperTitle(normalizeThemeText(raw.name, "Codex Dream Skin", MAX_THEME_METADATA_BYTES, "name", themePath)),
     brandSubtitle: normalizeThemeText(raw.brandSubtitle, "CODEX DREAM SKIN", 120, "brandSubtitle", themePath),
     tagline: normalizeThemeText(raw.tagline, "Make something wonderful.", 120, "tagline", themePath),
     projectPrefix: normalizeThemeText(raw.projectPrefix, "选择项目 · ", 120, "projectPrefix", themePath),
