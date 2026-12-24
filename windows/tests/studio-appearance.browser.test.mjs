@@ -2078,6 +2078,37 @@ try {
   const { root: { nodeId: quizRoot } } = await command("DOM.getDocument");
   const { nodeId: quizButton } = await command("DOM.querySelector", { nodeId: quizRoot, selector: "#structured-submit" });
   const quizFill = `getComputedStyle(document.getElementById('structured-submit'), '::before').backgroundColor`;
+  const pageFixture = `
+    <aside id="page-pane" data-app-shell-focus-area="right-panel" style="position:fixed;right:0;top:64px;width:340px">
+      <div data-page-document-canvas="true" id="page-canvas" style="position:relative;overflow:hidden">
+        <div data-page-document-scroll="true" style="height:154px;overflow:auto">
+          <textarea readonly style="background:transparent;color:inherit">Document title</textarea>
+          <div data-page-document-selection="true">
+            <div class="ProseMirror" contenteditable="true">
+              <p>Introduction</p><table><tr><th>Section</th><td>Notes</td></tr></table>
+              <pre style="height:260px">Example</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="page-sibling" class="ProseMirror" contenteditable="true">Other tab</div>
+    </aside>`;
+  await evaluate(`document.getElementById('root').insertAdjacentHTML('beforeend', ${JSON.stringify(pageFixture)})`);
+  const pageChecks = ["textarea", "p", "th", "td", "pre"].map(tag => ["#page-canvas " + tag, "#page-canvas"]);
+  // The current desktop shell mounts the hover drawer beside the workspace,
+  // without the old rail's .app-shell-left-panel or data-slate-sidebar-content.
+  const drawerFixture = `
+    <div data-pip-obstacle="app-shell-floating-left-panel" id="floating-drawer" style="position:fixed;left:0;top:40px;width:264px">
+      <aside class="bg-surface" data-app-shell-floating-left-panel="true">
+        <div data-sidebar-navigation-root="true" data-sidebar-flat="true">
+          <div class="nav-label" data-app-action-sidebar-project-row>Project</div>
+          <div class="nav-label" data-app-action-sidebar-thread-row><span data-thread-title>Conversation</span></div>
+        </div>
+      </aside>
+    </div>`;
+  const drawerChecks = ["[data-app-action-sidebar-project-row]", "[data-thread-title]"]
+    .map(target => ["#floating-drawer " + target, "#floating-drawer aside"]);
+  await evaluate(`document.getElementById("root").insertAdjacentHTML("beforeend", ${JSON.stringify(drawerFixture)})`);
   for (const [index, [native, palette, color]] of [
     ["dark", "light", "#fdfdfd"], ["light", "dark", "#090909"],
     ["dark", "light", "#a2eec2"], ["light", "dark", "#9c2820"],
@@ -2096,6 +2127,12 @@ try {
     })()`);
     assert.equal(await evaluate("document.documentElement.dataset.dreamWallpaperPalette"), palette);
     assert.equal(await evaluate("document.documentElement.dataset.theme"), native);
+    for (const backdrop of [0, 255]) {
+      const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(pageChecks)}, ${backdrop})`);
+      assert.ok(ratios.every(r => r >= 4.5), `${palette} document glass on ${backdrop}: ${ratios}`);
+      const drawer = await evaluate(`(${contrastOf})(${JSON.stringify(drawerChecks)}, ${backdrop})`);
+      assert.ok(drawer.every(r => r >= 4.5), `${palette} floating sidebar on ${backdrop}: ${drawer}`);
+    }
     const output = await evaluate(`(() => {
       const node = id => document.getElementById("output-" + id);
       const style = id => getComputedStyle(node(id));
@@ -2289,6 +2326,8 @@ try {
     assert.ok(featureRatios.every((ratio) => ratio >= 4.5), `${palette} feature page contrast: ${featureRatios}`);
     await evaluate(`${active}.setStudioPaletteMode(1)`);
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-palette')"), false);
+    assert.notEqual(await evaluate("getComputedStyle(document.getElementById('page-canvas')).backgroundColor"),
+      "rgba(0, 0, 0, 0)", "Following the native text palette must keep the wallpaper backing");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('native-table-scroll')).backgroundColor"),
       "rgba(0, 0, 0, 0)", "Disabling the wallpaper palette removes the table tint");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
@@ -2300,7 +2339,49 @@ try {
     const nativeQuizRatios = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks)}, ${native === "dark" ? 255 : 0})`);
     assert.ok(nativeQuizRatios.every(ratio => ratio >= 4.5), `Native ${native} quiz contrast: ${nativeQuizRatios}`);
   }
-  await evaluate(`document.getElementById("output-frame").remove();
+  const documentPaint = await evaluate(`(() => {
+    const pane = document.getElementById("page-pane"), canvas = document.getElementById("page-canvas");
+    const scroll = canvas.firstElementChild, style = getComputedStyle(canvas);
+    const glass = { enabled: true, sidebar: false, titlebar: false, blur: 12, gloss: 80 };
+    ${active}.setStudioGlass(glass);
+    const blurred = style.backdropFilter.includes("blur(12px)");
+    const aligned = [280, 470].every(width => {
+      pane.style.width = width + "px";
+      const before = canvas.getBoundingClientRect();
+      scroll.scrollTop = width / 4;
+      const after = canvas.getBoundingClientRect();
+      return after.width === pane.getBoundingClientRect().width && after.top === before.top &&
+        after.height === scroll.getBoundingClientRect().height && scroll.scrollTop > 0;
+    });
+    const layers = [...pane.querySelectorAll("*")].filter(el => getComputedStyle(el).backdropFilter !== "none");
+    ${active}.setStudioGlass({ ...glass, enabled: false });
+    const off = style.backdropFilter === "none" && style.backgroundColor !== "rgba(0, 0, 0, 0)";
+    ${active}.setStudioGlass({ ...glass, sidebar: true, titlebar: true });
+    return { blurred, aligned, single: layers.length === 1 && layers[0] === canvas, off };
+  })()`);
+  assert.deepEqual(documentPaint, { blurred: true, aligned: true, single: true, off: true });
+  const drawerPaint = await evaluate(`(() => {
+    const pane = document.querySelector("#floating-drawer aside"), style = getComputedStyle(pane);
+    const ctx = document.createElement("canvas").getContext("2d");
+    const read = () => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [ctx.getImageData(0, 0, 1, 1).data[3] >= 234, style.backdropFilter, getComputedStyle(pane.firstElementChild).backdropFilter];
+    };
+    const base = { enabled: true, sidebar: true, titlebar: true, blur: 12, gloss: 80 };
+    const paints = [{}, { regions: { sidebar: { blur: 7, transparency: 90 } } }, { sidebar: false }, { enabled: false }]
+      .map(change => ${active}.setStudioGlass({ ...base, ...change }) && read());
+    ${active}.setStudioGlass(base);
+    return paints;
+  })()`);
+  assert.deepEqual(drawerPaint, [
+    [true, "blur(18px) saturate(1.12)", "none"], [true, "blur(7px) saturate(1.12)", "none"],
+    [true, "none", "none"], [true, "none", "none"],
+  ]);
+  await evaluate("document.getElementById('floating-drawer').remove()");
+  await evaluate(`document.getElementById("page-pane").remove();
+    document.getElementById("output-frame").remove();
     document.getElementById("structured-fixture").remove();
     document.getElementById("messaging-fixture").remove();
     document.getElementById("process-fixture").remove();
@@ -2608,6 +2689,14 @@ try {
   await evaluate("document.getElementById('feature-fixture').setAttribute('data-app-shell-workspace-layout', 'split')");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('feature-fixture'), '::before').content"), "none");
   await evaluate("document.getElementById('feature-fixture').remove();document.querySelector('[data-sidebar-destination=\\'builtin:automations\\']').remove()");
+  const blank = await makePayload("cleared", "blank.png", await readFile(new URL("../assets/blank.png", import.meta.url)));
+  await evaluate(`document.getElementById("root").insertAdjacentHTML("beforeend", ${JSON.stringify(pageFixture)})`);
+  await applyToSession(session, blank);
+  assert.deepEqual(await evaluate(`(() => {
+    const page = getComputedStyle(document.getElementById("page-canvas"));
+    return [page.backgroundColor, page.backdropFilter];
+  })()`), ["rgba(0, 0, 0, 0)", "none"], "Clearing wallpaper restores the document without a tinted layer");
+  await evaluate("document.getElementById('page-pane').remove()");
   const themed = await makePayload("full-appearance", "bg.png", Buffer.from(await picture("#56c452"), "base64"),
     { opacity: 0.5 }, { ui: "full", colors: { panelAlt: "#10272ccd" } });
   await applyToSession(session, themed);

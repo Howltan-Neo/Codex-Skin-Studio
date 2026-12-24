@@ -34,7 +34,8 @@ internal static class ReleaseNotesParser
       if (line.StartsWith("## ")) { pendingHeading = line.TrimStart('#', ' '); continue; }
       else if (line.StartsWith("- ")) line = "•  " + line[2..];
       if (string.IsNullOrWhiteSpace(line) || line == "•  ") continue;
-      if (!line.StartsWith('•') && intro == null) intro = line;
+      // Upgrade instructions after a list or heading are not a release summary.
+      if (blocks.Count == 0 && pendingHeading == null && !line.StartsWith('•')) intro = line;
       if (pendingHeading != null)
       {
         headings.Add(blocks.Count);
