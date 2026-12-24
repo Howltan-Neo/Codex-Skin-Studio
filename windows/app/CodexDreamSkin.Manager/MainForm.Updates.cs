@@ -69,20 +69,20 @@ internal sealed partial class MainForm
     _releaseTimer.Start();
   }
 
-  private Task<StudioRelease?> CheckStudioAsync(bool force = false)
+  private Task<StudioRelease?> CheckStudioAsync(bool force = false, bool useMirror = false)
   {
     if (_releaseCheck is { IsCompleted: false }) return _releaseCheck;
     if (!force && _releaseCheckedAt is long last && Environment.TickCount64 - last < 300_000)
       return Task.FromResult(_availableRelease);
-    return _releaseCheck = RefreshReleaseAsync();
+    return _releaseCheck = RefreshReleaseAsync(useMirror);
   }
 
-  private async Task<StudioRelease?> RefreshReleaseAsync()
+  private async Task<StudioRelease?> RefreshReleaseAsync(bool useMirror)
   {
     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
     timeout.CancelAfter(TimeSpan.FromSeconds(45));
     var token = timeout.Token;
-    var latest = await Task.Run(() => _releaseClient.Value.CheckAsync(StudioUpdateInstaller.Current, token), token);
+    var latest = await Task.Run(() => _releaseClient.Value.CheckAsync(StudioUpdateInstaller.Current, token, useMirror), token);
     if (!_disposed)
     {
       _releaseCheckedAt = Environment.TickCount64;
@@ -97,11 +97,11 @@ internal sealed partial class MainForm
     if (_installingRelease || _disposed) return;
     if (_releaseWindow != null) { _releaseWindow.Activate(); return; }
     var initial = true;
-    Task<StudioRelease?> CheckForDialog()
+    Task<StudioRelease?> CheckForDialog(bool useMirror)
     {
       var force = !initial;
       initial = false;
-      return CheckStudioAsync(force);
+      return CheckStudioAsync(force, useMirror);
     }
     using var dialog = new StudioUpdateDialog(_releaseClient.Value, CheckForDialog, _availableRelease,
       () => !_editingCrop && !_busy && !_disposed, _lifetime.Token);

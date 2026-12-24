@@ -1,10 +1,10 @@
 <h1 align="center">Codex Skin Studio · 高清图册</h1>
 
-<p align="center"><a href="../../README.md">项目首页</a> · <a href="README.en.md">English</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.1/CodexSkinStudio-Setup-v2.4.1.exe">⬇ Windows 版 EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.1/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><a href="../../README.md">项目首页</a> · <a href="README.en.md">English</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.2/CodexSkinStudio-Setup-v2.4.2.exe">⬇ Windows 版 EXE</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.2/SHA256SUMS.txt">SHA-256</a></p>
 
 跟着「日落山谷4K」看一张 Wallpaper Engine 壁纸如何适配 Codex 窗口。[在本机图库选中它](#library) → [查看完整场景、重新取景并对照实机效果](#frame) → [用已有播单轮播](#order)。
 
-图册展示 Windows 版，组件示意图使用示例数据。安装与使用请看 [Windows 指南](../install-windows.md)。[2.4.1 更新日志](../releases/v2.4.1.md)
+图册展示 Windows 版，组件示意图使用示例数据。安装与使用请看 [Windows 指南](../install-windows.md)。[2.4.2 更新日志](../releases/v2.4.2.md)
 
 <p align="center"><a href="#fade-240">顶部渐变</a> · <a href="#composer-235">加号菜单</a> · <a href="#workspace-230">实时场景</a> · <a href="#looks">单张壁纸设置</a> · <a href="#tables">回复表格</a> · <a href="#windows">窗口效果</a> · <a href="#library">图库</a> · <a href="#frame">取景</a> · <a href="#order">播单</a> · <a href="#workspace">壁纸工作区</a> · <a href="#regions">分区玻璃</a> · <a href="#appearance">外观菜单</a> · <a href="#restart">启动与恢复</a></p>
 
@@ -255,4 +255,4 @@
 
 **截图说明**　蓝海截图来自使用 Windows 版 Studio 2.3.4 的 Codex 空白新聊天窗口。两张壁纸的参数对照和 Studio 外观全窗图来自 Windows 2.0.3 管理器的独立演示播单。分区玻璃、个性化设置特写及示例表格由 2.0.3 组件在隔离的 Chromium 窗口中以两倍像素渲染，使用示例数据。月夜、山谷和内置主题的全窗图来自 2.0.2 的真实空白新聊天窗口。壁纸版权归各自作者，安装包仅附带内置主题。
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.1">下载 Windows 2.4.1</a> · <a href="../install-windows.md">查看使用限制</a> · <a href="../../README.md">回到项目首页</a></p>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.2">下载 Windows 2.4.2</a> · <a href="../install-windows.md">查看使用限制</a> · <a href="../../README.md">回到项目首页</a></p>

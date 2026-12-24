@@ -2,6 +2,7 @@ using System.Diagnostics;
 using CodexDreamSkin.Manager;
 
 await ReleaseClientTests.RunAsync();
+await ReleaseTransferTests.RunAsync();
 await WallpaperCatalogCacheTests.RunAsync();
 await InventoryLoadCoordinatorTests.RunAsync();
 await WallpaperAppearanceTests.RunAsync();

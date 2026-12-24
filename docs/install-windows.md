@@ -1,6 +1,6 @@
 # Windows 安装与使用
 
-[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.4.1.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.1/CodexSkinStudio-Setup-v2.4.1.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.1/SHA256SUMS.txt)
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.4.2.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.2/CodexSkinStudio-Setup-v2.4.2.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.2/SHA256SUMS.txt)
 
 ## 下载、安装、双击图标
 
@@ -71,11 +71,15 @@ Windows 仍可能短暂显示额外窗口。Studio 无法确认这次激活时�
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **从旧版升级到 2.4.1** 时，1.9.5 至 2.4.0 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
+- **从旧版升级到 2.4.2** 时，1.9.5 至 2.4.1 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
 - **查看更新内容**时，版本窗口会先显示本版摘要。点击「查看详情」可在原窗口里滚动阅读完整说明。[查看控件示例](showcase/README.md#studio-details-234)
-- **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新面板查看说明并点击「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消。安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
+- **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新弹窗中查看说明，先选「下载线路」，再点「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消。安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
+- **下载前选择线路**。从 2.4.2 起，安装版可在下载后续更新时选线。默认选中「GitHub 官方」。如果直连较慢，可先选「镜像下载」。切换选项不会开始下载，点击「一键更新」才会请求安装包。重新打开弹窗时默认使用 GitHub。
+- **下载中可随时换线**。窗口会显示实际线路、速度和进度。官方线路支持分段时会并行下载。网络中断或换线时，Studio 会在本次下载内尝试续传。服务器不支持续传时会重新下载，点「取消下载」会清除临时文件。
+- **镜像仅在主动选择后使用**。第三方服务 `gh-proxy.com` 会看到你的网络地址和请求的公开版本文件路径。镜像连接失败时会尝试官方线路。版本和校验依据仍来自 GitHub，镜像无法指定安装版本。若无法从官方获取校验清单，可选「镜像下载」再重试，Studio 会用 GitHub 提供的清单摘要核对文件。
+- **无法连接 GitHub 或旧版没有镜像选项**时，可在网络可用的电脑下载官方安装包和同版 `SHA256SUMS.txt`，复制到目标电脑，按下方方法校验后覆盖安装。无需卸载旧版。
 - **更新官方 Codex** 仍从 Codex 自身入口进行。两个产品的版本互相独立。
 - **顶栏没有「外观」时**，请从管理器选择 **启动 Codex** 或 **重新应用**，也可从开始菜单选择 **Codex - 带壁纸启动**。等工作界面加载后再看顶栏。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览时**，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者时**，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.4.1.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.4.2.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
