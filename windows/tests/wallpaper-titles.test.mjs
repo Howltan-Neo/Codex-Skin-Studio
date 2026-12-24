@@ -17,11 +17,16 @@ async function fixture(t) {
 }
 
 function commands(state) {
+  const shell = join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0");
+  // Match PowerShellRunner: a pwsh host can expose incompatible Utility cmdlets to Windows PowerShell.
+  const env = { ...process.env, LOCALAPPDATA: state };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "psmodulepath") delete env[key];
+  env.PSModulePath = join(shell, "Modules");
   return async (action, ...args) => {
-    const { stdout } = await promisify(execFile)(join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+    const { stdout } = await promisify(execFile)(join(shell, "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-File", resolve("windows/scripts/manager-command.ps1"),
         "-Action", action, "-StateRoot", state, ...args],
-      { windowsHide: true, timeout: 60000, env: { ...process.env, LOCALAPPDATA: state } });
+      { windowsHide: true, timeout: 60000, env });
     return JSON.parse(stdout);
   };
 }
