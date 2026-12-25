@@ -52,6 +52,13 @@ $cleanup = [regex]::Match($definition, '(?s)if CurStep = ssPostInstall then(.*?)
 if (!$cleanup.Success -or !$cleanup.Value.Contains('-PruneLegacyRuntime') -or $cleanup.Value.Contains('-Install')) {
   throw 'Only cleanup may run after the installer has committed the application files.'
 }
+# Setup can reconnect the injector and taskbar watchers before committing the app.
+# Their inherited working directory must outlive the extracted bootstrap script.
+$bootstrapExec = [regex]::Match($definition, '(?s)function RunBootstrap\(.*?Result := Exec\((.*?)\);')
+if (!$bootstrapExec.Success -or
+    $bootstrapExec.Groups[1].Value -notmatch "PowerShellArguments\(ScriptPath, ActionArguments, Silent\),\s*ExpandConstant\('\{win\}'\),") {
+  throw 'Setup must launch the bootstrap from a stable directory even before the app directory exists.'
+}
 foreach ($requiredDefinition in @(
   'PrivilegesRequired=lowest',
   'ArchitecturesAllowed=x64compatible',
@@ -133,9 +140,18 @@ if (-not $bootstrapSource.Contains('[switch]$LaunchCodex') -or
   throw 'The managed Codex shortcut must hand off to the installed manager.'
 }
 
+$managerProject = [xml][IO.File]::ReadAllText((Join-Path $windowsRoot 'app\CodexDreamSkin.Manager\CodexDreamSkin.Manager.csproj'))
+if ($managerProject.SelectSingleNode('/Project/PropertyGroup/OutputType').InnerText -cne 'WinExe') {
+  throw 'Windows login requires a GUI subsystem executable.'
+}
+$loginEntries = [regex]::Matches($definition, '(?m)^Name: "\{userstartup\}\\Codex Skin Studio";[^\r\n]+')
+if ($loginEntries.Count -ne 1 -or
+    !$loginEntries[0].Value.Contains('Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--minimized --windows-login";') -or
+    !$loginEntries[0].Value.EndsWith('; Tasks: startup')) {
+  throw 'Startup must invoke the GUI manager directly, once and only when enabled.'
+}
 $persistentCommandEntries = @(
   'Name: "{group}\Codex Skin Studio"',
-  'Name: "{userstartup}\Codex Skin Studio"',
   'Subkey: "Software\Classes\codex-skin-studio\shell\open\command"'
 )
 foreach ($entry in $persistentCommandEntries) {

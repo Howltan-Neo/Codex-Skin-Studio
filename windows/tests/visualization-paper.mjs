@@ -22,6 +22,12 @@ export async function checkVisualizationPaper(session, blue, alternate) {
     inner.documentElement.style.cssText = "color-scheme:dark; --viz-card:#0d2e40; background:var(--viz-card)";
     inner.body.innerHTML = '<main><button aria-pressed="true">A</button><table><thead><tr><th>Input</th></tr></thead><tbody><tr><td>0</td></tr><tr class="selected"><td>1</td></tr></tbody></table></main>';
     const button = inner.querySelector("button");
+    // The Plot host and its legend can be mounted before the first skin update.
+    const plot = inner.createElement("div");
+    plot.style.cssText = "background:var(--plot-surface);color:var(--plot-text)";
+    plot.innerHTML = '<span style="color:var(--plot-secondary)">Axis</span><i style="color:var(--plot-series-1)">Line</i><div style="background:var(--popover);color:var(--popover-foreground)">Details</div>';
+    inner.body.append(plot);
+    inner.documentElement.style.cssText += ";--plot-text:white;--plot-secondary:#ddd;--plot-surface:white;--popover:black;--popover-foreground:#111;--plot-series-1:#0085ff";
     let otherCalls = 0;
     view.executeJavaScript = async source => {
       Function("document", "location", source)(outer, { protocol: "codex-sandbox:", hostname: host });
@@ -36,7 +42,9 @@ export async function checkVisualizationPaper(session, blue, alternate) {
       return [style(outer.documentElement).backgroundColor, style(inner.documentElement).backgroundColor,
         style(selected).backgroundColor, style(inner.querySelector("th")).backgroundColor,
         style(block).overflow, parseFloat(style(block).borderRadius) > 0,
-        button.isConnected && button.ariaPressed, otherCalls, outer.adoptedStyleSheets.length, inner.adoptedStyleSheets.length];
+        button.isConnected && button.ariaPressed, otherCalls, outer.adoptedStyleSheets.length, inner.adoptedStyleSheets.length,
+        style(plot).backgroundColor, style(plot).color, style(plot.firstElementChild).color,
+        style(plot.lastElementChild).backgroundColor, style(plot.lastElementChild).color, style(plot.querySelector("i")).color];
     }};
   })()`);
   await applyToSession(session, blue);
@@ -46,11 +54,13 @@ export async function checkVisualizationPaper(session, blue, alternate) {
   }
   const check = async () => assert.deepEqual(await evaluate("paper.read()"),
     ["rgb(255, 255, 255)", "rgb(255, 255, 255)", "rgb(231, 240, 255)", "rgb(237, 242, 248)",
-      "clip", true, "true", 0, 1, 1]);
+      "clip", true, "true", 0, 1, 1, "rgb(255, 255, 255)", "rgb(23, 37, 59)", "rgb(82, 100, 122)",
+      "rgb(244, 247, 251)", "rgb(23, 37, 59)", "rgb(0, 133, 255)"]);
   await check();
   await setWallpaperPresentationOnSession(session, blue, { reveal: 0 });
   await check();
   await evaluate('paper.inner.documentElement.style.setProperty("--viz-card","#f3e3e4")');
+  await evaluate('paper.inner.documentElement.style.setProperty("--plot-surface","#111")');
   await applyToSession(session, alternate);
   await check();
   await evaluate('paper.view.dispatchEvent(new Event("dom-ready"))');

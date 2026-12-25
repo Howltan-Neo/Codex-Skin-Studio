@@ -112,7 +112,7 @@ Source: "{#StageRoot}\payload\*"; DestDir: "{app}\payload"; Excludes: "\runtime\
 Name: "{group}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
 Name: "{group}\Codex - 带壁纸启动"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchCodex"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
 Name: "{userdesktop}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
-Name: "{userstartup}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"; Tasks: startup
+Name: "{userstartup}\Codex Skin Studio"; Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--minimized --windows-login"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"; Tasks: startup
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\codex-skin-studio"; ValueType: string; ValueName: ""; ValueData: "URL:DreamSkin Protocol"; Flags: uninsdeletekey
@@ -149,10 +149,13 @@ function RunBootstrap(
   var ExitCode: Integer
 ): Boolean;
 begin
+  { Upgrade can restart long-lived watchers. Do not let them inherit the
+    extraction directory as their working directory and block its removal.
+    The script path is absolute and the app directory may not exist yet. }
   Result := Exec(
     ExpandConstant('{#PowerShellPath}'),
     PowerShellArguments(ScriptPath, ActionArguments, Silent),
-    ExtractFileDir(ScriptPath),
+    ExpandConstant('{win}'),
     SW_HIDE,
     ewWaitUntilTerminated,
     ExitCode

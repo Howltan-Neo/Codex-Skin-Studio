@@ -1,5 +1,14 @@
 # Windows Changelog
 
+## 2.4.5
+
+[中文](../docs/releases/v2.4.5.md) · [English](../docs/releases/v2.4.5-en.md)
+
+- **文档与侧栏**　改善 Markdown 预览、悬浮文件标题和侧栏快捷键的对比度，修正侧栏边缘的渐变错位。
+- **图表与学习卡片**　切换壁纸后，公式和图表标签会根据所在卡片的底色调整文字颜色。
+- **登录时启动**　Studio 直接启动，原有自启动设置保持不变。
+- **安装清理**　修复后台进程占用安装临时目录的问题。
+
 ## 2.4.4
 
 [中文](../docs/releases/v2.4.4.md) · [English](../docs/releases/v2.4.4-en.md)
