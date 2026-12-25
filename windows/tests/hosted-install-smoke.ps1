@@ -160,6 +160,23 @@ if (-not $hostPackage) {
   throw "Setup returned $installResult on a clean runner without the required Microsoft Store client. Positive install, launch and uninstall remain unverified."
 }
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
+# Check this run's extraction directory only, while the updated app is still running.
+$setupLog = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-install.log') -Raw
+$extraction = [regex]::Matches($setupLog, '(?m)Studio extraction directory: ([^\r\n]+)\r?$')
+if ($extraction.Count -ne 1) { throw 'Expected exactly one extraction path in the Studio setup log.' }
+$extractedPath = $extraction[0].Groups[1].Value
+if (![IO.Path]::IsPathFullyQualified($extractedPath) -or [IO.Path]::GetFileName($extractedPath) -notmatch '^is-[a-z0-9]+\.tmp$') {
+  throw 'Unexpected setup extraction path.'
+}
+# Setup may return before short-lived file handles have closed.
+$wait = [Diagnostics.Stopwatch]::StartNew()
+while ((Test-Path -LiteralPath $extractedPath) -and $wait.Elapsed.TotalSeconds -lt 15) {
+  Start-Sleep -Milliseconds 250
+}
+if (Test-Path -LiteralPath $extractedPath) {
+  $remaining = @(Get-ChildItem -Force -LiteralPath $extractedPath).Count
+  throw "Setup extraction directory still present after 15 seconds ($remaining entries)."
+}
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
 if (!$Fresh) {
   foreach ($entry in $retained.GetEnumerator()) {
@@ -175,8 +192,9 @@ $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Skin Studi
 if ((Test-Path -LiteralPath $startup) -eq [bool]$Fresh) { throw 'Setup did not respect the startup task.' }
 if (!$Fresh) {
   $startupLink = (New-Object -ComObject WScript.Shell).CreateShortcut($startup)
-  $expectedArgs = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + (Join-Path $app 'setup-bootstrap.ps1') + '" -LaunchTray'
-  if ($startupLink.Arguments -ine $expectedArgs -or $startupLink.TargetPath -ine "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe") { throw 'Invalid startup command.' }
+  if ($startupLink.Arguments -cne '--minimized --windows-login' -or $startupLink.TargetPath -ine $manager) {
+    throw 'Startup must launch the GUI manager directly without a console.'
+  }
 }
 if ((Get-Content (Join-Path $engine 'VERSION') -Raw).Trim() -cne $env:PRODUCT_VERSION -or
     (Get-Item $manager).VersionInfo.ProductVersion.Split('+')[0] -cne $env:PRODUCT_VERSION) { throw 'Installed version mismatch.' }
@@ -216,6 +234,25 @@ Measure-StudioFiles
 if ((Invoke-SmokeProcess $manager @('--check-update-installation')) -ne 0) { throw 'Studio cannot verify its own update target.' }
 if ((Invoke-SmokeProcess $manager @('--self-test')) -ne 0) { throw 'Installed manager self-test failed.' }
 Measure-Tray $manager 'shared-runtime'
+if (!$Fresh) {
+  # Exercise the actual Shell link without supplying a hidden window override.
+  $loginInfo = [Diagnostics.ProcessStartInfo]::new($startup)
+  $loginInfo.UseShellExecute = $true
+  $loginProcess = [Diagnostics.Process]::Start($loginInfo)
+  if (!$loginProcess) { throw 'Startup link failed to launch Studio.' }
+  try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    do {
+      $loginProcess.Refresh()
+      if ($loginProcess.HasExited -or $loginProcess.MainWindowHandle -ne 0) {
+        throw 'Login exited early or showed a Studio window.'
+      }
+      $ready = (Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$($loginProcess.Id)")) -eq 0
+    } until ($ready -or [DateTime]::UtcNow -ge $deadline)
+    if (!$ready -or !$loginProcess.WaitForExit(15000)) { throw 'Login did not reach the tray.' }
+    Write-Host 'PASS: native Startup shortcut reached the tray and accepted a graceful exit.'
+  } finally { $loginProcess.Dispose() }
+}
 $repairFile = Join-Path $engine 'assets/theme-preferences.mjs'
 $expectedRepairHash = (Get-FileHash $repairFile).Hash
 Remove-Item -LiteralPath $repairFile

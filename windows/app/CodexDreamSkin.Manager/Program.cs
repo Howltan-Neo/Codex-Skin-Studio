@@ -74,6 +74,9 @@ internal static class Program
 
     try
     {
+#if STUDIO_INSTALLED
+      if (login) AutoStartManager.PrepareLogin(StudioUpdateInstaller.InstallRoot());
+#endif
       var runtime = new RuntimeProvisioner();
       // Prepare local UI resources while validating files. Do not start a service
       // or expose any controls until the runtime has passed validation.
@@ -82,6 +85,9 @@ internal static class Program
       _ = StudioTypography.Body;
       _ = StudioTheme.Current;
       validation.GetAwaiter().GetResult();
+#if STUDIO_INSTALLED
+      AutoStartManager.MigrateLegacyShortcut();
+#endif
       var service = new DreamSkinService(runtime);
       var minimized = args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
       var window = new MainForm(service, settings, minimized || login, login);

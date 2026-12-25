@@ -1085,12 +1085,28 @@ try {
     for (const enabled of [true, false]) {
       const base = { enabled, sidebar:true, titlebar:true, blur:12, gloss:80 };
       const apply = topFade => evaluate(`${active}.setStudioGlass(${JSON.stringify({ ...base, topFade })})`);
-      for (const topFade of [undefined, false, true]) {
-        assert.equal(await apply(topFade), true);
-        const left = await screenPixel(290, 74);
-        assert.deepEqual(left, await screenPixel(291, 74), "Gradient reaches the first column without a slit");
-        assert.equal(left[0] < (await screenPixel(290, 100))[0], topFade !== false,
-          "The native gradient remains visible by default, independently of glass");
+      // The shared local frame now hosts the surface without an active-page flag.
+      for (const shared of [false, true]) {
+        await evaluate(`(() => {
+          const page = document.getElementById("join-probe");
+          if (${shared}) {
+            page.removeAttribute("data-app-shell-active-page");
+            page.setAttribute("data-app-shell-page-surface", "true");
+          } else {
+            page.removeAttribute("data-app-shell-page-surface");
+            page.setAttribute("data-app-shell-active-page", "true");
+          }
+        })()`);
+        for (const topFade of [undefined, false, true]) {
+          assert.equal(await apply(topFade), true);
+          const left = await screenPixel(290, 74);
+          assert.deepEqual(left, await screenPixel(291, 74),
+            `Gradient reaches the first column without a slit (shared=${shared})`);
+          assert.equal(left[0] < (await screenPixel(290, 100))[0], topFade !== false,
+            "The native gradient remains visible by default, independently of glass");
+          assert.equal(await evaluate(`getComputedStyle(document.querySelector("#join-probe main"))
+            .getPropertyValue("--app-shell-main-content-border-width").trim()`), "0px");
+        }
       }
       assert.equal(await apply("false"), false);
       await apply(false);
@@ -1963,6 +1979,22 @@ try {
     <div id="structured-fixture" data-markdown-text-style="assistant-message">
       <div id="structured" data-theme="light"><div data-dil-response>
         <h2 id="structured-heading" data-d-text-flow data-d-component="title">Heading</h2>
+        <div data-client-defined-widget="learning_block">
+          <div id="graph" data-learning-block="true" data-conversation-learning-type="GRAPHABLE_FUNCTION_V2"
+               style="background:Canvas;color:CanvasText">
+            <div data-graph-mode="2d">
+              <div data-graph-row-id="expression-1" class="text-token-text-primary" style="color:var(--color-token-text-primary)">
+                <math-field>y=x</math-field>
+              </div>
+              <button class="text-token-text-secondary" style="color:var(--color-token-text-secondary)">Add More</button>
+            </div>
+            <button class="text-token-text-primary" style="color:var(--color-token-text-primary)">Window</button>
+            <button class="text-tertiary">Share</button>
+            <svg width="60" height="24"><text id="axis_ticks_1" class="JXGtext" fill="#888">1</text>
+              <path stroke="#0088ff" d="M0 8L12 20"/></svg>
+          </div>
+          <div><button id="graph-feedback" data-slot="popover-trigger" class="text-tertiary">Feedback</button></div>
+        </div>
         <p id="structured-paragraph" data-d-text-flow data-d-component="text">Prose <strong>emphasis</strong> <a href="#">link</a></p>
         <ul id="structured-list" data-d-component="list"><li>Item</li></ul>
         <div data-d-component="table" style="width:calc(100% + 112px);margin-inline:-56px">
@@ -2092,9 +2124,38 @@ try {
         </div>
       </div>
       <div id="page-sibling" class="ProseMirror" contenteditable="true">Other tab</div>
+      <div role="tabpanel" data-app-shell-tab-panel-controller="right">
+        <section id="file-viewer" class="bg-surface" style="position:relative;height:180px">
+          <header data-viewer-placement="overlay" data-viewer-content-fade="artifact"
+                  style="position:absolute;inset:0 0 auto;height:48px;z-index:30">
+            <span data-viewer-header-item>Notes.md</span><button>Share</button>
+          </header>
+          <div data-writing-block-table-controls-container="true">
+            <div id="file-scroll" style="overflow:auto;height:180px">
+              <div data-markdown-copy-content="true" style="padding-top:72px">
+                <div class="writing-block-editor">
+                  <div class="ProseMirror" contenteditable="true" style="min-height:600px">
+                    <h1>Notes</h1><p>Read this text</p><ol><li>First</li></ol>
+                    <table><tr><th>Example</th><td>Value</td></tr></table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section id="static-viewer" class="bg-surface">
+          <header data-viewer-placement="overlay">Read only.md</header>
+          <div class="overflow-y-auto bg-surface"><div class="MarkdownRoot-fixture text-size-chat"
+            data-selected-text-overlay-target="test"><h1>Summary</h1><p>Read-only file</p></div></div>
+        </section>
+        <section id="image-viewer" class="bg-surface"><header data-viewer-placement="overlay">Picture</header></section>
+      </div>
     </aside>`;
   await evaluate(`document.getElementById('root').insertAdjacentHTML('beforeend', ${JSON.stringify(pageFixture)})`);
   const pageChecks = ["textarea", "p", "th", "td", "pre"].map(tag => ["#page-canvas " + tag, "#page-canvas"]);
+  const fileChecks = ["h1", "p", "li", "th", "td"].map(tag => ["#file-viewer " + tag, "#file-viewer"]);
+  fileChecks.push(["#file-viewer [data-viewer-header-item]", "#file-viewer header"],
+    ["#static-viewer header", "#static-viewer header"], ["#static-viewer p", "#static-viewer"]);
   // The current desktop shell mounts the hover drawer beside the workspace,
   // without the old rail's .app-shell-left-panel or data-slate-sidebar-content.
   const drawerFixture = `
@@ -2102,13 +2163,81 @@ try {
       <aside class="bg-surface" data-app-shell-floating-left-panel="true">
         <div data-sidebar-navigation-root="true" data-sidebar-flat="true">
           <div class="nav-label" data-app-action-sidebar-project-row>Project</div>
-          <div class="nav-label" data-app-action-sidebar-thread-row><span data-thread-title>Conversation</span></div>
+          <div class="nav-label" data-app-action-sidebar-thread-row style="display:flex">
+            <span data-thread-title style="flex:1;min-width:0;overflow:hidden">Conversation with a long title</span>
+            <div id="shortcut-slot" style="position:relative;width:26px">
+              <div><div class="text-codex-description" style="position:absolute;right:0;width:52px"><kbd>Alt+1</kbd></div></div>
+            </div>
+          </div>
         </div>
       </aside>
     </div>`;
   const drawerChecks = ["[data-app-action-sidebar-project-row]", "[data-thread-title]"]
     .map(target => ["#floating-drawer " + target, "#floating-drawer aside"]);
   await evaluate(`document.getElementById("root").insertAdjacentHTML("beforeend", ${JSON.stringify(drawerFixture)})`);
+  const graphChecks = ["math-field", ".text-token-text-secondary", "button.text-token-text-primary", ".text-tertiary"]
+    .map(selector => ["#graph " + selector, "#graph"]);
+  graphChecks.push(["#graph-feedback", "#assistant"], ["#shortcut-slot kbd", "#floating-drawer aside"]);
+  // Both native schemes stay mounted while the wallpaper changes underneath.
+  const studyContent = `
+    <div data-client-defined-widget="learning_block">
+      <section data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="BOX_PLOT"
+               class="learning-block-color-scope">
+        <div class="bg-surface-card" aria-hidden="true" style="background-color:var(--color-surface-card)"></div>
+        <span class="text-token-text-primary" style="color:var(--color-token-text-primary)">Median</span>
+        <span class="text-foreground" style="color:var(--color-foreground)">Range</span>
+        <span class="text-secondary" style="color:var(--text-secondary)">Mean</span>
+        <button class="text-tertiary" style="color:var(--color-text-tertiary)">Reset</button>
+        <form data-learning-block-visualization-overlay class="bg-token-bg-primary" style="background:var(--color-token-bg-primary)">
+          <input type="number" value="3" style="background:transparent;color:var(--color-token-text-secondary)">
+        </form>
+        <svg><text class="JXGtext" id="box_ticks_1" fill="#888">2</text><path stroke="#0987ff" d="M1 1L10 10"/></svg>
+        <div class="graphable-function-v2-jsxgraph-tooltip"><svg><path fill="#ffc300"/></svg><span class="text-white">2</span></div>
+      </section>
+      <div data-learning-block-pending class="bg-surface-card" style="background-color:var(--color-surface-card)"><span class="text-secondary">Loading</span></div>
+    </div>
+    <section data-testid="client-flashcards-widget" style="background-color:var(--color-surface-elevated-secondary);color:var(--color-text)">
+      <div data-testid="flashcard-active-card" style="background-color:var(--color-surface-card)">
+        <span style="color:var(--color-text-prose)">Front</span>
+        <span style="color:var(--color-text-tertiary)">Back</span>
+      </div>
+      <div data-testid="flashcard-summary" style="background-color:var(--color-surface-card)">
+        <span style="color:var(--color-text-secondary)">Score</span>
+        <i data-grade="missed" style="color:white;background:#a32127">1</i>
+      </div>
+    </section>
+    <div data-testid="language-learning-card-surface">
+      <div class="bg-surface-card" style="background-color:var(--color-surface-card)">
+        <span style="color:var(--color-token-text-secondary)">Listen</span>
+        <button style="color:var(--color-text-secondary)">Replay</button>
+      </div>
+      <div data-testid="language-learning-followup-platter" class="text-default">Try again</div>
+    </div>
+    <div class="dark bg-token-bg-tooltip text-token-text-primary" style="color-scheme:dark">Help</div>
+    <div class="fixed border-token-border-light bg-token-bg-primary text-token-text-primary">Function</div>`;
+  const studyChecks = [];
+  for (const scheme of ["light", "dark"]) {
+    const root = "#study-" + scheme;
+    const block = `<div id="study-${scheme}" style="color-scheme:${scheme};position:fixed;left:-2000px;width:360px;
+      --color-surface-card:Canvas;--color-token-bg-primary:Canvas;--text-secondary:CanvasText">
+      ${studyContent.replace("box_ticks_1", scheme + "_ticks_1")}</div>`;
+    await evaluate(`document.getElementById("structured").insertAdjacentHTML("beforeend", ${JSON.stringify(block)})`);
+    for (const [text, surface] of [
+      ["[data-learning-block] .text-token-text-primary", "[data-learning-block] .bg-surface-card"],
+      ["[data-learning-block] .text-foreground", "[data-learning-block] .bg-surface-card"],
+      ["[data-learning-block] .text-secondary", "[data-learning-block] .bg-surface-card"],
+      ["[data-learning-block] .text-tertiary", "[data-learning-block] .bg-surface-card"],
+      ["form input", "form"],
+      ["[data-learning-block-pending] span", "[data-learning-block-pending]"],
+      ["[data-testid=\"flashcard-active-card\"] span:first-child", "[data-testid=\"flashcard-active-card\"]"],
+      ["[data-testid=\"flashcard-active-card\"] span:last-child", "[data-testid=\"flashcard-active-card\"]"],
+      ["[data-testid=\"flashcard-summary\"] span", "[data-testid=\"flashcard-summary\"]"],
+      ["[data-testid=\"language-learning-card-surface\"] span", "[data-testid=\"language-learning-card-surface\"] .bg-surface-card"],
+      ["[data-testid=\"language-learning-card-surface\"] button", "[data-testid=\"language-learning-card-surface\"] .bg-surface-card"],
+      ["[data-testid=\"language-learning-followup-platter\"]", "[data-testid=\"language-learning-followup-platter\"]"],
+      [".bg-token-bg-tooltip", ".bg-token-bg-tooltip"], [".fixed", ".fixed"],
+    ]) studyChecks.push([root + " " + text, root + " " + surface]);
+  }
   for (const [index, [native, palette, color]] of [
     ["dark", "light", "#fdfdfd"], ["light", "dark", "#090909"],
     ["dark", "light", "#a2eec2"], ["light", "dark", "#9c2820"],
@@ -2116,6 +2245,7 @@ try {
     const wallpaper = await makePayload(`auto-${index}`, "bg.png", Buffer.from(await picture(color), "base64"));
     await evaluate(`document.documentElement.dataset.theme = '${native}';
       document.getElementById('structured').dataset.theme = '${native}';
+      document.getElementById('graph').style.colorScheme = '${native}';
       for (const img of document.querySelectorAll('#structured [data-d-component="box"]:not(#diagram-pending) > img[data-d-component="svg"]')) {
         img.src = ${JSON.stringify(diagramImage(native === "dark" ? "#f0f1f3" : "#1a1c1f"))};
       }`);
@@ -2130,9 +2260,48 @@ try {
     for (const backdrop of [0, 255]) {
       const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(pageChecks)}, ${backdrop})`);
       assert.ok(ratios.every(r => r >= 4.5), `${palette} document glass on ${backdrop}: ${ratios}`);
+      const fileRatios = await evaluate(`(${contrastOf})(${JSON.stringify(fileChecks)}, ${backdrop})`);
+      assert.ok(fileRatios.every(r => r >= 4.5), `${palette} Markdown preview on ${backdrop}: ${fileRatios}`);
+      const graphRatios = await evaluate(`(${contrastOf})(${JSON.stringify(graphChecks)}, ${backdrop})`);
+      assert.ok(graphRatios.every(r => r >= 4.5), `${native} graph, ${palette} glass on ${backdrop}: ${graphRatios}`);
+      const studyRatios = await evaluate(`(${contrastOf})(${JSON.stringify(studyChecks)}, ${backdrop})`);
+      for (const [i, ratio] of studyRatios.entries()) {
+        assert.ok(ratio >= 4.5, `${palette} wallpaper on ${backdrop}, ${studyChecks[i]}: ${ratio}`);
+      }
       const drawer = await evaluate(`(${contrastOf})(${JSON.stringify(drawerChecks)}, ${backdrop})`);
       assert.ok(drawer.every(r => r >= 4.5), `${palette} floating sidebar on ${backdrop}: ${drawer}`);
     }
+    assert.ok(await evaluate(`(() => {
+      const graph = document.getElementById("graph"), css = sel => getComputedStyle(graph.querySelector(sel));
+      const title = document.querySelector("#floating-drawer [data-thread-title]");
+      return css("math-field").caretColor === css("math-field").color &&
+        css("text").fill === css(".text-token-text-secondary").color &&
+        css("path").stroke === "rgb(0, 136, 255)" &&
+        title.getBoundingClientRect().right <= document.querySelector("#shortcut-slot kbd").getBoundingClientRect().left;
+    })()`), "Graph labels, cursor and shortcut rail use the correct surface without recoloring the plot");
+    assert.ok(await evaluate(`["light", "dark"].every(scheme => {
+      const root = document.getElementById("study-" + scheme);
+      const css = s => getComputedStyle(root.querySelector(s));
+      return css("input").caretColor === css("input").color &&
+        css("text").fill === css(".text-secondary").color &&
+        css("svg path").stroke === "rgb(9, 135, 255)" &&
+        css("[data-grade]").backgroundColor === "rgb(163, 33, 39)" &&
+        css(".graphable-function-v2-jsxgraph-tooltip svg").filter === "brightness(0.44)";
+    })`), "Controls follow local paper while plot and score colors remain native");
+    assert.ok(await evaluate(`(() => {
+      const slot = document.getElementById("shortcut-slot");
+      const hint = slot.firstElementChild.firstElementChild;
+      const mount = hint.parentElement;
+      hint.remove();
+      const released = slot.offsetWidth === 26;
+      const fresh = hint.cloneNode(true);
+      for (const node of [fresh, ...fresh.querySelectorAll("*")]) {
+        for (const name of node.getAttributeNames()) if (name.startsWith("data-dream-has-")) node.removeAttribute(name);
+      }
+      mount.append(fresh);
+      return released && slot.offsetWidth >= fresh.offsetWidth &&
+        getComputedStyle(fresh).color === getComputedStyle(document.querySelector("#floating-drawer [data-thread-title]")).color;
+    })()`), "Alt release and re-press update the shortcut rail in the same frame");
     const output = await evaluate(`(() => {
       const node = id => document.getElementById("output-" + id);
       const style = id => getComputedStyle(node(id));
@@ -2328,8 +2497,12 @@ try {
     assert.equal(await evaluate("document.documentElement.hasAttribute('data-dream-wallpaper-palette')"), false);
     assert.notEqual(await evaluate("getComputedStyle(document.getElementById('page-canvas')).backgroundColor"),
       "rgba(0, 0, 0, 0)", "Following the native text palette must keep the wallpaper backing");
+    assert.notEqual(await evaluate("getComputedStyle(document.getElementById('file-viewer')).backgroundColor"),
+      "rgba(0, 0, 0, 0)", "Following the native palette must keep the Markdown backing too");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('native-table-scroll')).backgroundColor"),
       "rgba(0, 0, 0, 0)", "Disabling the wallpaper palette removes the table tint");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#study-light [data-learning-block]')).getPropertyValue('--ds-study-paper')"),
+      "", "Disabling the palette returns mounted learning cards to native colors");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('structured-paragraph')).color"),
       native === "dark" ? "rgb(240, 241, 243)" : "rgb(26, 28, 31)");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('diagram-bare')).color"), nativeInk,
@@ -2339,6 +2512,29 @@ try {
     const nativeQuizRatios = await evaluate(`(${contrastOf})(${JSON.stringify(quizChecks)}, ${native === "dark" ? 255 : 0})`);
     assert.ok(nativeQuizRatios.every(ratio => ratio >= 4.5), `Native ${native} quiz contrast: ${nativeQuizRatios}`);
   }
+  // A recycled preview may change modes without remounting the viewer or its header.
+  const fileSwitch = await evaluate(`(async () => {
+    const viewer = document.getElementById("static-viewer"), header = viewer.querySelector("header");
+    const body = viewer.querySelector("[data-selected-text-overlay-target]");
+    const matches = async expected => {
+      for (let i = 0; i < 50; i++) {
+        if ([viewer, header].every(el =>
+          (getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)") === expected)) return true;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      return false;
+    };
+    const original = body.className;
+    body.className = "text-size-chat";
+    const clear = await matches(false);
+    body.className = original;
+    const restored = await matches(true);
+    body.dataset.pageDocumentCanvas = "true";
+    const separate = await matches(false) && getComputedStyle(body).backgroundColor !== "rgba(0, 0, 0, 0)";
+    delete body.dataset.pageDocumentCanvas;
+    return { clear, restored, separate, ready: await matches(true) };
+  })()`);
+  assert.deepEqual(fileSwitch, { clear: true, restored: true, separate: true, ready: true });
   const documentPaint = await evaluate(`(() => {
     const pane = document.getElementById("page-pane"), canvas = document.getElementById("page-canvas");
     const scroll = canvas.firstElementChild, style = getComputedStyle(canvas);
@@ -2354,12 +2550,32 @@ try {
         after.height === scroll.getBoundingClientRect().height && scroll.scrollTop > 0;
     });
     const layers = [...pane.querySelectorAll("*")].filter(el => getComputedStyle(el).backdropFilter !== "none");
+    const viewer = document.getElementById("file-viewer"), fileStyle = getComputedStyle(viewer);
+    const header = viewer.querySelector("header"), scroller = viewer.querySelector("#file-scroll");
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.fillStyle = getComputedStyle(header).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    const box = viewer.getBoundingClientRect(), head = header.getBoundingClientRect();
+    scroller.scrollTop = 172;
+    const fixed = scroller.scrollTop === 172 && box.top === viewer.getBoundingClientRect().top &&
+      box.width === scroller.getBoundingClientRect().width && head.top === header.getBoundingClientRect().top &&
+      ctx.getImageData(0, 0, 1, 1).data[3] === 255;
+    const glassFile = fileStyle.backdropFilter.includes("blur(12px)");
+    viewer.querySelector(".ProseMirror").contentEditable = "false";
+    const readOnly = fileStyle.backdropFilter.includes("blur(12px)");
+    const untouched = ["#image-viewer", "#image-viewer header", "#page-sibling"].every(selector =>
+      getComputedStyle(document.querySelector(selector)).backgroundColor === "rgba(0, 0, 0, 0)");
     ${active}.setStudioGlass({ ...glass, enabled: false });
-    const off = style.backdropFilter === "none" && style.backgroundColor !== "rgba(0, 0, 0, 0)";
+    const preview = document.getElementById("static-viewer");
+    const off = [style, fileStyle, getComputedStyle(preview)].every(s =>
+      s.backdropFilter === "none" && s.backgroundColor !== "rgba(0, 0, 0, 0)");
     ${active}.setStudioGlass({ ...glass, sidebar: true, titlebar: true });
-    return { blurred, aligned, single: layers.length === 1 && layers[0] === canvas, off };
+    return { blurred, aligned, single: layers.length === 3 && layers[0] === canvas &&
+        layers[1] === viewer && layers[2] === preview,
+      off, fixed, glassFile, readOnly, untouched };
   })()`);
-  assert.deepEqual(documentPaint, { blurred: true, aligned: true, single: true, off: true });
+  assert.deepEqual(documentPaint, { blurred: true, aligned: true, single: true, off: true,
+    fixed: true, glassFile: true, readOnly: true, untouched: true });
   const drawerPaint = await evaluate(`(() => {
     const pane = document.querySelector("#floating-drawer aside"), style = getComputedStyle(pane);
     const ctx = document.createElement("canvas").getContext("2d");
@@ -2696,6 +2912,10 @@ try {
     const page = getComputedStyle(document.getElementById("page-canvas"));
     return [page.backgroundColor, page.backdropFilter];
   })()`), ["rgba(0, 0, 0, 0)", "none"], "Clearing wallpaper restores the document without a tinted layer");
+  assert.ok(await evaluate(`["#file-viewer", "#file-viewer header", "#static-viewer", "#static-viewer header"].every(selector => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.backdropFilter === "none";
+  })`), "Clearing wallpaper removes the file glass and the floating title backing");
   await evaluate("document.getElementById('page-pane').remove()");
   const themed = await makePayload("full-appearance", "bg.png", Buffer.from(await picture("#56c452"), "base64"),
     { opacity: 0.5 }, { ui: "full", colors: { panelAlt: "#10272ccd" } });

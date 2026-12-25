@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -81,57 +82,99 @@ internal static class AutoStartManager
 #endif
   }
 
-  // Setup uses a startup-folder link. Never edit a link belonging to another installation.
-  internal static bool ConfigureShortcut(string app, string file, bool? enabled)
+  private const string LoginArguments = "--minimized --windows-login";
+  private static string PowerShell => Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+
+  // Explorer starts our WinExe. Hiding PowerShell after console allocation is too late.
+  internal static void PrepareLogin(string app)
+  {
+    var script = new FileInfo(Path.Combine(app, "setup-bootstrap.ps1"));
+    if (!script.Exists || script.Attributes.HasFlag(FileAttributes.ReparsePoint))
+      throw new IOException("无法验证开机启动脚本，请修复安装。");
+    var info = new ProcessStartInfo(PowerShell)
+    {
+      UseShellExecute = false,
+      CreateNoWindow = true,
+      WorkingDirectory = app,
+      ArgumentList = { "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "RemoteSigned",
+        "-File", script.FullName, "-PrepareLogin", "-Silent" }
+    };
+    using var process = Process.Start(info) ?? throw new IOException("无法准备开机启动环境。");
+    process.WaitForExit();
+    if (process.ExitCode != 0) throw new IOException($"开机启动环境检查失败 ({process.ExitCode})。");
+  }
+
+  // Migrate only existing shortcuts owned by this installation.
+  internal static void MigrateLegacyShortcut()
+  {
+    try { ConfigureShortcut(InstallRoot, StartupFile, true, migrateOnly: true); }
+    catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException
+      or IOException or COMException or InvalidOperationException) { }
+  }
+
+  internal static bool ConfigureShortcut(string app, string file, bool? enabled, bool migrateOnly = false)
   {
     if (!Path.IsPathFullyQualified(file)) throw new IOException("无法确定启动文件夹。");
     bool exists = File.Exists(file);
-    if (!exists && enabled != true) return false;
+    if (!exists && (enabled != true || migrateOnly)) return false;
     var directory = Path.GetDirectoryName(file)!;
     for (var parent = new DirectoryInfo(directory); parent != null; parent = parent.Parent)
       if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("启动目录受重定向。");
     if (exists && File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
       throw new IOException("启动快捷方式受重定向。");
-    string target = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+    string target = Path.Combine(app, @"payload\CodexSkinStudioManager.exe");
     string bootstrap = Path.Combine(app, "setup-bootstrap.ps1");
-    string arguments = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{bootstrap}\" -LaunchTray";
+    string legacyArgs = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{bootstrap}\" -LaunchTray";
     var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("无法访问 Windows 快捷方式。");
     dynamic shell = Activator.CreateInstance(type)!;
-    string path = exists ? file : Path.Combine(directory, $"Studio-{Guid.NewGuid():N}.lnk");
+    string path = Path.Combine(directory, $"Studio-{Guid.NewGuid():N}.lnk");
     try
     {
+      if (exists)
+      {
+        dynamic current = shell.CreateShortcut(file);
+        try
+        {
+          string exe = current.TargetPath;
+          string args = current.Arguments;
+          bool native = target.Equals(exe, StringComparison.OrdinalIgnoreCase)
+            && LoginArguments.Equals(args, StringComparison.OrdinalIgnoreCase);
+          bool legacy = PowerShell.Equals(exe, StringComparison.OrdinalIgnoreCase)
+            && legacyArgs.Equals(args, StringComparison.OrdinalIgnoreCase);
+          if (!native && !legacy)
+          {
+            if (enabled == null || migrateOnly) return false;
+            throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
+          }
+          if (enabled == null || (native && enabled == true)) return true;
+        }
+        finally { Marshal.FinalReleaseComObject((object)current); }
+        if (enabled == false)
+        {
+          File.Delete(file);
+          return false;
+        }
+      }
+      if (!File.Exists(bootstrap) || !File.Exists(target))
+        throw new IOException("缺少启动文件，请修复安装。");
       dynamic link = shell.CreateShortcut(path);
       try
       {
-        if (exists)
-        {
-          if (!string.Equals((string)link.TargetPath, target, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals((string)link.Arguments, arguments, StringComparison.OrdinalIgnoreCase))
-          {
-            if (enabled == null) return false;
-            throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
-          }
-          if (enabled != false) return true;
-        }
-        else
-        {
-          if (!File.Exists(bootstrap)) throw new IOException("缺少启动脚本，请修复安装。");
-          link.TargetPath = target;
-          link.Arguments = arguments;
-          link.WorkingDirectory = app;
-          link.IconLocation = Path.Combine(app, @"payload\assets\codex-dream-skin.ico");
-          link.Save();
-        }
+        link.TargetPath = target;
+        link.Arguments = LoginArguments;
+        link.WorkingDirectory = app;
+        link.IconLocation = Path.Combine(app, @"payload\assets\codex-dream-skin.ico");
+        link.Save();
       }
       finally { Marshal.FinalReleaseComObject((object)link); }
-      if (exists) File.Delete(file);
+      if (exists) File.Replace(path, file, null);
       else File.Move(path, file);
-      return !exists;
+      return true;
     }
     finally
     {
       Marshal.FinalReleaseComObject((object)shell);
-      if (!exists && File.Exists(path)) File.Delete(path);
+      if (File.Exists(path)) File.Delete(path);
     }
   }
 }

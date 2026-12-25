@@ -142,17 +142,69 @@ try
   File.Delete(proxySource.FullName);
   Check(GetProxy() is null, "a missing original cannot be replaced by a proxy");
   var startup = Path.Combine(fixture.FullName, "Studio startup.lnk");
-  File.WriteAllText(Path.Combine(fixture.FullName, "setup-bootstrap.ps1"), "# fixture");
+  var startupScript = Path.Combine(fixture.FullName, "setup-bootstrap.ps1");
+  var loginManager = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture.FullName, "payload")).FullName,
+    "CodexSkinStudioManager.exe");
+  File.WriteAllText(loginManager, "fixture");
+  File.WriteAllText(startupScript, """
+    param([switch]$PrepareLogin, [switch]$Silent)
+    $ErrorActionPreference = 'Stop'
+    if (!$PrepareLogin -or !$Silent) { exit 11 }
+    Add-Type -Name ConsoleProbe -Namespace StudioTest -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();'
+    if ([StudioTest.ConsoleProbe]::GetConsoleWindow() -ne [IntPtr]::Zero) { exit 12 }
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'login-ready'), 'yes')
+    """);
+  AutoStartManager.PrepareLogin(fixture.FullName);
+  Check(File.Exists(Path.Combine(fixture.FullName, "login-ready")), "login bootstrap runs without a console or UI");
+  File.WriteAllText(startupScript, "exit 13");
+  try
+  {
+    AutoStartManager.PrepareLogin(fixture.FullName);
+    throw new InvalidOperationException("Login ignored bootstrap failure.");
+  }
+  catch (IOException e) { Check(e.Message.Contains("13"), "failed login preparation stops startup"); }
+  bool Migrate() => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, true, migrateOnly: true);
+  Check(!Migrate() && !File.Exists(startup), "startup migration never enables an absent link");
+  void InspectLoginLink(bool createLegacy = false)
+  {
+    dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+    try
+    {
+      dynamic link = shell.CreateShortcut(startup);
+      try
+      {
+        if (createLegacy)
+        {
+          link.TargetPath = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+          link.Arguments = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{startupScript}\" -LaunchTray";
+          link.Save();
+        }
+        else Check(loginManager.Equals((string)link.TargetPath, StringComparison.OrdinalIgnoreCase)
+          && (string)link.Arguments == "--minimized --windows-login", "Startup uses the GUI manager, not a console host");
+      }
+      finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)link); }
+    }
+    finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)shell); }
+  }
   bool Startup(bool? desired) => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, desired);
+  InspectLoginLink(true);
+  var oldBytes = File.ReadAllBytes(startup);
+  Check(Startup(null) && oldBytes.SequenceEqual(File.ReadAllBytes(startup)), "legacy startup detection is read-only");
+  Check(!AutoStartManager.ConfigureShortcut(Path.Combine(fixture.FullName, "other"), startup, true, migrateOnly: true)
+    && oldBytes.SequenceEqual(File.ReadAllBytes(startup)), "migration leaves unrelated shortcuts intact");
+  Check(Migrate() && Migrate(), "legacy startup migrates idempotently");
+  InspectLoginLink();
+  Check(!Startup(false), "migrated startup can be disabled");
   Check(!Startup(null) && Startup(true) && Startup(null) && Startup(true), "installed startup shortcut is detected and idempotent");
   try
   {
+    InspectLoginLink();
     AutoStartManager.ConfigureShortcut(Path.Combine(fixture.FullName, "other"), startup, false);
     throw new InvalidOperationException("Another installation removed a foreign startup shortcut.");
   }
   catch (IOException) { Check(Startup(null), "other installations cannot remove startup links"); }
   Check(!Startup(false) && !File.Exists(startup), "disabling startup removes the owned link");
-  File.Delete(Path.Combine(fixture.FullName, "setup-bootstrap.ps1"));
+  File.Delete(startupScript);
   using var catalog = new WallpaperCatalog();
   var settings = new AppSettings();
   Check(LoginOptions.Read(settings, true) == new LoginOptions(true, false), "existing shortcuts stay tray-only by default");

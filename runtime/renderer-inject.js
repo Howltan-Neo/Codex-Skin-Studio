@@ -92,8 +92,11 @@
   // is needlessly expensive. Fall back to general matching for other CSS.
   const fadeOwner = "[data-app-shell-main-content-top-fade]";
   const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
+  // Shortcut hints mount only while Alt is held. Keep these bounded child
+  // selectors native so the rail and its ink change before the first paint.
+  const liveShortcutSelectors = new Set([":has(> kbd)", ":has(> div > .text-codex-description > kbd)"]);
   const CSS_PREDICATES = __DREAM_SKIN_CSS_PREDICATES_JSON__
-    .filter((item) => cssText.includes(item.selector));
+    .filter((item) => cssText.includes(item.selector) && !liveShortcutSelectors.has(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
     cssText = cssText.replaceAll(selector, replacement);
   }
@@ -2375,6 +2378,21 @@
         --viz-accent: #245ebb !important;
         --viz-accent-text: #fff !important;
         --viz-accent-bg: #e7f0ff !important;
+        /* A mounted Plot can retain the preceding wallpaper's palette.
+           Pair its neutral labels, grid and popovers with the white paper.
+           Series colors and auto-contrast marks are owned by the chart. */
+        --plot-surface: var(--viz-card) !important;
+        --plot-text: var(--viz-text) !important;
+        --plot-secondary: var(--viz-muted) !important;
+        --plot-grid: var(--viz-border) !important;
+        --background: var(--viz-card) !important;
+        --foreground: var(--viz-text) !important;
+        --muted-foreground: var(--viz-muted) !important;
+        --color-background-secondary: var(--viz-panel) !important;
+        --main-surface-secondary: var(--viz-panel) !important;
+        --main-surface-tertiary: var(--viz-chip-card) !important;
+        --popover: var(--viz-panel) !important;
+        --popover-foreground: var(--viz-text) !important;
         --color-text-primary: var(--viz-text) !important;
         --color-text-secondary: var(--viz-muted) !important;
         --color-text-tertiary: var(--viz-muted) !important;
@@ -3058,7 +3076,7 @@
     // SPA route changes are observable as DOM mutations even when Chromium's
     // Navigation API emits no event. Keep verification scope and public parts
     // derived from the same post-mutation tree.
-    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector/;
+    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
       const changed = records.some((record) => {
         if (record.type !== "attributes") return !messageContentOnly(record);
@@ -3262,6 +3280,8 @@
         "class", "role", "data-testid", "data-app-shell-main-surface",
         "data-app-shell-active-page", "data-codex-composer-root", "type", "partition",
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
+        "data-viewer-placement", "data-page-document-canvas", "data-writing-block-table-controls-container",
+        "data-markdown-copy-content",
       ],
     });
   };

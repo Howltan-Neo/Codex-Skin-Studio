@@ -4,6 +4,7 @@ param(
   [string]$TargetDirectory,
   [switch]$PruneLegacyRuntime,
   [switch]$LaunchTray,
+  [switch]$PrepareLogin,
   [switch]$LaunchCodex,
   [switch]$ShowWindow,
   [switch]$Uninstall,
@@ -136,7 +137,7 @@ function Remove-StudioLegacyRuntimeCopies {
 }
 
 try {
-  if (@($PruneLegacyRuntime, $Install, $LaunchTray, $LaunchCodex, $Uninstall | Where-Object { $_ }).Count -gt 1) {
+  if (@($PruneLegacyRuntime, $Install, $LaunchTray, $PrepareLogin, $LaunchCodex, $Uninstall | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose exactly one installer bootstrap action.'
   }
   if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf) -or
@@ -287,6 +288,13 @@ try {
     }
   }
 
+  # The GUI login process owns the manager mutex. Do not launch it recursively.
+  if ($PrepareLogin) {
+    Remove-StudioLegacyRuntimeCopies
+    Sync-DreamSkinNotificationShortcut
+    exit 0
+  }
+
   if ($LaunchTray -or $LaunchCodex) {
     Remove-StudioLegacyRuntimeCopies
     $managerPath = Join-Path $payloadRoot 'CodexSkinStudioManager.exe'
@@ -298,7 +306,7 @@ try {
     } elseif ($ShowWindow) {
       Start-Process -FilePath $managerPath | Out-Null
     } else {
-      # Only the Windows Startup shortcut runs LaunchTray without ShowWindow.
+      # Compatibility for older Startup shortcuts without ShowWindow.
       # Maintenance launches using --minimized alone must stay in the tray.
       Start-Process -FilePath $managerPath -ArgumentList @('--minimized', '--windows-login') | Out-Null
     }

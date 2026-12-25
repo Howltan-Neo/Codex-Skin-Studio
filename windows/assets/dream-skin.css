@@ -1977,12 +1977,13 @@ html[data-dream-skin="active"] :is(.app-shell-main-content-top-fade, [data-app-s
   background-image: none !important;
 }
 
-/* The native workspace fade is clipped several levels inside main. Remove
-   only the transparent inset at its source, including the shell's matching
-   compensation. Never resize the sidebar or depend on the fade's opacity. */
+/* The shared local frame no longer marks the active page. Exclude explicitly
+   inactive pages and remove only the transparent hairline and its compensation
+   at the source, before the nested panes clip the native gradient. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-app-shell-workspace-row] [data-app-shell-active-page="true"]
-  main[data-app-shell-main-surface].border-l-hairline[style*="border-left-color: transparent"] {
+  [data-app-shell-workspace-row]
+  main[data-app-shell-main-surface].border-l-hairline[style*="border-left-color: transparent"]:not(
+    [data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *) {
   border-left-width: 0 !important;
   --app-shell-main-content-border-width: 0px !important;
 }
@@ -2411,6 +2412,8 @@ html[data-dream-skin="active"][data-dream-ui="full"] [role="dialog"]:has([data-t
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   main:is(.main-surface, [data-app-shell-main-surface], [class*="MainContentSurface"]) [class*="bg-surface"]:not(button):not(a):not(input):not(textarea):not(select):not(:where(
     .group\/resource-card, [class*="--resource-card-row-padding-x:"],
+    [data-learning-block], [data-learning-block] *, [data-learning-block-pending],
+    [data-testid="client-flashcards-widget"] *, [data-testid="language-learning-card-surface"] *,
     [data-composer-overlay-floating-ui="true"] *, [data-slot="popover-content"], [role="dialog"], [role="menu"], [role="listbox"]
   )),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
@@ -2747,6 +2750,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   [class*="bg-surface"]:not([role="dialog"]):not([role="menu"]):not([role="listbox"]):not(button):not(a):not(input):not(textarea):not(select):not(:where(
     .group\/resource-card, [class*="--resource-card-row-padding-x:"],
+    [data-learning-block], [data-learning-block] *, [data-learning-block-pending],
+    [data-testid="client-flashcards-widget"] *, [data-testid="language-learning-card-surface"] *,
     [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
     [data-codex-approval-surface]:not([data-codex-approval-surface] *),
     [data-codex-composer-request-navigation],
@@ -2957,16 +2962,28 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   border-start-start-radius: 0;
 }
 
-/* Pages keeps the title, editor and tables in a single scrolling viewport.
-   Frost its stationary canvas, including the scrollbar gutter, only while
-   wallpaper is visible. Leave sibling tabs and the pane resizer alone. */
+/* Pages has a canvas. A Markdown file instead places a floating title beside
+   the scroll container inside a viewer section. Frost the stationary surface
+   once, never the long editable body, the entire tab group or its resizer. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]:is(
   [data-dream-art-ready="true"], :has(#codex-dream-skin-media), :has(#codex-skin-studio-scene[data-ready]))
-  [data-app-shell-focus-area="right-panel"] [data-page-document-canvas="true"] {
+  [data-app-shell-focus-area="right-panel"] :is(
+    [data-page-document-canvas="true"],
+    section:has(> header[data-viewer-placement]):has(
+      [data-writing-block-table-controls-container="true"],
+      [data-markdown-copy-content="true"] .writing-block-editor,
+      [class*="MarkdownRoot-"]
+    ):not([data-page-document-canvas="true"] *, :has([data-page-document-canvas="true"]))
+  ) {
   --ds-material-base: editor;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b /
     max(var(--ds-wallpaper-reading-opacity), var(--ds-scrub-opacity, var(--ds-wallpaper-editor-opacity)))) !important;
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18)));
+  /* Text slides under this absolute header. Keep it out of the file name
+     without a second blur layer or a change to the native scroll geometry. */
+  & > header[data-viewer-placement="overlay"] {
+    background-color: var(--ds-wallpaper-paper);
+  }
 }
 
 /* Feature pages share a reading surface across descriptions, search and
@@ -3385,6 +3402,88 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   [data-markdown-text-style="assistant-message"] [data-dil-response]
   :is([data-d-component="list"], [data-d-component="table-cell"], [data-d-component="math"]):not(:where([data-d-component="card"] *, [data-d-component="badge"] *)) {
   color: var(--ds-auto-text);
+}
+
+/* The learning renderer owns its color scheme independently of the reply.
+   Keep neutral text, editor controls and painted card surfaces together.
+   Do not change data series, answer grades, solid actions or inline chips. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  :is([data-learning-block], [data-learning-block-pending], [data-learning-block-visualization-overlay],
+      [data-testid="client-flashcards-widget"], [data-testid="language-learning-card-surface"],
+      [data-testid="language-learning-followup-platter"]) {
+  --ds-study-ink: light-dark(#1a1c1f, #f3f4f6);
+  --ds-study-muted: light-dark(#515862, #c5cbd4);
+  --ds-study-paper: light-dark(#fff, #212328);
+  --ds-study-raised: light-dark(#f1f3f6, #30333a);
+  --color-surface-card: var(--ds-study-paper);
+  --color-surface-elevated-secondary: var(--ds-study-raised);
+  --color-background-primary: var(--ds-study-paper);
+  --color-background-secondary: var(--ds-study-raised);
+  --color-token-bg-primary: var(--ds-study-paper);
+  --color-token-bg-secondary: var(--ds-study-raised);
+  --bg-primary: var(--ds-study-paper);
+  --bg-secondary: var(--ds-study-raised);
+  --color-text: var(--ds-study-ink);
+  --color-text-primary: var(--ds-study-ink);
+  --color-text-emphasis: var(--ds-study-ink);
+  --color-text-prose: var(--ds-study-ink);
+  --color-foreground: var(--ds-study-ink);
+  --color-token-foreground: var(--ds-study-ink);
+  --color-token-text-primary: var(--ds-study-ink);
+  --text-primary: var(--ds-study-ink);
+  --color-text-secondary: var(--ds-study-muted);
+  --color-text-tertiary: var(--ds-study-muted);
+  --color-token-text-secondary: var(--ds-study-muted);
+  --color-token-text-tertiary: var(--ds-study-muted);
+  --text-secondary: var(--ds-study-muted);
+  --text-tertiary: var(--ds-study-muted);
+  color: var(--ds-study-ink);
+  caret-color: currentColor;
+  & :is(input, textarea, [contenteditable="true"]) { caret-color: currentColor; }
+  & math-field {
+    color: var(--ds-study-ink);
+    caret-color: currentColor;
+  }
+  & :is(button.text-secondary, button.text-tertiary) {
+    color: var(--ds-study-muted);
+  }
+  & text.JXGtext[id*="_ticks_"] {
+    fill: var(--ds-study-muted);
+  }
+  &:is([data-testid="language-learning-followup-platter"]) {
+    background-color: var(--ds-study-raised);
+  }
+  /* The graph popup places white text over a separate series-colored SVG.
+     Darken just the bubble, even for yellow and green series. */
+  & .graphable-function-v2-jsxgraph-tooltip > svg {
+    filter: brightness(.44);
+  }
+}
+
+/* The chart selector and its help tooltip are portalled outside the card. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette] {
+  & .fixed.border-token-border-light.bg-token-bg-primary.text-token-text-primary {
+    background-color: light-dark(#fff, #212328);
+    color: light-dark(#1a1c1f, #f3f4f6);
+  }
+  & .dark.bg-token-bg-tooltip.text-token-text-primary {
+    background-color: #25272c;
+    color: #fff;
+  }
+}
+
+/* Feedback sits outside the learning card, on the reply glass. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  [data-client-defined-widget="learning_block"] > :not([data-learning-block]) > button.text-tertiary[data-slot="popover-trigger"] {
+  color: var(--ds-auto-muted);
+  &:is(:hover, :focus-visible) { color: var(--ds-auto-text); }
+}
+
+/* Reserve the trailing shortcut rail only while a key hint is present. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpaper-palette]
+  #root aside :is([data-sidebar-cycle-item], [data-app-action-sidebar-thread-row]) {
+  & .text-codex-description:has(> kbd) { color: var(--ds-auto-text); }
+  & :has(> div > .text-codex-description > kbd) { min-inline-size: 3.5rem; }
 }
 
 /* Fenced text and syntax blocks share the reply glass. Keep the native
