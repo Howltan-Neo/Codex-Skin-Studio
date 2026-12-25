@@ -184,6 +184,7 @@ begin
   if CurStep <> ssInstall then
     exit;
 
+  Log('Studio extraction directory: ' + ExpandConstant('{tmp}'));
   ExtractTemporaryFiles('{tmp}\setup-bootstrap.ps1');
   ExtractTemporaryFiles('{tmp}\payload\*');
   TemporaryBootstrap := ExpandConstant('{tmp}\setup-bootstrap.ps1');

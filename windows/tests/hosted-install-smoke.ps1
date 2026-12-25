@@ -162,9 +162,20 @@ if (-not $hostPackage) {
 if ($installResult -ne 0) { throw "Setup failed with exit code $installResult (host $($hostPackage.Version))." }
 # Check this run's extraction directory only, while the updated app is still running.
 $setupLog = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-install.log') -Raw
-$extraction = [regex]::Match($setupLog, '(?m)Created temporary directory: (.+?)\r?$')
-if (!$extraction.Success -or (Test-Path -LiteralPath $extraction.Groups[1].Value)) {
-  throw 'Setup did not confirm removal of its temporary extraction directory.'
+$extraction = [regex]::Matches($setupLog, '(?m)Studio extraction directory: ([^\r\n]+)\r?$')
+if ($extraction.Count -ne 1) { throw 'Expected exactly one extraction path in the Studio setup log.' }
+$extractedPath = $extraction[0].Groups[1].Value
+if (![IO.Path]::IsPathFullyQualified($extractedPath) -or [IO.Path]::GetFileName($extractedPath) -notmatch '^is-[a-z0-9]+\.tmp$') {
+  throw 'Unexpected setup extraction path.'
+}
+# Setup may return before short-lived file handles have closed.
+$wait = [Diagnostics.Stopwatch]::StartNew()
+while ((Test-Path -LiteralPath $extractedPath) -and $wait.Elapsed.TotalSeconds -lt 15) {
+  Start-Sleep -Milliseconds 250
+}
+if (Test-Path -LiteralPath $extractedPath) {
+  $remaining = @(Get-ChildItem -Force -LiteralPath $extractedPath).Count
+  throw "Setup extraction directory still present after 15 seconds ($remaining entries)."
 }
 if (!$Fresh -and ((Get-FileHash $settings).Hash -ne $initialSettings -or (Get-FileHash $active).Hash -ne $initialTheme)) { throw 'Upgrade did not preserve configuration and the active theme.' }
 if (!$Fresh) {
