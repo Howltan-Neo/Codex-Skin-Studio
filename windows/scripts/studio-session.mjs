@@ -24,6 +24,7 @@ const glassFields = { "glass-enabled": "enabled", "glass-blur": "blur", "glass-g
 // sparse format. A missing field follows the global material. Never accept
 // arbitrary CSS names or values from a renderer or a settings file.
 const glassRegions = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+const chromeRegions = ["menu", "titlebar", "sidebar"];
 const regionFields = ["enabled", "blur", "gloss", "transparency"];
 function regionSetting(kind) {
   if (typeof kind !== "string" || kind.length > 36) return null;
@@ -232,7 +233,7 @@ function normalizeAction(action) {
     : kind === "accent-color" ? value >= -1 && value <= 0xffffff
     : kind === "scene-fps" ? [15, 24, 30, 45, 60].includes(value)
     : kind === "scene-resolution" ? [0, 360, 480, 540, 720, 900, 1080, 1440, 2160].includes(value)
-    : ["glass-enabled", "glass-sidebar", "glass-titlebar", "glass-top-fade"].includes(kind) ? value === 0 || value === 1
+    : ["glass-enabled", "glass-chrome", "glass-sidebar", "glass-titlebar", "glass-top-fade"].includes(kind) ? value === 0 || value === 1
     : kind === "glass-blur" ? value >= 0 && value <= 24
     : kind === "glass-gloss" ? value >= 0 && value <= 100
     : kind === "set-fit" ? value === 0 || value === 1
@@ -470,7 +471,11 @@ async function saveLook(pauseFile, identity, { kind, value }) {
   async function saveLocked() {
     const [base, settings] = await Promise.all([readStudioDefaults(pauseFile), readLook(file)]);
     const before = JSON.stringify(settings);
-    if (kind === "reset-glass") {
+    // One lease and one replacement. Only the three existing overrides
+    // persist, so a later single-region edit always wins.
+    if (kind === "glass-chrome") {
+      for (const area of chromeRegions) settings["region-" + area + "-enabled"] = value;
+    } else if (kind === "reset-glass") {
       for (const [key, field] of Object.entries(glassFields)) settings[key] = Number(glassDefaults[field]);
     } else if (kind === "reset-filters") {
       for (const field of ["blur", "brightness", "contrast", "saturation"]) settings["effect-" + field] = effectDefaults[field];
@@ -498,7 +503,7 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
     return studioDefaults;
   }
   if (identity && typeof action === "object" && (isLookField(action.kind) ||
-      ["reset-glass", "reset-filters"].includes(action.kind) || regionSetting(action.kind)?.field === "reset")) {
+      ["glass-chrome", "reset-glass", "reset-filters"].includes(action.kind) || regionSetting(action.kind)?.field === "reset")) {
     return saveLook(pauseFile, identity, action);
   }
   if (themeCommands.has(action.kind)) {
@@ -549,6 +554,10 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
     }
     else if (action.kind === "reset-glass") {
       value.glass = { ...glassDefaults, ...(value.glass?.regions ? { regions: value.glass.regions } : {}) };
+    }
+    else if (action.kind === "glass-chrome") {
+      value.glass = { ...(value.glass ?? glassDefaults) };
+      for (const area of chromeRegions) applyRegion(value.glass, area, "enabled", action.value);
     }
     else if (regionSetting(action.kind)) {
       const { area, field } = regionSetting(action.kind);
@@ -936,7 +945,7 @@ export async function mountControls(session, source, preferences, widgetRevision
         swatches: window.${rendererKey}?.analysis?.swatches,
         glass: selected.glass ?? defaults,
         effects: selected.effects ?? effectDefaults,
-        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-performance', 'scene-fps', 'scene-resolution', ...Object.keys(fields), ...regional, 'reset-glass',
+        availableActions: ['pause', 'resume', 'focus', 'unfocus', 'restore', 'set-panel-scale', 'palette-mode', 'scene-performance', 'scene-fps', 'scene-resolution', ...Object.keys(fields), ...regional, 'glass-chrome', 'reset-glass',
           ...(selected.wallpaperIdentity ? ['accent-color'] : []),
           ...(Number.isFinite(selected.reveal) ? ['reset-filters', 'reset-framing', 'set-reveal', 'set-transparency', 'set-fit', 'set-zoom', 'set-x', 'set-y',
             ...Object.keys(effectDefaults).map(field => 'effect-' + field)] : [])],

@@ -23,6 +23,13 @@ internal static class WallpaperAppearanceTests
     WallpaperAppearance.Apply(scene, "scene-resolution", 1440);
     WallpaperAppearance.Apply(scene, "scene-performance", 4);
     Check(scene["scene-fps"] == 45 && scene["scene-resolution"] == 1440 && scene["scene-performance"] == 4, "Custom preserves both limits");
+    var chrome = new Dictionary<string, int> { ["glass-titlebar"] = 1, ["glass-sidebar"] = 0 };
+    Check(WallpaperAppearance.ChromeEnabledCount(chrome) == 2, "Chrome state includes inherited defaults");
+    WallpaperAppearance.Apply(chrome, "glass-chrome", 1);
+    Check(WallpaperAppearance.ChromeEnabledCount(chrome) == 3 && !chrome.ContainsKey("glass-chrome") &&
+      chrome["glass-sidebar"] == 0 && chrome["glass-titlebar"] == 1, "Chrome preview expands without changing defaults");
+    WallpaperAppearance.Apply(chrome, "region-titlebar-enabled", 0);
+    Check(WallpaperAppearance.ChromeEnabledCount(chrome) == 2, "Individual edits produce a mixed state");
     var root = Directory.CreateTempSubdirectory("studio-looks-").FullName;
     try
     {
@@ -48,6 +55,22 @@ internal static class WallpaperAppearanceTests
       Check(!Directory.Exists(folder), "Reading an unedited wallpaper cannot create an appearance profile");
       await Save(a, "glass-top-fade", 0);
       await Save(a, "region-titlebar-reset", 0);
+      await Save(a, "region-menu-blur", 7);
+      await Save(a, "glass-chrome", 1);
+      var enabledChrome = Read(a);
+      Check(WallpaperAppearance.ChromeEnabledCount(enabledChrome) == 3 && enabledChrome["region-menu-blur"] == 7 &&
+        enabledChrome["glass-top-fade"] == 0 && !enabledChrome.ContainsKey("glass-chrome") &&
+        WallpaperAppearance.ChromeEnabledCount(Read(b)) == 0, "Chrome saves three regions only for the selected wallpaper");
+      using (var profile = JsonDocument.Parse(await File.ReadAllTextAsync(FileOf(a))))
+      {
+        var settings = profile.RootElement.GetProperty("settings");
+        Check(!settings.TryGetProperty("glass-chrome", out _) &&
+          new[] { "region-menu-enabled", "region-titlebar-enabled", "region-sidebar-enabled" }
+            .All(key => settings.GetProperty(key).GetInt32() == 1), "Persist all three values without a derived field");
+      }
+      await Save(a, "glass-chrome", 0);
+      Check(WallpaperAppearance.ChromeEnabledCount(Read(a)) == 0 && Read(a)["region-menu-blur"] == 7,
+        "Turning chrome off preserves other region settings");
       Check(Read(a)["glass-top-fade"] == 0 && !Read(b).ContainsKey("glass-top-fade"),
         "The top fade is independent of the titlebar glass and follows only its own wallpaper");
       await Task.WhenAll(Save(a, "accent-color", 0), Save(b, "accent-color", 0xffffff),
@@ -98,14 +121,15 @@ internal static class WallpaperAppearanceTests
       var imported = Read(theme);
       Check(imported["accent-color"] == 0x010203 && imported["set-reveal"] == 0 && imported["palette-mode"] == 3,
         "Read the compact format used in the embedded inspector");
-      foreach (var (key, n) in new[] { ("accent-color", 0x1000000), ("region-menu-blur", 25),
+      foreach (var (key, n) in new[] { ("glass-chrome", -1), ("glass-chrome", 2), ("accent-color", 0x1000000), ("region-menu-blur", 25),
         ("region--blur", 1), ("region-user", 1), ("region-user-blur-extra", 1), ("region-unknown-gloss", 1),
         ("scene-fps", 15), ("unknown", 1) })
       {
         try { await Save(a, key, n); throw new InvalidOperationException("Invalid setting accepted"); }
         catch (ArgumentOutOfRangeException) { }
       }
-      foreach (var damaged in new[] { new string('x', 2049), "[]", """{"version":1,"settings":{"effect-flip":2}}""" })
+      foreach (var damaged in new[] { new string('x', 2049), "[]",
+        """{"version":1,"settings":{"glass-chrome":1}}""", """{"version":1,"settings":{"effect-flip":2}}""" })
       {
         await File.WriteAllTextAsync(FileOf(theme), damaged);
         Check(Read(theme).SequenceEqual(initial), "A damaged profile must fall back to shared defaults");

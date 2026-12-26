@@ -561,6 +561,28 @@ internal sealed partial class MainForm
     groups = appearance;
     AddSelect("液态玻璃", "glass-enabled", ["关闭", "开启"], [0, 1], 1);
     AddSelect("顶部渐变", "glass-top-fade", ["关闭", "开启"], [0, 1], 1);
+    var chromeToggle = new StudioToggle
+    {
+      Text = "顶栏与侧栏", AccessibleName = "顶栏与侧栏玻璃", Dock = DockStyle.Top,
+      Height = 33, Margin = new Padding(3, 0, 3, 1), BackColor = Surface, ForeColor = TextPrimary,
+    };
+    readers.Add(values =>
+    {
+      int count = WallpaperAppearance.ChromeEnabledCount(values);
+      chromeToggle.Enabled = values.GetValueOrDefault("glass-enabled", 1) == 1;
+      chromeToggle.Checked = chromeToggle.Enabled && count == 3;
+      chromeToggle.Detail = chromeToggle.Enabled && count is > 0 and < 3 ? "部分开启" : null;
+      var state = !chromeToggle.Enabled ? "液态玻璃已关闭" : count == 3 ? "全部开启" : count == 0 ? "全部关闭" : "部分开启，点击全部开启";
+      chromeToggle.AccessibleDescription = $"顶部菜单、会话标题栏和侧栏。{state}";
+      _toolTip.SetToolTip(chromeToggle, $"顶部菜单、会话标题栏和侧栏。{state}。也可在下方分别调整。");
+    });
+    chromeToggle.Click += async (_, _) => await SaveAsync("glass-chrome", chromeToggle.Checked ? 1 : 0);
+    groups.Controls.Add(chromeToggle);
+    var chromeHint = CreateLabel("同时切换顶部菜单、会话标题栏和侧栏", 9f, FontStyle.Regular, TextMuted);
+    chromeHint.AutoSize = true;
+    chromeHint.MaximumSize = new Size(LogicalToDeviceUnits(290), 0);
+    chromeHint.Margin = new Padding(3, 0, 3, 4);
+    groups.Controls.Add(chromeHint);
     var glassMap = new StudioGlassMap { Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 4), BackColor = Surface };
     groups.Controls.Add(glassMap);
     _toolTip.SetToolTip(glassMap, "选择区域或按方向键切换。圆点表示该区域有单独设置。");

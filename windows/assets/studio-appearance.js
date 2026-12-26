@@ -450,8 +450,9 @@
       .glass-controls { min-width: 0; }
       .glass-controls .setting { min-height: 2.85em; }
       .glass-fade { margin-top: .65em; padding-top: .4em; border-top: 1px solid var(--line); }
-      .glass-fade .setting-caption { flex-wrap: wrap; gap: .15em .7em; }
-      .glass-fade small { color: var(--muted); font-size: .87em; }
+      .glass-chrome { margin-bottom: .55em; }
+      .glass-editor .setting-caption:has(small) { flex-wrap: wrap; gap: .15em .7em; }
+      .glass-editor .setting-caption small { color: var(--muted); font-size: .87em; }
       .studio-controls-group.glass-editor { grid-column: 1 / -1; }
       .surface:not([data-studio-docked]) .glass-editor { margin-block: .62em; }
       @container workspace (min-width: 37em) {
@@ -1317,7 +1318,7 @@
       "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80, "glass-top-fade": 1,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
     const cancelPictureEdits = [];
-    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description } = {}) {
+    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description, layersFor } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
       const caption = document.createElement("label");
@@ -1332,8 +1333,9 @@
       caption.htmlFor = control.id;
       control.setAttribute("aria-label", label);
       control.setAttribute("data-setting", kind);
+      let hint;
       if (description) {
-        const hint = document.createElement("small");
+        hint = document.createElement("small");
         hint.id = control.id + "-hint";
         hint.textContent = description;
         heading.appendChild(hint);
@@ -1344,7 +1346,8 @@
         if (abandoned) { refresh(); return; }
         control.editing = false;
         livePreviews.delete(kind);
-        void run({ kind, value: Number(control.value) });
+        const value = Number(control.value);
+        void run({ kind, value }, layersFor?.(value));
       };
       const reset = () => {
         if (control.disabled) return;
@@ -1491,7 +1494,7 @@
       row.appendChild(control);
       container.appendChild(row);
       return {
-        control, paint, key: () => kind,
+        control, paint, hint, key: () => kind,
         bind(next) {
           if (kind === next) return;
           if (root.activeElement === readout) readout.blur();
@@ -1836,13 +1839,20 @@
       void run({ kind: regionKey(area, "reset"), value: 0 }, layers);
     }, "reset");
     regionReset.setAttribute("data-reset-group", "region");
+    const regionKey = (area, field) => "region-" + area + "-" + field;
+    const chromeAreas = ["menu", "titlebar", "sidebar"];
+    const chromeRow = regionNode(editor, "glass-chrome");
+    const chromeDescription = "顶部菜单、会话标题栏和侧栏";
+    const chromeGlass = setting("顶栏与侧栏", "glass-chrome", {
+      options: [[0, "关闭"], [1, "开启"]], container: chromeRow, description: chromeDescription,
+      layersFor: value => chromeAreas.map(area => ({ kind: regionKey(area, "enabled"), value })),
+    });
     const regionBody = regionNode(editor, "glass-body");
     const diagram = regionNode(regionBody, "glass-diagram");
     diagram.setAttribute("role", "radiogroup");
     diagram.setAttribute("aria-label", "选择要调整的 Codex 区域");
     const regionControls = regionNode(regionBody, "glass-controls");
     regionControls.setAttribute("role", "group");
-    const regionKey = (area, field) => "region-" + area + "-" + field;
     const regional = [
       ["玻璃效果", "enabled", { options: [[0, "关闭"], [1, "开启"]] }],
       ["雾化", "blur", { max: 24, unit: " px" }],
@@ -1903,6 +1913,15 @@
       const areaLabel = areaNames.find(([area]) => area === activeArea)[1];
       const followsGlass = area => area === "sidebar" ? global("sidebar")
         : area === "titlebar" || area === "menu" ? global("titlebar") : area === "composer" || area === "assistant";
+      const isEnabled = area => enabled && Boolean(overrides(area).enabled ?? followsGlass(area));
+      chromeRow.hidden = !actions.includes("glass-chrome");
+      const count = chromeAreas.filter(isEnabled).length;
+      const mixed = count > 0 && count < chromeAreas.length;
+      chromeGlass.control.disabled = !enabled;
+      chromeGlass.paint(Number(count === chromeAreas.length));
+      const hint = mixed ? "部分开启 · 点击全部开启" : chromeDescription;
+      if (chromeGlass.hint.textContent !== hint) chromeGlass.hint.textContent = hint;
+      if (mixed) chromeGlass.control.title = chromeDescription + "部分开启，点击全部开启";
       const follow = followsGlass(activeArea);
       const active = Boolean(current.enabled ?? follow);
       const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
@@ -1918,7 +1937,7 @@
         const [area, label] = areaNames[index];
         const custom = Object.keys(overrides(area)).length > 0;
         item.toggleAttribute?.("data-custom", custom);
-        const isOn = enabled && Boolean(overrides(area).enabled ?? followsGlass(area));
+        const isOn = isEnabled(area);
         item.title = label + (isOn ? " · 玻璃已开启" : " · 玻璃已关闭") +
           (custom ? " · 已自定义" : " · 跟随默认");
         item.setAttribute("aria-checked", String(area === activeArea));
@@ -3964,6 +3983,9 @@
         pendingSettings.set(layer.kind, layer);
         if (layer.kind !== key) writes.delete(layer.kind);
       }
+      // Map.set alone keeps an old position. A repeated group toggle must
+      // run after any intervening single-region reset (and vice versa).
+      writes.delete(key);
       writes.set(key, { action, layers });
       publishPreview();
       if (busy) { refresh(); return; }
