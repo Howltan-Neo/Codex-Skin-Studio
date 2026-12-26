@@ -76,6 +76,10 @@ try {
   // Hold a real video transfer just before commit, leaving the old image on
   // screen. Exercise the watcher's signal independently of any dock action.
   await evaluate(`document.body.insertAdjacentHTML("afterbegin", '<div data-app-shell-frame="true" data-app-shell-application-menu-bar="true"><div><div role="menubar" data-orientation="horizontal"><button role="menuitem" aria-haspopup="menu">Help</button></div></div></div>')`);
+  const setMotion = value => command("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value }]
+  });
+  await setMotion("no-preference");
   const currentSettings = await readStudioPreferences(pause, image.wallpaperIdentity);
   assert.equal(await mountControls({ evaluate, send: command }, source, studioControlValues(currentSettings, image)), true);
   const badge = `document.querySelector('[data-codex-skin-studio]').shadowRoot.querySelector(".wallpaper-loading")`;
@@ -104,7 +108,7 @@ try {
   await signal("quick", false);
   await settle();
   assert.equal(await evaluate(`!!${badge}`), false, "A fast delivery never reveals the badge");
-  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await setMotion("reduce");
   await signal("old", true);
   await signal("latest", true);
   await signal("old", false);
