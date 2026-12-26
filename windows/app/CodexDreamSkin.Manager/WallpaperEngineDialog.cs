@@ -131,7 +131,7 @@ internal sealed class WallpaperEngineDialog : Form
   private readonly StudioNumber _playbackMinutes = new() { Minimum = 1, Maximum = 1440, Width = 60 };
   private readonly StudioChoice _playbackOrder = new() { Width = 104, Height = 34 };
   private readonly ToolTip _hints = new();
-  private readonly System.Windows.Forms.Timer _preloadTimer = new() { Interval = 350 };
+  private readonly System.Windows.Forms.Timer _preloadTimer = new() { Interval = 110 };
   private string? _preloadId;
   private readonly Label _galleryHeading = new() { AutoSize = true };
   private readonly FlowLayoutPanel _editor = new() { AutoSize = true, Dock = DockStyle.Fill, Visible = false };
@@ -580,7 +580,7 @@ internal sealed class WallpaperEngineDialog : Form
       _rotation.HintWallpaper(_hinted = null);
       return;
     }
-    _preloadTimer.Interval = _preloadId is null ? 1800 : 350;
+    _preloadTimer.Interval = _preloadId is null ? 1800 : 110;
     _preloadTimer.Start();
   }
 

@@ -422,7 +422,7 @@ try {
     state.setStudioEffects({ ...neutral, brightness: 80 });
     if (sceneFilter() !== "brightness(0.8) blur(0px)" ||
         getComputedStyle(document.body, "::before").filter !== "brightness(0.8)")
-      throw new Error("The no-op spatial filter must be confined to the scene");
+      throw new Error("The no-op spatial filter must not affect static artwork");
     if (!state.previewStudioWallpaper({ opacity: 1, effects: { ...neutral, blur: 4 } }) ||
         sceneFilter() !== "blur(4px)" ||
         !state.previewStudioWallpaper({ opacity: 1, effects: neutral }) ||
@@ -2994,6 +2994,33 @@ try {
     return renderer.analysis?.accentRgb && document.documentElement.hasAttribute('data-dream-wallpaper-colors');
   })()`), "The decoded video frame should supply a wallpaper palette");
   const videoBefore = await evaluate(`${active}.mediaUrl`);
+  // A screen capture or workspace overlay can change how Windows composites an
+  // unfiltered video on HDR displays. Keep the decoded layer on the filtered
+  // path even for neutral settings, including the paused preview keyframe.
+  assert.deepEqual(await evaluate(`(() => {
+    const renderer = ${active};
+    const movie = document.getElementById("codex-dream-skin-media");
+    const neutral = { brightness: 100, contrast: 100, saturation: 100, dim: 0, blur: 0, flip: 0 };
+    const videoFilter = () => getComputedStyle(movie).filter;
+    const stillFilter = () => getComputedStyle(document.body, "::before").filter;
+    const values = [videoFilter(), stillFilter()];
+    renderer.setStudioEffects({ ...neutral, brightness: 80, contrast: 110, saturation: 90 });
+    values.push(videoFilter(), stillFilter());
+    for (const blur of [4, 0]) {
+      if (!renderer.previewStudioWallpaper({ opacity: 1, effects: { ...neutral, blur } }))
+        throw new Error("Expected a live video preview");
+      values.push(videoFilter());
+    }
+    renderer.previewStudioWallpaper(null);
+    values.push(videoFilter());
+    renderer.setStudioEffects(neutral);
+    return [...values, videoFilter(), stillFilter(), movie === document.getElementById("codex-dream-skin-media")];
+  })()`), [
+    "blur(0px)", "none",
+    "brightness(0.8) contrast(1.1) saturate(0.9) blur(0px)", "brightness(0.8) contrast(1.1) saturate(0.9)",
+    "blur(4px)", "blur(0px)", "brightness(0.8) contrast(1.1) saturate(0.9) blur(0px)",
+    "blur(0px)", "none", true,
+  ]);
   assert.ok(await evaluate(`(() => {
     const renderer = ${active};
     const movie = document.getElementById("codex-dream-skin-media");
@@ -3519,6 +3546,11 @@ try {
   await evaluate(`${root}.querySelector('#studio-tab-play').focus()`);
   await new Promise((ready) => setTimeout(ready, 30));
   assert.deepEqual(await readControlAction(session), { action: null, hint: { id: null } });
+  // Focus can warm the target but must not submit a switch.
+  await evaluate(root + '.querySelector(".studio-bar button[aria-label=下一张壁纸]").focus()');
+  assert.deepEqual(await readControlAction(session), { action: null, hint: { operation: "next-active" } });
+  await evaluate(root + '.querySelector("#studio-tab-play").focus()');
+  assert.deepEqual(await readControlAction(session), { action: null, hint: { id: null } });
   await evaluate(`${root}.querySelector('[aria-label="收藏当前壁纸"]').click()`);
   assert.deepEqual(await readControlAction(session), {
     action: null, workspace: { operation: "favorite", id: "fixture-scene", enabled: true },
@@ -3735,13 +3767,26 @@ try {
   const quickNext = `${root}.querySelector('.studio-bar [aria-label="下一张壁纸"]')`;
   await evaluate(`${quickNext}.click(); ${quickNext}.click()`);
   assert.equal(await evaluate(`${quickNext}.disabled`), true);
+  const loading = `${root}.querySelector('.wallpaper-loading')`;
+  const settleActivity = () => evaluate("new Promise(resolve => setTimeout(resolve, 360))");
+  await settleActivity();
+  assert.deepEqual(await evaluate(`(() => {
+    const badge = ${loading};
+    return [badge?.textContent, badge?.getAttribute("role"), !!badge?.closest(".studio-current"),
+      getComputedStyle(badge).pointerEvents, badge.querySelector("svg").getAnimations().length];
+  })()`), ["正在切换壁纸", "status", true, "none", 1]);
+  await screenshot("workspace-loading.png");
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
   assert.deepEqual(await readControlAction(session), { action: null });
   await finishStudioWorkspace(session, { current: { id: "wallpaper-1", title: "Wallpaper 1", type: "场景" } });
   assert.equal(await evaluate(`${root}.querySelector('.studio-current strong').textContent`), "Wallpaper 1");
   assert.equal(await evaluate(`${quickNext}.disabled`), false);
+  await settleActivity();
+  assert.equal(await evaluate(`!!${loading}`), false);
   await evaluate(`${root}.querySelector('.studio-tile[data-id="wallpaper-2"]').click()`);
   assert.equal((await readControlAction(session)).workspace.id, "wallpaper-2");
+  await settleActivity();
+  assert.equal(await evaluate(`${loading}?.textContent`), "正在应用壁纸");
   await evaluate(`(() => {
     const root = ${root};
     root.querySelector('.studio-tile[data-id="wallpaper-3"]').click();
@@ -3879,15 +3924,30 @@ try {
     .find(button => button.textContent === '下一张壁纸')`;
   await evaluate(`(${nextFromMenu}).click()`);
   assert.equal(await evaluate(`(${nextFromMenu}).disabled`), true);
+  await settleActivity();
+  assert.equal(await evaluate(`!!${loading}?.closest('[aria-label="外观菜单"] [data-icon="next"]')`), true);
+  await screenshot("menu-loading.png");
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
   await finishStudioWorkspace(session, null, "没有找到可切换的下一张壁纸。");
   const menuStatus = `${root}.querySelector('[aria-label="外观菜单"] [role="status"]')`;
   assert.equal(await evaluate(`${menuStatus}.hidden`), false);
   assert.equal(await evaluate(`${menuStatus}.textContent`), "没有找到可切换的下一张壁纸。");
+  await settleActivity();
+  assert.equal(await evaluate(`!!${loading}`), false, "Failed commands release the floating indicator");
   await evaluate(`(${nextFromMenu}).click()`);
   assert.deepEqual(await readControlAction(session), { action: null, workspace: { operation: "next-active" } });
-  await finishStudioWorkspace(session, { current: { id: "wallpaper-2", title: "Wallpaper 2" } });
+  const targetIdentity = "a".repeat(64);
+  await finishStudioWorkspace(session, { current: { id: "wallpaper-2", title: "Wallpaper 2", appearanceIdentity: targetIdentity } });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
+  await settleActivity();
+  assert.equal(await evaluate(`${loading}?.matches(":popover-open")`), true, "The pending frame outlives the closed menu");
+  await evaluate(`(() => {
+    const controls = window.__CODEX_SKIN_STUDIO_CONTROLS__;
+    controls.wallpaperTransfer("next", "${targetIdentity}", true);
+    controls.wallpaperTransfer("next", "${targetIdentity}", false);
+  })()`);
+  await settleActivity();
+  assert.equal(await evaluate(`!!${loading}`), false, "The completed handoff clears the waiting state");
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`(() => {
     const menu = ${root}.querySelector('[aria-label="外观菜单"]');
@@ -3903,10 +3963,12 @@ try {
   })()`);
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('codex-dream-skin-media')).opacity"), "0.35");
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).filter`), "blur(0px)");
   assert.deepEqual(await readControlAction(session), { action: null });
   await evaluate(`${root}.querySelector('[data-setting="set-reveal"]').blur()`);
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   assert.equal(await evaluate("getComputedStyle(document.getElementById('codex-dream-skin-media')).opacity"), "1");
+  assert.equal(await evaluate(`getComputedStyle(${mediaBox}).filter`), "blur(0px)");
   await evaluate(`${root}.querySelector('.trigger').click(); ${root}.querySelector('.trigger').click()`);
   await evaluate(`[...${root}.querySelectorAll('[aria-label="外观菜单"] button')]
     .find(button => button.textContent === '开启专注模式').click()`);

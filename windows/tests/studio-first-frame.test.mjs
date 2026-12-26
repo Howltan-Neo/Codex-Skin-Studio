@@ -72,6 +72,26 @@ for (const inspector of [true, false]) {
   });
 }
 
+test("encoder probing stops at the first supported mode until a fallback is needed", async () => {
+  const start = code.indexOf("async function* encoderChoices");
+  const end = code.indexOf("// A scene can finish loading", start);
+  const probes = [];
+  const encoderChoices = runInNewContext(code.slice(start, end) + "\nencoderChoices", {
+    sceneSize: (w, h) => [w, h], tierRates: [60], balanced: 1,
+    VideoEncoder: { async isConfigSupported(config) { probes.push(config); return { supported: true }; } },
+  });
+  const choices = encoderChoices(2560, 1440, 0);
+  const first = (await choices.next()).value;
+  assert.equal(probes.length, 1);
+  assert.equal(first.width, 2560);
+  assert.equal(first.height, 1440);
+  assert.equal(first.framerate, 60);
+  assert.equal(first.hardwareAcceleration, "prefer-hardware");
+  const second = (await choices.next()).value;
+  assert.equal(probes.length, 2);
+  assert.equal(second.hardwareAcceleration, "no-preference");
+});
+
 for (const fps of [15, 30, 60]) {
   test(`live: ${fps} Hz pacing survives jitter, reference requests and visibility changes`, async () => {
     let time = 0, stop, requested = false, playing = false, missed = false;

@@ -11,6 +11,7 @@ PlaylistSyncTests.Run();
 SceneWidgetStoreTests.Run();
 GalleryLayoutTests.Run();
 GallerySortingTests.Run();
+WallpaperNextPreloadTests.Run();
 StudioUsageTests.Run();
 RetiredSceneCacheTests.Run();
 const string threadLink = "codex://threads/01234567-89ab-4def-8123-456789abcdef";
@@ -101,6 +102,7 @@ static void CheckWorkspaceTitles()
 var fixture = Directory.CreateTempSubdirectory("dreamskin-workshop-tests-");
 try
 {
+  WallpaperSwitchTests.Run(fixture.FullName);
   var config = Path.Combine(fixture.FullName, "manager-settings.json");
   var settingsStore = new SettingsStore(config);
   settingsStore.Save(settingsStore.Load());

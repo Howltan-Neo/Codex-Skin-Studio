@@ -13,6 +13,30 @@ internal static class RetiredSceneCache
   private static bool IsRoot(DirectoryInfo root) =>
     root.Exists && root.Name == "scene-live" && !Linked(root) && root.Parent is { } parent && !Linked(parent);
 
+  internal static async Task CleanAsync(string root, string id)
+  {
+    if (!IsSession(id) || !IsRoot(new DirectoryInfo(root))) return;
+    string directory = Path.Combine(root, id);
+    string? retirement = null;
+    // The renderer can exit before its file locks disappear. Retry only the
+    // generated directory that this instance created, off the UI thread.
+    foreach (int wait in new[] { 70, 110, 220, 380, 680 })
+    {
+      await Task.Delay(wait).ConfigureAwait(false);
+      try
+      {
+        if (!Directory.Exists(directory) || Path.GetDirectoryName(directory) != root ||
+            Path.GetFileName(directory) != id || File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)
+            || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return;
+        if (wait == 220) retirement = RetiredSceneCache.Record(root, id);
+        Directory.Delete(directory, recursive: true);
+        if (retirement is not null) File.Delete(retirement);
+        return;
+      }
+      catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+  }
+
   internal static string? Record(string root, string id)
   {
     try

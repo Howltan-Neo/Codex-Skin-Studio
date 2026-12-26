@@ -330,6 +330,15 @@ internal static class WallpaperEngineReferenceCatalog
     }
   }
 
+  internal static bool ValidWorkshopVideo(string directory, string original, string relative) =>
+    Path.IsPathFullyQualified(original) &&
+    (Path.GetExtension(original).ToLowerInvariant() is ".mp4" or ".webm") &&
+    TryGetWorkshopDirectory(new WallpaperEngineReference {
+      WorkshopRoot = Path.GetDirectoryName(directory) ?? "", WorkshopId = Path.GetFileName(directory),
+      RelativePath = relative
+    }, out var project) && project.Equals(directory, StringComparison.OrdinalIgnoreCase) &&
+    string.Equals(GetBoundedFile(project, original, MaxWorkshopVideoBytes), original, StringComparison.OrdinalIgnoreCase);
+
   private static bool TryGetWorkshopDirectory(WallpaperEngineReference reference, out string projectDirectory)
   {
     projectDirectory = string.Empty;

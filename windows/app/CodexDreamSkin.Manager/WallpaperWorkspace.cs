@@ -65,10 +65,33 @@ internal sealed class WallpaperWorkspace : IDisposable
         var bytes = new byte[length];
         await pipe.ReadExactlyAsync(bytes, timeout.Token).ConfigureAwait(false);
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
-        var value = document.RootElement.GetProperty("id");
-        var id = value.ValueKind == JsonValueKind.Null ? null : value.GetString();
-        if (id?.Length > 64) continue;
-        _dispatcher.Post(_ => { if (!lifetime.IsCancellationRequested) _rotation.HintWallpaper(id); }, null);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) continue;
+        if (root.TryGetProperty("operation", out var operation))
+        {
+          if (operation.ValueKind != JsonValueKind.String ||
+              operation.GetString() is not ("next" or "next-active" or "favorite-next")) continue;
+          var target = operation.GetString();
+          _dispatcher.Post(_ =>
+          {
+            if (lifetime.IsCancellationRequested) return;
+            if (target == "next-active") _rotation.HintNextActive();
+            else _rotation.HintNext(target == "favorite-next");
+          }, null);
+        }
+        else
+        {
+          if (!root.TryGetProperty("id", out var value) ||
+              value.ValueKind is not (JsonValueKind.Null or JsonValueKind.String)) continue;
+          var id = value.ValueKind == JsonValueKind.Null ? null : value.GetString();
+          if (id?.Length > 64) continue;
+          _dispatcher.Post(_ =>
+          {
+            if (lifetime.IsCancellationRequested) return;
+            if (id is null) _rotation.HintNext(null);
+            _rotation.HintWallpaper(id);
+          }, null);
+        }
         await pipe.WriteAsync(new byte[] { 1 }, timeout.Token).ConfigureAwait(false);
       }
       catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
@@ -357,6 +380,7 @@ internal sealed class WallpaperWorkspace : IDisposable
       current = new
       {
         id = active?.Id,
+        appearanceIdentity = status.AppearanceIdentity,
         widgets,
         title = status.ActiveTheme,
         type = active?.TypeLabel,

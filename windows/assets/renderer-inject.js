@@ -60,7 +60,7 @@
   const VERSION = __DREAM_SKIN_VERSION_JSON__;
   const STYLE_REVISION = __DREAM_SKIN_STYLE_REVISION_JSON__;
   const PAYLOAD_REVISION = __DREAM_SKIN_PAYLOAD_REVISION_JSON__;
-  const THEME = themeConfig && typeof themeConfig === "object" ? themeConfig : {};
+  let THEME = themeConfig && typeof themeConfig === "object" ? themeConfig : {};
   // "wallpaper-only" (default) keeps the official UI untouched: the renderer
   // only writes the wallpaper layers and the surface-transparency knobs, and
   // the CSS gates every color/font/layout override behind
@@ -100,8 +100,8 @@
   for (const { selector, replacement } of CSS_PREDICATES) {
     cssText = cssText.replaceAll(selector, replacement);
   }
-  const ART = THEME.art && typeof THEME.art === "object" ? THEME.art : {};
-  const ART_METADATA = THEME.artMetadata && typeof THEME.artMetadata === "object"
+  let ART = THEME.art && typeof THEME.art === "object" ? THEME.art : {};
+  let ART_METADATA = THEME.artMetadata && typeof THEME.artMetadata === "object"
     ? THEME.artMetadata : null;
   const ANALYSIS_CACHE_KEY = "__CODEX_DREAM_SKIN_ANALYSIS_CACHE__";
   const THEME_VARIABLES = [
@@ -110,7 +110,7 @@
     "--ds-auto-text", "--ds-auto-muted", "--ds-auto-link", "--ds-auto-surface", "--ds-auto-raised",
     "--ds-auto-accent", "--ds-auto-ink", "--ds-auto-contrast", "--ds-auto-button-shade",
     "--ds-glass-filter", "--ds-glass-blur", "--ds-glass-gloss",
-    "--ds-wallpaper-filter", "--ds-scene-filter", "--ds-wallpaper-transform",
+    "--ds-wallpaper-filter", "--ds-motion-filter", "--ds-wallpaper-transform",
     "--ds-bg", "--ds-panel", "--ds-panel-2", "--ds-green", "--ds-lime", "--ds-on-accent",
     "--ds-cyan", "--ds-purple", "--ds-text", "--ds-muted", "--ds-line",
     "--ds-bg-rgb", "--ds-panel-rgb", "--ds-panel-2-rgb", "--ds-accent-rgb",
@@ -253,14 +253,16 @@
   window[STYLE_REGISTRY_KEY] = styleRegistry;
   const decodeBase64 = (value) => typeof Uint8Array.fromBase64 === "function"
     ? Uint8Array.fromBase64(value) : Uint8Array.from(atob(value), (byte) => byte.charCodeAt(0));
-  const artUrl = (() => {
+  const makeArtUrl = (artDataUrl) => {
     if (!artDataUrl) return null;
     const comma = artDataUrl.indexOf(",");
     if (comma < 0) return null;
     const mime = /^data:([^;,]+)/.exec(artDataUrl)?.[1] || "image/png";
     const bytes = decodeBase64(artDataUrl.slice(comma + 1));
     return URL.createObjectURL(new Blob([bytes], { type: mime }));
-  })();
+  };
+  let artUrl = makeArtUrl(artDataUrl);
+  let stagedArt = null;
 
   // The blob URL owns the bytes now. Do not close over the encoded image
   // in the document's long-lived observers and playback callbacks.
@@ -270,7 +272,7 @@
     const numeric = Number(value);
     return Number.isFinite(numeric) && numeric >= min && numeric <= max ? numeric : fallback;
   };
-  const videoConfig = {
+  const describeMedia = (rawMedia) => ({
     mediaType: rawMedia.type === "video" ? "video" : "image",
     transport: rawMedia.transport === "poster" ? "poster" : "video",
     posterTime: numberIn(rawMedia.posterTime, 0, 7200, 2),
@@ -280,7 +282,8 @@
     streamUrl: typeof rawMedia.streamUrl === "string" ? rawMedia.streamUrl : null,
     streamCodec: typeof rawMedia.codec === "string" ? rawMedia.codec : "avc1.42c01f",
     wallpaperReveal: numberIn(rawMedia.opacity, 0, 1, 1),
-  };
+  });
+  const videoConfig = describeMedia(rawMedia);
   let stagedVideo = videoConfig.mediaType === "video"
     ? window.__CODEX_SKIN_STUDIO_VIDEO__?.take?.(PAYLOAD_REVISION) ?? null : null;
   let mediaUrl = stagedVideo?.url ?? null;
@@ -1305,17 +1308,20 @@
       return;
     }
     const image = new window.Image();
+    const requested = artUrl;
     let settled = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(analysisTimer);
+      clearTimeout(timeout);
+      if (requested !== artUrl) { resolve(null); return; }
       metrics.analysisMs = Number((now() - startedAt).toFixed(3));
       resolve(value);
     };
-    analysisTimer = setTimeout(() => finish(null), 6000);
+    const timeout = analysisTimer = setTimeout(() => finish(null), 6000);
     image.onerror = () => finish(null);
     image.onload = () => {
+      if (requested !== artUrl) { finish(null); return; }
       try { finish(inspectArt(image, image.naturalWidth, image.naturalHeight)); }
       catch { finish(null); }
     };
@@ -2548,12 +2554,9 @@
       const height = source.videoHeight || source.naturalHeight || source.height;
       if (!(width > 1 && height > 1)) return null;
       const canvas = scene || document.createElement("canvas");
-      if (scene) {
-        // Transfer the already-rendered front buffer to the exit transition.
-        // The old decoder is torn down immediately after this snapshot.
-        canvas.removeAttribute("id");
-        canvas.remove();
-      } else {
+      // Keep the live canvas attached until the swap actually commits.
+      // A refused hot swap can then reuse it in the full installation.
+      if (!scene) {
         const scale = Math.min(1, 2560 / Math.max(width, height));
         canvas.width = Math.round(width * scale);
         canvas.height = Math.round(height * scale);
@@ -2630,7 +2633,9 @@
         stream.rebase = false;
         stream.start = { at: now, timestamp: stream.frames[0].timestamp };
       } else if (!stream.start) {
-        stream.start = { at: now + (stream.resuming ? 0 : lead(stream)), timestamp: next };
+        // Start after one short packet. Keep the full recovery budget for
+        // jitter and overflow instead of delaying every first frame by it.
+        stream.start = { at: now + (stream.resuming ? 0 : Math.min(64, lead(stream))), timestamp: next };
       } else if (now > stream.start.at + (next - stream.start.timestamp) / 1000 + discontinuityMs) {
         // After a blocked animation frame, present the freshest decoded image
         // now. Rebuffering the old queue would extend the visible stall.
@@ -2883,10 +2888,10 @@
     const filter = filters.join(" ");
     return {
       filter: filter || "none",
-      // Keep the live canvas on a consistent filter path, including during slider
-      // previews. Without a spatial filter Chromium can leave vertical strips of
-      // stale backdrop pixels when a small foreground SVG repaints over glass.
-      sceneFilter: blur ? filter : [...filters, "blur(0px)"].join(" "),
+      // Preserve a spatial filter even at zero blur. On Windows HDR desktops
+      // unfiltered video can change brightness when a popup or capture changes
+      // compositing. Live canvases also need this to avoid stale glass strips.
+      motionFilter: blur ? filter : [...filters, "blur(0px)"].join(" "),
       transform: `scale(${flip ? -scale : scale}, ${scale})`,
     };
   }
@@ -2913,7 +2918,7 @@
     const canvas = document.getElementById(STUDIO_SCENE_ID);
     const layer = canvas?.hasAttribute("data-ready") ? canvas : document.getElementById(MEDIA_ID) ?? document.body;
     const still = layer === document.body;
-    const frame = { opacity, filter: layer === canvas ? effects.sceneFilter : effects.filter };
+    const frame = { opacity, filter: still ? effects.filter : effects.motionFilter };
     if (framing) {
       const { mode, zoom, x, y } = framing;
       frame[still ? "backgroundSize" : "objectFit"] = mode;
@@ -2953,6 +2958,7 @@
     window[DISABLED_KEY] = true;
     const root = document.documentElement;
     clearStudioSceneFrame();
+    discardStagedArt();
     for (const name of ROOT_ATTRS) root?.removeAttribute(name);
     for (const attribute of [...(root?.attributes || [])]) {
       if (attribute.name.startsWith("data-dream-")) root.removeAttribute(attribute.name);
@@ -3153,6 +3159,8 @@
     isStudioSceneActive: sceneVisible,
     setStudioScenePacket,
     captureStudioWallpaper,
+    prepareStudioArtwork,
+    replaceStudioWallpaper,
     getStudioSceneStats() {
       return sceneWorker?.stats ? { ...sceneWorker.stats, worker: true, presented: sceneWorker.presented } : localScene.stats();
     },
@@ -3175,7 +3183,7 @@
       if (!frame) return false;
       const style = document.documentElement.style;
       setStylePropertyIfChanged(style, "--ds-wallpaper-filter", frame.filter);
-      setStylePropertyIfChanged(style, "--ds-scene-filter", frame.sceneFilter);
+      setStylePropertyIfChanged(style, "--ds-motion-filter", frame.motionFilter);
       setStylePropertyIfChanged(style, "--ds-wallpaper-transform", frame.transform);
       return true;
     },
@@ -3329,11 +3337,15 @@
     if (!analysis || state?.installToken !== installToken || window[DISABLED_KEY]) return;
     artAnalysis = analysis;
     state.analysis = analysis;
+    cacheArtwork(analysis);
+    ensure({ root: true });
+  }
+
+  function cacheArtwork(analysis) {
     if (typeof THEME.artKey === "string") {
       analysisCache.set(THEME.artKey, analysis);
       while (analysisCache.size > 8) analysisCache.delete(analysisCache.keys().next().value);
     }
-    ensure({ root: true });
   }
 
   function sampleVideoArtwork(media) {
@@ -3343,9 +3355,112 @@
     catch { /* The native appearance remains available when a frame cannot be sampled. */ }
   }
 
-  const analysisPromise = artAnalysis || !artUrl ? Promise.resolve(null) : analyzeArt();
-  window[STATE_KEY].analysisTimer = analysisTimer;
-  analysisPromise.then(acceptArtwork).catch(() => {});
+  function analyzeCurrentArtwork() {
+    const requested = artUrl;
+    if (!artAnalysis && requested) {
+      analyzeArt().then(value => { if (requested === artUrl) acceptArtwork(value); }).catch(() => {});
+    }
+    window[STATE_KEY].analysisTimer = analysisTimer;
+  }
+
+  // Windows opts in only for two validated wallpaper-only payloads with
+  // identical runtime, selectors and CSS. Keep the shell, observers, chat
+  // annotations and stylesheet. Rebuilding them scales with conversation size.
+  function discardStagedArt() {
+    if (!stagedArt) return;
+    clearTimeout(stagedArt.expire);
+    URL.revokeObjectURL(stagedArt.url);
+    stagedArt = null;
+  }
+
+  // Reuse the exact blob checked by Image.decode(). Keep this separate
+  // from the active wallpaper until the watcher has rechecked its source.
+  async function prepareStudioArtwork(revision, data) {
+    if (window[STATE_KEY]?.installToken !== installToken || window[DISABLED_KEY] ||
+        !/^[a-f0-9]{20}$/.test(revision) || typeof data !== "string" ||
+        !/^data:image\/(png|jpeg|gif|webp);base64,/.test(data)) return false;
+    discardStagedArt();
+    const stage = stagedArt = { revision, url: makeArtUrl(data), image: new Image() };
+    let timer;
+    try {
+      stage.image.src = stage.url;
+      const ready = await Promise.race([
+        stage.image.decode().then(() => stage.image.naturalWidth > 0 && stage.image.naturalHeight > 0),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); }),
+      ]);
+      if (ready && stagedArt === stage) {
+        stage.expire = setTimeout(() => { if (stagedArt === stage) discardStagedArt(); }, 8000);
+        return true;
+      }
+    } catch { /* Decode failures leave the current frame and colors intact. */ }
+    finally { clearTimeout(timer); }
+    if (stagedArt === stage) discardStagedArt();
+    return false;
+  }
+
+  function replaceStudioWallpaper(expected, revision, theme) {
+    const state = window[STATE_KEY];
+    if (state?.installToken !== installToken || window[DISABLED_KEY] || state.revision !== expected ||
+        UI_MODE !== "wallpaper-only" || theme?.ui !== UI_MODE || !theme.media || !validFraming(theme.wallpaperFraming) ||
+        !["image", "video"].includes(theme.media.type) || videoConfig.streamUrl || videoConfig.transport !== "video" ||
+        mediaTransfer || !document.body || !/^[a-f0-9]{20}$/.test(revision)) return false;
+    const config = describeMedia(theme.media);
+    if (config.streamUrl || config.transport !== "video") return false;
+    const isVideo = config.mediaType === "video";
+    const prepared = !isVideo && stagedArt?.revision === revision && stagedArt.expire ? stagedArt : null;
+    const staged = isVideo ? window.__CODEX_SKIN_STUDIO_VIDEO__?.take?.(revision) : null;
+    if (isVideo ? !staged : !prepared) return false;
+    const nextArt = prepared?.url ?? null;
+    if (prepared) {
+      clearTimeout(prepared.expire);
+      stagedArt = null;
+    }
+    const oldArt = artUrl;
+    if (analysisTimer) clearTimeout(analysisTimer);
+    analysisTimer = null;
+    cancelWallpaperPreview();
+    clearStudioSceneFrame();
+    stopStream();
+    document.getElementById(MEDIA_ID)?.remove();
+    mediaWatch.time = null;
+    mediaWatch.at = 0;
+    stagedVideo = staged;
+    mediaUrl = staged?.url ?? null;
+    artUrl = nextArt;
+    THEME = theme;
+    ART = theme.art ?? {};
+    ART_METADATA = theme.artMetadata ?? null;
+    wallpaperFraming = theme.wallpaperFraming;
+    panelTransparency = theme.userTransparency;
+    artAnalysis = analysisCache.get(theme.artKey) ?? null;
+    if (artAnalysis && !Array.isArray(artAnalysis.swatches)) artAnalysis = null;
+    if (artAnalysis) metrics.analysisCacheHits++;
+    else {
+      // Sample before writing root styles. Installing a default palette
+      // first would repaint the entire conversation twice on each switch.
+      const source = prepared?.image ?? staged?.element;
+      const start = now();
+      try {
+        metrics.analysisRuns++;
+        artAnalysis = inspectArt(source, source.naturalWidth || source.videoWidth, source.naturalHeight || source.videoHeight);
+        cacheArtwork(artAnalysis);
+      } catch { /* The normal async decoder can retry missing video frames. */ }
+      metrics.analysisMs = Number((now() - start).toFixed(3));
+    }
+    Object.assign(videoConfig, config);
+    Object.assign(state.config, config);
+    Object.assign(state, { artUrl, mediaUrl, artMetadata: ART_METADATA, analysis: artAnalysis,
+      themeId: theme.id || "custom" });
+    try { ensure({ root: true }); }
+    finally { if (oldArt) URL.revokeObjectURL(oldArt); }
+    // A failed paint must never acknowledge the new revision. The next
+    // delivery then uses the complete installer, including video staging.
+    state.revision = revision;
+    analyzeCurrentArtwork();
+    return true;
+  }
+
+  analyzeCurrentArtwork();
   return {
     installed: true,
     version: VERSION,

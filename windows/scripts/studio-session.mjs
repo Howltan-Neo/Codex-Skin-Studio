@@ -180,16 +180,21 @@ function exchangeStudioFrame(payload, coversOnly, deadline) {
 
 let hintPending;
 let hintSending = false;
-export function requestStudioHint(id) {
-  if (id !== null && (typeof id !== "string" || id.length < 1 || id.length > 64)) return;
-  hintPending = id;
+export function requestStudioHint(id, operation) {
+  if (operation !== undefined) {
+    if (!["next", "next-active", "favorite-next"].includes(operation)) return;
+    hintPending = { operation };
+  } else {
+    if (id !== null && (typeof id !== "string" || id.length < 1 || id.length > 64)) return;
+    hintPending = { id };
+  }
   if (hintSending) return;
   hintSending = true;
   void (async () => {
     while (hintPending !== undefined) {
       const current = hintPending;
       hintPending = undefined;
-      const payload = Buffer.from(JSON.stringify({ id: current }), "utf8");
+      const payload = Buffer.from(JSON.stringify(current), "utf8");
       const prefix = Buffer.alloc(4);
       prefix.writeUInt32LE(payload.length);
       await new Promise((resolve) => {
@@ -566,11 +571,15 @@ export async function applyStudioAction(pauseFile, action, identity = null) {
   }
 }
 
-export function prepareImage(session, dataUrl) {
+export function prepareImage(session, dataUrl, stageRevision = null) {
   if (!dataUrl) return Promise.resolve(true);
   return session.evaluate(`(async () => {
+    const data = ${JSON.stringify(dataUrl)};
+    const revision = ${JSON.stringify(stageRevision)};
+    const state = window.__CODEX_DREAM_SKIN_STATE__;
+    if (revision && state?.prepareStudioArtwork) return state.prepareStudioArtwork(revision, data);
     const image = new Image();
-    image.src = ${JSON.stringify(dataUrl)};
+    image.src = data;
     let timer;
     try {
       return await Promise.race([
@@ -597,6 +606,26 @@ export async function beginVideoStage(session, revision, expectedSize) {
       probe.load();
       probe = null;
     };
+    async function decode(blob) {
+      objectUrl = URL.createObjectURL(blob);
+      probe = document.createElement('video');
+      probe.muted = true;
+      probe.preload = 'auto';
+      let readyTimer;
+      try {
+        const readiness = new Promise((resolve) => {
+          probe.addEventListener('loadeddata', () => resolve(probe.videoWidth > 0), {once: true});
+          probe.addEventListener('error', () => resolve(false), {once: true});
+          readyTimer = setTimeout(() => resolve(false), 4500);
+        });
+        probe.src = objectUrl;
+        decoded = await readiness && window[key] === stage;
+        return decoded;
+      } finally {
+        clearTimeout(readyTimer);
+        if (!decoded) releaseProbe();
+      }
+    }
     const stage = {
       beginMedia({mime, size}) {
         if (input || objectUrl || !['video/mp4', 'video/webm'].includes(mime) ||
@@ -622,6 +651,27 @@ export async function beginVideoStage(session, revision, expectedSize) {
           return true;
         } catch { return false; }
       },
+      // Sibling windows in the same storage partition can obtain the original
+      // bytes directly from Chromium. Never fetch a network or file URL, or
+      // share the URL that the other window will eventually revoke.
+      async copyMedia(url, mime) {
+        if (input || objectUrl || !['video/mp4', 'video/webm'].includes(mime) ||
+            typeof url !== 'string' || url.length > 256 || location.origin === 'null' ||
+            !url.startsWith('blob:' + location.origin + '/')) return false;
+        try {
+          const address = new URL(url);
+          if (address.protocol !== 'blob:' || address.origin !== location.origin ||
+              address.search || address.hash) return false;
+          const response = await fetch(address, { mode: 'same-origin', credentials: 'omit',
+            redirect: 'error', signal: AbortSignal.timeout(900) });
+          const size = ${JSON.stringify(expectedSize)};
+          if (!response.ok || response.headers.get('content-length') !== String(size) ||
+              response.headers.get('content-type') !== mime) return false;
+          const blob = await response.blob();
+          if (window[key] !== stage || input || objectUrl || blob.size !== size || blob.type !== mime) return false;
+          return await decode(blob);
+        } catch { return false; }
+      },
       async commitMedia() {
         if (!input || input.sealed || input.received !== input.size || objectUrl) return false;
         const transfer = input;
@@ -631,24 +681,7 @@ export async function beginVideoStage(session, revision, expectedSize) {
         if (window[key] !== stage || input !== transfer || !blob ||
             blob.size !== transfer.size || blob.type !== transfer.mime) return false;
         input = null;
-        objectUrl = URL.createObjectURL(blob);
-        probe = document.createElement('video');
-        probe.muted = true;
-        probe.preload = 'auto';
-        let readyTimer;
-        try {
-          const readiness = new Promise((resolve) => {
-            probe.addEventListener('loadeddata', () => resolve(probe.videoWidth > 0), {once: true});
-            probe.addEventListener('error', () => resolve(false), {once: true});
-            readyTimer = setTimeout(() => resolve(false), 4500);
-          });
-          probe.src = objectUrl;
-          decoded = await readiness && window[key] === stage;
-          return decoded;
-        } finally {
-          clearTimeout(readyTimer);
-          if (!decoded) releaseProbe();
-        }
+        return decode(blob);
       },
       take(revision) {
         if (revision !== ${JSON.stringify(revision)} || !decoded || !objectUrl || !probe) return null;
@@ -951,6 +984,7 @@ export async function mountControls(session, source, preferences, widgetRevision
         return pending.action;
       },
       get pendingIdentity() { return pending?.identity; },
+      wallpaperTransfer: view.wallpaperTransfer,
       pollWorkspace(changed) { view.pollWorkspace?.(changed); },
       takeWorkspace(channel = 'workspace', receipt = null) {
         const workspace = channels[channel];
@@ -962,6 +996,7 @@ export async function mountControls(session, source, preferences, widgetRevision
       takeHint() {
         const value = hint;
         hint = undefined;
+        if (value && typeof value === "object") return { operation: value.operation };
         return value === undefined ? null : { id: value };
       },
       finishWorkspace(value, error, channel = 'workspace', receipt = null) {

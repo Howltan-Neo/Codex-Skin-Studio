@@ -14,7 +14,7 @@
     <RootNamespace>CodexDreamSkin.Manager</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\codex-dream-skin.ico</ApplicationIcon>
-    <Version>2.4.5</Version>
+    <Version>2.4.6</Version>
     <Product>Codex Skin Studio</Product>
     <Description>One-click wallpaper manager for the official Codex Windows app.</Description>
     <Authors>CCDawn</Authors>
@@ -63,6 +63,7 @@
     <EmbeddedResource Include="..\..\studio-catalog\vendor\wallpaper-scan.mjs" LogicalName="DreamSkin.Engine.catalog.wallpaper-scan.mjs" />
     <EmbeddedResource Include="..\..\studio-catalog\vendor\LICENSE" LogicalName="DreamSkin.Engine.catalog.LICENSE" />
     <EmbeddedResource Include="..\..\studio-scene\live-host.mjs" LogicalName="DreamSkin.Engine.scene.live-host.mjs" />
+    <EmbeddedResource Include="..\..\studio-scene\scene-browser.mjs" LogicalName="DreamSkin.Engine.scene.scene-browser.mjs" />
     <EmbeddedResource Include="..\..\studio-scene\scene-audio-templates.mjs" LogicalName="DreamSkin.Engine.scene.scene-audio-templates.mjs" />
     <EmbeddedResource Include="..\..\studio-scene\live-client.js" LogicalName="DreamSkin.Engine.scene.live-client.js" />
     <EmbeddedResource Include="..\..\studio-scene\licenses\WebWallGL-MIT.txt" LogicalName="DreamSkin.Engine.scene.WebWallGL-MIT.txt" />

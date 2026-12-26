@@ -275,7 +275,7 @@ try {
   Copy-Item -LiteralPath $managerExePath -Destination $stagedManager
   New-Item -ItemType Directory -Path $sceneRoot | Out-Null
   $sceneSource = Join-Path $windowsRoot 'studio-scene'
-  foreach ($name in @('live-host.mjs', 'live-client.js', 'scene-audio-templates.mjs', 'licenses')) {
+  foreach ($name in @('live-host.mjs', 'scene-browser.mjs', 'live-client.js', 'scene-audio-templates.mjs', 'licenses')) {
     Copy-Item -LiteralPath (Join-Path $sceneSource $name) -Destination $sceneRoot -Recurse
   }
   Copy-Item -LiteralPath $pinnedScenePath -Destination $sceneRoot

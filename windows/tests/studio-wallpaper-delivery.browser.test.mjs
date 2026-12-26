@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { deliverWallpaper, loadPayload, startupPayload, studioControlValues } from "../scripts/injector.mjs";
-import { applyStudioAction, mountControls, readStudioPreferences } from "../scripts/studio-session.mjs";
+import { applyStudioAction, beginVideoStage, disposeVideoStage, mountControls, readStudioPreferences } from "../scripts/studio-session.mjs";
 import { openFixtureBrowser } from "./fixture-browser.mjs";
 
 const { profile, evaluate, command, close } = await openFixtureBrowser();
@@ -72,6 +73,59 @@ try {
   // disk after each navigation, with no old payload or cached preferences.
   const pause = join(profile, "paused"), identity = "b".repeat(64);
   const source = await readFile(resolve("windows/assets/studio-appearance.js"), "utf8");
+  // Hold a real video transfer just before commit, leaving the old image on
+  // screen. Exercise the watcher's signal independently of any dock action.
+  await evaluate(`document.body.insertAdjacentHTML("afterbegin", '<div data-app-shell-frame="true" data-app-shell-application-menu-bar="true"><div><div role="menubar" data-orientation="horizontal"><button role="menuitem" aria-haspopup="menu">Help</button></div></div></div>')`);
+  const setMotion = value => command("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value }]
+  });
+  await setMotion("no-preference");
+  const currentSettings = await readStudioPreferences(pause, image.wallpaperIdentity);
+  assert.equal(await mountControls({ evaluate, send: command }, source, studioControlValues(currentSettings, image)), true);
+  const badge = `document.querySelector('[data-codex-skin-studio]').shadowRoot.querySelector(".wallpaper-loading")`;
+  const controlsKey = "window.__CODEX_SKIN_STUDIO_CONTROLS__";
+  const settle = () => evaluate("new Promise(resolve => setTimeout(resolve, 360))");
+  let observed = false;
+  const delayed = { studioPayload: image, async evaluate(expr) {
+    if (!expr.endsWith("?.commitMedia()")) return evaluate(expr);
+    await settle();
+    assert.equal(await evaluate(`${active}.revision`), image.revision);
+    assert.deepEqual(await evaluate(`(() => {
+      const el = ${badge};
+      return [el?.textContent, el?.matches(":popover-open"), getComputedStyle(el).pointerEvents,
+        el.querySelector("svg").getAnimations().length];
+    })()`), ["正在切换壁纸", true, "none", 1]);
+    observed = true;
+    return false;
+  } };
+  await assert.rejects(deliverWallpaper(delayed, video, currentSettings, studioControlValues(currentSettings, video)),
+    /rejected the completed video transfer/);
+  assert.ok(observed, "The indicator was present while waiting on the decoder");
+  await settle();
+  assert.equal(await evaluate(`!!${badge}`), false);
+  const signal = (id, start) => evaluate(`${controlsKey}.wallpaperTransfer("${id}", "test", ${start})`);
+  await signal("quick", true);
+  await signal("quick", false);
+  await settle();
+  assert.equal(await evaluate(`!!${badge}`), false, "A fast delivery never reveals the badge");
+  await setMotion("reduce");
+  await signal("old", true);
+  await signal("latest", true);
+  await signal("old", false);
+  await settle();
+  assert.equal(await evaluate(`${badge}?.querySelector("svg").getAnimations().length`), 0);
+  await evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"))`);
+  assert.equal(await evaluate(`!!${badge}`), false);
+  await evaluate(`delete document.hidden; document.dispatchEvent(new Event("visibilitychange"))`);
+  await settle();
+  assert.equal(await evaluate(`${badge}?.textContent`), "正在切换壁纸");
+  await signal("latest", false);
+  await settle();
+  assert.equal(await evaluate(`!!${badge}`), false);
+  await command("Emulation.setEmulatedMedia", { features: [] });
+  console.log("PASS switch activity, fast completion, failure, supersession, reduced motion and visibility");
+
   const picture = await evaluate(`(() => {
     const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
     ctx.fillStyle = "#3676aa"; ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -128,8 +182,114 @@ try {
       ctx.drawImage(img, 0, 0); return [...ctx.getImageData(0, 0, 1, 1).data];
     })()`);
     assert.deepEqual(pixel, [54, 118, 170, 255], "Recreated renderer must actually show the wallpaper");
+    if (generation === 2) {
+      await evaluate(`window.keptStudio = ${active}; window.keptSheet = ${active}.styleSheet;`);
+      const swap = async (payload, hot = true) => {
+        assert.equal(await deliverWallpaper(newSession, payload, settings, studioControlValues(settings, payload)), true);
+        const info = await evaluate(`(() => {
+          const s = ${active}, v = document.getElementById("codex-dream-skin-media");
+          return { palette: !!s.analysis, ready: document.documentElement.getAttribute("data-dream-art-ready"),
+            kept: s === window.keptStudio && s.styleSheet === window.keptSheet,
+            revision: s.revision, type: s.config.mediaType, art: Boolean(s.artUrl),
+            video: !!v && v.readyState >= 2 && v.currentSrc === s.mediaUrl };
+        })()`);
+        // A transparent clear has no visible pixels and must also clear the old palette.
+        const palette = payload.theme.id !== "clear";
+        assert.deepEqual(info, { palette, ready: String(palette), kept: hot, revision: payload.revision, type: payload.mediaType,
+          art: payload.mediaType === "image", video: payload.mediaType === "video" });
+      };
+      const make = async (id, file, type) => {
+        const target = join(profile, id);
+        await mkdir(target);
+        await copyFile(file, join(target, type === "image" ? "bg.png" : "bg.webm"));
+        await writeFile(join(target, "theme.json"), JSON.stringify({
+          schemaVersion: 1, id, name: id, image: type === "image" ? "bg.png" : "bg.webm", media: { type },
+        }));
+        return loadPayload(target);
+      };
+      const blank = await make("clear", resolve("windows/assets/blank.png"), "image");
+      const moving = await make("clip", join(dir, "bg.webm"), "video");
+      assert.ok(blank.studioRenderer && blank.studioRenderer === moving.studioRenderer);
+      const missing = await evaluate(`${active}.replaceStudioWallpaper(${JSON.stringify(current.revision)}, ${JSON.stringify(blank.revision)}, ${JSON.stringify(blank.theme)})`);
+      assert.equal(missing, false, "an image needs an exact, decoded stage");
+      assert.equal(await evaluate(`${active}.prepareStudioArtwork("0123456789abcdef0123", "data:image/png;base64,AAAA")`), false);
+      assert.equal(await evaluate(`${active}.revision`), current.revision);
+      await swap(blank);
+      await swap(current);
+      await swap(moving);
+      await swap(current);
+      const again = await evaluate(`(async () => {
+        const image = new Image(); image.src = ${active}.artUrl; await image.decode();
+        const context = document.createElement("canvas").getContext("2d");
+        context.drawImage(image, 0, 0);
+        return [Array.from(context.getImageData(2, 2, 1, 1).data),
+          document.documentElement.style.getPropertyValue("--dream-wallpaper-zoom")];
+      })()`);
+      assert.deepEqual(again, [[54,118,170,255], "1.5"]);
+      assert.equal(await evaluate(`${active}.replaceStudioWallpaper("stale", "0123456789abcdef0123", {}, "")`), false);
+      await swap({ ...blank, studioRenderer: "updated-runtime" }, false);
+      console.log("PASS in-place clear, image, video and restored framing; incompatible runtimes reinstall");
+    }
   }
   console.log("PASS new renderer twice: disk-backed framing, global and per-wallpaper glass, composited pixels");
+  // Use a private same-origin document so Chromium enforces real Blob URL
+  // ownership, revocation and decoder checks. No actual media goes over HTTP.
+  const server = createServer((_, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" }).end('<main id="fixture" data-app-shell-main-surface></main>');
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const url = "http://127.0.0.1:" + server.address().port + "/";
+    await command("Page.navigate", { url });
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate("!!document.getElementById('fixture')").catch(() => false)) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(await evaluate("location.href"), url);
+    const video = await loadPayload(join(profile, "clip"));
+    let handoffs = 0;
+    const peer = { payload: video, url: null, sourceReady() {
+      assert.ok(this.url?.startsWith("blob:" + url));
+      handoffs++;
+    } };
+    const owner = { evaluate };
+    assert.equal(await deliverWallpaper(owner, video, {}, null, false, peer), true);
+    assert.ok(peer.url?.startsWith("blob:" + url));
+    assert.equal(handoffs, 1, "only a confirmed owner can release the copy queue");
+    await evaluate(`new Promise(resolve => {
+      const frame = document.createElement("iframe");
+      frame.id = "peer";
+      frame.onload = () => resolve(true);
+      frame.src = "/sibling";
+      document.body.appendChild(frame);
+    })`);
+    let transfers = 0;
+    const child = { evaluate(expr) {
+      if (expr.includes("?.appendMedia(")) transfers++;
+      return evaluate(`document.getElementById('peer').contentWindow.eval(${JSON.stringify(expr)})`);
+    } };
+    assert.equal(await deliverWallpaper(child, video, {}, null, false, peer), true);
+    assert.equal(transfers, 0, "the second renderer must not transfer the entire video again");
+    const ownUrl = await child.evaluate(`${active}.mediaUrl`);
+    assert.notEqual(ownUrl, peer.url);
+    await evaluate(`URL.revokeObjectURL(${JSON.stringify(peer.url)})`);
+    assert.equal(await child.evaluate(`fetch(${JSON.stringify(ownUrl)}).then(r => r.blob()).then(b => b.size)`), video.mediaSize);
+    await deliverWallpaper(child, image, {}, null);
+    assert.equal(await deliverWallpaper(child, video, {}, null, false, peer), true);
+    assert.ok(transfers > 0, "a revoked URL must retry the independent transfer");
+    assert.equal(await child.evaluate(`${active}.revision`), video.revision);
+    const stage = await beginVideoStage(child, video.revision, video.mediaSize);
+    await child.evaluate("window.fetch = () => { window.unexpectedFetch = true; throw Error(); }");
+    for (const bad of [url, "file:///x", "blob:https://example.invalid/key", "blob:null/token"]) {
+      assert.equal(await child.evaluate(`${stage}.copyMedia(${JSON.stringify(bad)}, "video/webm")`), false);
+    }
+    assert.equal(await child.evaluate("!!window.unexpectedFetch"), false);
+    await disposeVideoStage(child);
+    console.log("PASS sibling reuses the full video, owns its URL and recovers from revocation without network access");
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
 } finally {
   await close();
 }

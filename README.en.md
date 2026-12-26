@@ -9,10 +9,10 @@
 
 <a id="downloads"></a>
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.5/CodexSkinStudio-Setup-v2.4.5.exe"><strong>↓ Download for Windows · v2.4.5 EXE</strong></a><br>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.6/CodexSkinStudio-Setup-v2.4.6.exe"><strong>↓ Download for Windows · v2.4.6 EXE</strong></a><br>
   <sub>Requires Microsoft Store Codex · Chinese UI · <a href="LICENSE">MIT</a></sub></p>
 
-<p align="center"><a href="#install">Setup</a> · <a href="#install-with-an-agent">Agent setup</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.5/SHA256SUMS.txt">SHA-256</a> · <a href="README.md">中文</a></p>
+<p align="center"><a href="#install">Setup</a> · <a href="#install-with-an-agent">Agent setup</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.6/SHA256SUMS.txt">SHA-256</a> · <a href="README.md">中文</a></p>
 
 <p align="center"><a href="docs/showcase/codex-ocean.png"><img src="docs/showcase/codex-ocean.png" alt="A new Codex chat with a blue ocean wallpaper, the horizon below the heading and a navy glass composer over the water"></a></p>
 
@@ -21,9 +21,9 @@
 Studio reads your downloaded Wallpaper Engine projects directly. Import playlists, play compatible videos and render supported scenes without exporting each wallpaper. Reframe the scene around the sidebar and composer. Studio remembers the colors, framing and glass settings for each wallpaper.
 
 <p align="center"><a href="#workspace-230">Scenes</a> · <a href="#looks">Looks</a> · <a href="#wallpaper-engine">Import</a> · <a href="#playback">Playlists</a> · <a href="#glass">Glass</a><br>
-  <a href="#install">Start</a> · <a href="docs/showcase/README.en.md">Gallery</a> · <a href="docs/releases/v2.4.5-en.md">Updates</a> · <a href="#build-from-source">Build</a> · <a href="#support">Support</a></p>
+  <a href="#install">Start</a> · <a href="docs/showcase/README.en.md">Gallery</a> · <a href="docs/releases/v2.4.6-en.md">Updates</a> · <a href="#build-from-source">Build</a> · <a href="#support">Support</a></p>
 
-**New in 2.4.5** · Clearer documents and charts over wallpaper, and a fix for a console window flashing at Windows sign-in. [Release notes](docs/releases/v2.4.5-en.md)
+**New in 2.4.6** · Switch dynamic wallpapers faster and reduce repeated video transfers across Codex windows. This update also fixes sudden brightness changes on HDR displays. [Release notes](docs/releases/v2.4.6-en.md)
 
 <a id="workspace-230"></a>
 
@@ -123,6 +123,8 @@ Below the gallery, choose **管理列表 → 导入 Wallpaper Engine 列表** (M
 
 Since **2.0.2**, Next and timed rotation use the sort order of the active playlist in sequential mode. Choose newest first to play recent additions first. Choose Original order to return to your saved sequence. Search and filters only affect what you see. Shuffle remains random.
 
+Studio can prepare the next wallpaper in advance without changing playback order. The first scene still needs time to load. If a switch takes a moment, look for the loading indicator in Studio or the Codex wallpaper workspace.
+
 <a id="glass"></a>
 
 ## 🎛️ Adjust glass inside Codex
@@ -163,9 +165,9 @@ Choose the **menu bar, sidebar, title bar, composer, your messages or assistant 
 
 ## ⚡ Install or update
 
-**Updating Studio** · On installed versions 1.9.5 through 2.4.4, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
+**Updating Studio** · On installed versions 1.9.5 through 2.4.5, click the Studio version, check for updates and choose the update action. For older versions, run the current installer in the existing folder.
 
-1. Download [CodexSkinStudio-Setup-v2.4.5.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.5/CodexSkinStudio-Setup-v2.4.5.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.5/SHA256SUMS.txt) and choose the destination.
+1. Download [CodexSkinStudio-Setup-v2.4.6.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.6/CodexSkinStudio-Setup-v2.4.6.exe), check it against [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.6/SHA256SUMS.txt) and choose the destination.
 2. Open **Codex Skin Studio** from the desktop and start Codex. If ordinary Codex is running, finish active tasks and save drafts before choosing Restart and apply. Leave [return to the current conversation](docs/showcase/restart.png) on and the link field blank to reopen a matching local conversation. Running tasks must be restarted separately.
 3. In **WE 壁纸**, select a downloaded project and click **应用到 Codex** (Apply to Codex). If you don’t use Wallpaper Engine, choose **添加壁纸** (Add wallpaper) for local media, or open **DreamSkin主题** (Themes), select **Gothic Void Crusade** and click **应用主题** (Apply theme). Restore the official appearance from More settings or the tray.
 
@@ -240,7 +242,7 @@ Codex Skin Studio is actively maintained under the [MIT license](LICENSE). The r
 <a id="activity"></a>
 <h2 align="center">📊 Project activity</h2>
 
-<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=Downloads&amp;color=21675C" alt="Total release asset downloads"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.5/CodexSkinStudio-Setup-v2.4.5.exe"><img alt="Windows installer downloads for v2.4.5" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.4.5/CodexSkinStudio-Setup-v2.4.5.exe?displayAssetName=false&amp;style=flat-square&amp;label=v2.4.5%20EXE&amp;color=21675C"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a></p>
+<p align="center"><a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases"><img src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/total?style=flat-square&amp;label=Downloads&amp;color=21675C" alt="Total release asset downloads"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.6/CodexSkinStudio-Setup-v2.4.6.exe"><img alt="Windows installer downloads for v2.4.6" src="https://img.shields.io/github/downloads/Howltan-Neo/Codex-Skin-Studio/v2.4.6/CodexSkinStudio-Setup-v2.4.6.exe?displayAssetName=false&amp;style=flat-square&amp;label=v2.4.6%20EXE&amp;color=21675C"></a> &nbsp; <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Howltan-Neo/Codex-Skin-Studio?style=flat-square&amp;logo=github&amp;label=Stars&amp;color=965E12"></a></p>
 
 <p align="center"><sub>Downloads include all release assets, checksum files and repeat downloads. EXE counts only the current installer. Stars count people who starred this repository.</sub></p>
 
@@ -251,7 +253,7 @@ Codex Skin Studio is actively maintained under the [MIT license](LICENSE). The r
   </picture>
 </a></p>
 
-<p align="center"><a href="https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">Star history</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases">All releases</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.5">Current release</a></p>
+<p align="center"><a href="https://star-history.com/#Howltan-Neo/Codex-Skin-Studio&amp;Date">Star history</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases">All releases</a> · <a href="https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.6">Current release</a></p>
 
 <a id="contributors"></a>
 <h2 align="center">👥 Contributors</h2>

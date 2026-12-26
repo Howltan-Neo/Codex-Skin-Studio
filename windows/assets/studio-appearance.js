@@ -202,7 +202,7 @@
       }
       .trigger:hover, .trigger[aria-expanded="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
       :is(.trigger,.item):active:not(:disabled) { opacity: .7; }
-      .surface {
+      .surface, :host > .wallpaper-loading {
         --paper: #fff; --canvas: #f3f5fa; --ink: #1a2235; --tone: #4054c9;
         --muted: #59657d; --line: #3c4b7224; --lift: #fff; --heart: #c73456;
         --accent: color-mix(in srgb, var(--tone) 86%, var(--ds-wallpaper-accent, var(--tone)));
@@ -215,18 +215,20 @@
         font: 435 calc(.8125rem * var(--studio-scale))/1.5 "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif;
         font-synthesis: none; text-rendering: auto; -webkit-font-smoothing: auto;
         font-variant-numeric: tabular-nums; text-align: start; letter-spacing: normal; text-transform: none;
+      }
+      .surface {
         position: absolute; z-index: 2147483000; top: 100%; left: 0; width: 19em;
         padding: .46em; border: 1px solid var(--line); border-radius: 1.08em;
         background: var(--paper); box-shadow: 0 1em 3em #0a102126, 0 .15em .5em #0a102113;
         overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
         scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent;
       }
-      :host([data-studio-scheme=dark]) .surface {
+      :host([data-studio-scheme=dark]) :is(.surface, .wallpaper-loading) {
         --paper: #242424; --canvas: #171922; --ink: #f0f2fb; --muted: #b4bcd1; --line: #b2bde929;
         --lift: #252834; --tone: #acb7ff; --heart: #ff829b; color-scheme: dark;
       }
       @media (prefers-color-scheme: dark) {
-        :host(:not([data-studio-scheme])) .surface {
+        :host(:not([data-studio-scheme])) :is(.surface, .wallpaper-loading) {
           --paper: #242424; --canvas: #171922; --ink: #f0f2fb; --muted: #b4bcd1; --line: #b2bde929;
           --lift: #252834; --tone: #acb7ff; --heart: #ff829b; color-scheme: dark;
         }
@@ -571,7 +573,39 @@
         width: auto; height: auto; display: block; flex: none; object-fit: contain;
         max-width: 100%; max-height: 100%; border-radius: .5em;
       }
-      .studio-current { flex: 1 1 6em; min-width: 0; }
+      .studio-current { flex: 1 1 6em; min-width: 0; position: relative; }
+      .wallpaper-loading {
+        display: inline-flex; align-items: center; justify-content: center; gap: .56em;
+        white-space: nowrap; user-select: none; pointer-events: none;
+        -webkit-app-region: no-drag; font-weight: 530; color: var(--accent);
+        animation: loading-in .14s cubic-bezier(.22,.76,.26,1);
+      }
+      .wallpaper-loading svg {
+        width: 1.28em; height: 1.28em; stroke-width: 2.6;
+        animation: loading-turn .9s linear infinite;
+      }
+      .wallpaper-loading svg path:first-child { opacity: .2; }
+      .wallpaper-loading span { overflow: hidden; text-overflow: ellipsis; }
+      .studio-current:has(> .wallpaper-loading) small:not([data-error]) { visibility: hidden; }
+      .studio-current > .wallpaper-loading {
+        position: absolute; bottom: 0; left: 0; max-width: 100%; font-size: .94em; line-height: 1.5;
+      }
+      .studio-current:has(small[data-error]) > .wallpaper-loading { display: none; }
+      .surface:not(.settings) .item:has(> .wallpaper-loading) { opacity: 1; }
+      .surface:not(.settings) .item:has(> .wallpaper-loading) > :not(.wallpaper-loading) { visibility: hidden; }
+      .surface:not(.settings) .item > .wallpaper-loading {
+        position: absolute; inset: 0 .95em; justify-content: start; gap: .95em;
+      }
+      :host > .wallpaper-loading {
+        position: fixed; inset: clamp(4em, 9vh, 7em) auto auto 50%; translate: -50% 0; margin: 0; z-index: 2147483001;
+        width: max-content; max-width: 92vw; padding: .46em 1em .46em .8em;
+        color: var(--accent); font-weight: 530;
+        background: color-mix(in srgb, var(--accent) 9%, var(--lift));
+        border: 1px solid color-mix(in srgb, var(--accent) 21%, var(--lift));
+        border-radius: 99em; box-shadow: 0 .2em .85em #09133121;
+      }
+      @keyframes loading-turn { to { transform: rotate(1turn); } }
+      @keyframes loading-in { from { opacity: 0; transform: translateY(-2px); } }
       .studio-current strong, .studio-current small {
         overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap;
       }
@@ -888,6 +922,7 @@
         }
         .dock-content:has(.studio-gallery:not([hidden])) .studio-current { grid-column: 1 / -1; }
         .dock-content:has(.studio-gallery:not([hidden])) .studio-current small:not([data-error]) { display: none; }
+        .dock-content:has(.studio-gallery:not([hidden])) .studio-current:has(> .wallpaper-loading) strong { visibility: hidden; }
         .dock-content:has(.studio-gallery:not([hidden])) .studio-bar .item[data-glyph] {
           width: min(100%, 1.98em); padding: 0; min-width: 0;
         }
@@ -977,6 +1012,7 @@
       heart: "M12 21 4.1 13.3C-2 7 6.1.2 11 5.2l1 1.1 1-1.1C18-.1 26 7 19.8 13.3Z",
       locate: "M12 18.5C10.6 17.4 5 12.5 5 8.8a7 7 0 0 1 14 0c0 3.7-5.6 8.6-7 9.7ZM14.35 8.8a2.35 2.35 0 1 1-4.7 0 2.35 2.35 0 1 1 4.7 0ZM7.5 21.5h9",
       search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2.3 5.3L21 21",
+      loading: "M12 3a9 9 0 0 1 8 13",
       cycle: "M18 2.5 21 6l-3 3M3 10V9q0-3 3-3h15M6 21.5 3 18l3-3m15-1v1q0 3-3 3H3",
       clock: "M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
       plus: "M12 5v14M5 12h14",
@@ -1001,6 +1037,11 @@
         focusable: "false" })) icon.setAttribute(key, value);
       const path = document.createElementNS(ns, "path");
       path.setAttribute("d", symbols[name]);
+      if (name === "loading") {
+        const track = document.createElementNS(ns, "path");
+        track.setAttribute("d", "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18");
+        icon.appendChild(track);
+      }
       if (name === "palette") {
         const half = document.createElementNS(ns, "path");
         half.setAttribute("d", "M12 3a9 9 0 1 0 0 18Z");
@@ -1087,10 +1128,150 @@
         menuWorkspaceStatus.hidden = false;
       } else if (!panel.hidden) status.textContent = deferredError;
     }
+    // The workspace command and the renderer handoff can finish in either order.
+    // Keep one indicator across the two, including when the user closes the dock.
+    const wallpaperActions = new Set(["apply", "next", "next-active", "favorite-next"]);
+    let activity = null, transfer = null, requestLabel = "", expectedIdentity = null;
+    let handoffLabel = "", settledIdentity = null;
+    let revealTimer, hideTimer, handoffTimer, transferTimer, shownAt = 0;
+    function positionActivity() {
+      if (!activity) return;
+      const slot = !menu.hidden ? menu.querySelector('.item[data-icon="next"]')
+        : dockMode && !panel.hidden && panel.querySelector(".studio-current");
+      if (slot) {
+        if (activity.parentNode !== slot) {
+          if (topLayer && activity.matches(":popover-open")) activity.hidePopover();
+          activity.removeAttribute("popover");
+          slot.appendChild(activity);
+        }
+      } else if (activity.parentNode !== root) {
+        root.appendChild(activity);
+        if (topLayer) {
+          activity.setAttribute("popover", "manual");
+          activity.showPopover();
+        }
+      }
+    }
+    function removeActivity() {
+      if (revealTimer) clearTimeout(revealTimer);
+      if (hideTimer) clearTimeout(hideTimer);
+      revealTimer = hideTimer = null;
+      activity?.remove();
+      activity = null;
+      document.removeEventListener("visibilitychange", syncActivity);
+    }
+    function syncActivity() {
+      if (destroyed) return;
+      if (!requestLabel && !transfer && !expectedIdentity) {
+        if (!activity || document.hidden) return removeActivity();
+        if (!hideTimer) hideTimer = setTimeout(removeActivity, Math.max(0, shownAt + 300 - performance.now()));
+        return;
+      }
+      clearTimeout(hideTimer);
+      hideTimer = null;
+      document.addEventListener("visibilitychange", syncActivity);
+      if (document.hidden) {
+        clearTimeout(revealTimer);
+        revealTimer = null;
+        activity?.remove();
+        activity = null;
+        return;
+      }
+      if (!activity && !revealTimer) {
+        revealTimer = setTimeout(() => {
+          revealTimer = null;
+          if (destroyed || document.hidden || !host.isConnected) return;
+          activity = document.createElement("span");
+          activity.className = "wallpaper-loading";
+          activity.setAttribute("role", "status");
+          activity.setAttribute("aria-live", "polite");
+          activity.append(glyph("loading"), document.createElement("span"));
+          shownAt = performance.now();
+          syncActivity();
+        }, 160);
+      }
+      if (activity) {
+        const label = requestLabel || handoffLabel || "正在切换壁纸";
+        if (activity.lastChild.textContent !== label) activity.lastChild.textContent = label;
+        positionActivity();
+      }
+    }
+    function endHandoff() {
+      if (handoffTimer) clearTimeout(handoffTimer);
+      handoffTimer = expectedIdentity = null;
+      handoffLabel = "";
+    }
+    function wallpaperTransfer(token, identity, starting) {
+      if (destroyed) return;
+      if (starting) {
+        clearTimeout(transferTimer);
+        transfer = token;
+        // A watcher may exit mid-transfer. Never leave a spinning badge behind.
+        transferTimer = setTimeout(() => wallpaperTransfer(token, identity, false), 45000);
+      } else {
+        if (transfer !== token) return;
+        clearTimeout(transferTimer);
+        transfer = null;
+        if (requestLabel) settledIdentity = identity;
+      }
+      if (!starting && expectedIdentity === identity) endHandoff();
+      syncActivity();
+    }
+    async function changeWallpaper(request) {
+      endHandoff();
+      settledIdentity = null;
+      requestLabel = request.operation === "apply" ? "正在应用壁纸" : "正在切换壁纸";
+      syncActivity();
+      try {
+        const result = await onWorkspace(request);
+        const identity = result?.current?.appearanceIdentity;
+        // A successful pipe reply can precede the watcher's new frame. A missed
+        // notification must not prevent the next command or leave the UI busy.
+        if (!destroyed && identity && identity !== settledIdentity && identity !== state.wallpaperIdentity) {
+          expectedIdentity = identity;
+          handoffLabel = requestLabel;
+          handoffTimer = setTimeout(() => { endHandoff(); syncActivity(); }, 4000);
+        }
+        return result;
+      } catch (error) {
+        // Let the command's error take priority over the minimum display time.
+        if (!transfer) removeActivity();
+        throw error;
+      } finally {
+        requestLabel = "";
+        syncActivity();
+      }
+    }
     function sendWorkspace(request, valid = () => true) {
-      const job = workspaceTail.then(() => valid() ? onWorkspace(request) : null);
+      const job = workspaceTail.then(() => {
+        if (!valid()) return null;
+        return wallpaperActions.has(request.operation) ? changeWallpaper(request) : onWorkspace(request);
+      });
       workspaceTail = job.catch(() => {});
       return job;
+    }
+    // The hint has no effect on the playlist cursor. The manager resolves
+    // the same scope and ordering as the eventual click, including shuffle.
+    let nextHint = null;
+    function releaseNextHint(control = nextHint) {
+      if (!control || control !== nextHint) return;
+      nextHint = null;
+      onHint?.(null);
+    }
+    function hintNextOn(control, target) {
+      const warm = () => {
+        if (control.disabled || document.hidden || nextHint === control) return;
+        nextHint = control;
+        onHint?.({ operation: target() });
+      };
+      control.addEventListener("pointerenter", warm);
+      control.addEventListener("focus", warm);
+      control.addEventListener("pointerleave", () => {
+        if (!control.matches(":focus-visible")) releaseNextHint(control);
+      });
+      control.addEventListener("blur", () => {
+        if (!control.matches(":hover")) releaseNextHint(control);
+      });
     }
     const workspaceMenuButtons = [];
     const menuWorkspaceStatus = document.createElement("div");
@@ -1114,6 +1295,7 @@
           for (const control of workspaceMenuButtons) control.disabled = false;
         }
       }, operation === "show" ? "studio" : "next"));
+      if (operation === "next-active") hintNextOn(workspaceMenuButtons.at(-1), () => operation);
     }
     if (onWorkspace) workspaceMenuButton("打开 Skin Studio", "show");
     separator(menu);
@@ -2125,8 +2307,10 @@
         () => run(state.paused ? "resume" : "pause"), state.paused ? "play" : "pause", true);
       pause.disabled = busy || !state.availableActions?.includes(state.paused ? "resume" : "pause");
       pause.setAttribute("data-playback", "");
-      const skip = button(banner, "下一张", () => void operation(activeTab === "favorites" ? "favorite-next"
-        : activeTab === "library" && snapshot.favoriteRotating ? "next" : "next-active"), "next", true);
+      const skipTarget = () => activeTab === "favorites" ? "favorite-next"
+        : activeTab === "library" && snapshot.favoriteRotating ? "next" : "next-active";
+      const skip = button(banner, "下一张", () => void operation(skipTarget()), "next", true);
+      hintNextOn(skip, skipTarget);
       skip.setAttribute("aria-label", "下一张壁纸");
       const clear = button(headingActions, "清除壁纸", () => void operation("clear"), "clear");
       clear.disabled = true;
@@ -2389,6 +2573,7 @@
         if (!await operation("favorite-auto", { enabled: favoriteAuto.checked }) && !closed) paintLists();
       });
       const favoriteNext = button(favoriteControls, "下一张", () => void operation("favorite-next"));
+      hintNextOn(favoriteNext, () => "favorite-next");
       favoriteNext.setAttribute("aria-label", "收藏下一张");
       function playbackFields(form, label, commit) {
         const minutes = element("input");
@@ -2483,6 +2668,7 @@
         if (!await operation("auto", { enabled: auto.checked }) && !closed) paintLists();
       });
       const nextWallpaper = button(rotationControls, "下一张", () => void operation("next"), "next");
+      hintNextOn(nextWallpaper, () => "next");
       const management = element("div", "studio-list-tools studio-management");
       rotation.appendChild(management);
       const newList = button(management, "新建", () => startEdit(null), "plus");
@@ -2655,9 +2841,10 @@
         if (id === hintedId || (editing && !favoritesOnly)) return;
         hintTimer = setTimeout(() => {
           if (closed || gallery.hidden || document.hidden || !tiles.has(id)) return;
+          nextHint = null;
           hintedId = id;
           onHint?.(id);
-        }, 350);
+        }, 110);
       }
       // Bound both the retained data URLs and the number of decoder-backed <img>s.
       // The current wallpaper may have a higher fidelity poster than the gallery.
@@ -2798,7 +2985,8 @@
         const hasWallpaper = Boolean(item?.title && item.title !== "无壁纸");
         const summary = [hasWallpaper && (state.focused ? "专注模式" : state.paused ? "已暂停" : "使用中"), mode].filter(Boolean).join(" · ");
         const line = workspaceError || summary;
-        if (detail.textContent !== line) detail.textContent = detail.title = line;
+        if (detail.textContent !== line) detail.textContent = line;
+        if (detail.title !== line) detail.title = line;
         detail.toggleAttribute("data-error", Boolean(workspaceError));
         detail.removeAttribute("data-wait");
         decorate(pause, state.paused ? "继续播放壁纸" : "暂停壁纸", state.paused ? "play" : "pause", true);
@@ -3385,8 +3573,10 @@
           workspaceError = "";
           statusFailed = false;
           detail.removeAttribute("data-error");
-          detail.setAttribute("data-wait", "");
-          detail.textContent = fields.title ? "正在准备 · " + fields.title : kind === "list" ? "正在读取…" : "正在处理…";
+          if (!wallpaperActions.has(kind)) {
+            detail.setAttribute("data-wait", "");
+            detail.textContent = kind === "list" ? "正在读取…" : "正在处理…";
+          } else if (fields.title) detail.title = "正在准备 · " + fields.title;
         }
         if (kind === "apply") {
           applyingId = fields.id;
@@ -3594,6 +3784,7 @@
 
     let floatingWorkspace = false;
     function setView(view) {
+      releaseNextHint();
       closeHex();
       if (view !== "closed") refreshColor();
       if (livePreviews.size) {
@@ -3621,6 +3812,7 @@
       dockTrigger?.setAttribute("aria-pressed", String(dockMode));
       trigger.setAttribute("aria-expanded", view === "closed" ? "false" : "true");
       positionSurface();
+      positionActivity();
       if (view === "menu") openSettings.focus({ preventScroll: true });
       if (view === "panel") heading.focus({ preventScroll: true });
     }
@@ -3694,6 +3886,7 @@
       const next = getState();
       const switched = state.wallpaperIdentity && state.wallpaperIdentity !== next?.wallpaperIdentity;
       state = next && typeof next === "object" ? next : {};
+      if (expectedIdentity && expectedIdentity === state.wallpaperIdentity) { endHandoff(); syncActivity(); }
       if (switched) {
         // Old optimistic layers and drafts belong to the previous picture.
         // Keep the independent playback and workspace settings in the queue.
@@ -3848,11 +4041,16 @@
       refresh,
       refreshColor,
       refreshHost,
+      wallpaperTransfer,
       pollWorkspace: changed => dockWorkspace?.pollStatus(changed),
       isMounted: () => host.isConnected && host.parentElement === anchor,
       destroy() {
         if (destroyed) return;
         destroyed = true;
+        releaseNextHint();
+        if (transferTimer) clearTimeout(transferTimer);
+        endHandoff();
+        removeActivity();
         closeHex();
         writes.clear();
         pendingSettings.clear();
