@@ -67,19 +67,32 @@ test("a blocked scene window does not stall other windows and catches up at a ke
   }
 });
 
-test("mid-stream joins and a stalled decoder share fresh references without replaying old deltas", async () => {
+test("mid-stream joins and a stalled decoder share fresh references without replaying old deltas",
+  t => exerciseStall(t, 108, 0));
+test("a decoder requesting a reference early skips later deltas while its neighbour advances",
+  t => exerciseStall(t, 107, 24));
+test("a stalled decoder can catch up from the last cached keyframe during slow writes",
+  t => exerciseStall(t, 106, 66));
+
+async function exerciseStall(t, sampleAt, writeDelay) {
+  // Only advance the relay's sampling clock at packet boundaries. Keep the
+  // filesystem, polling timers and test deadline independent of that clock.
+  let clock = Date.now();
+  const relayClock = t.mock.method(Date, "now", () => clock);
   const root = await makeSceneRoot("studio-scene-join-");
   const id = "c".repeat(32), sha256 = "d".repeat(64);
   const dir = path.join(root, "scene-live", id);
   const heartbeat = () => fs.readFile(path.join(dir, "playing"), "utf8").catch(() => "");
-  async function until(predicate) {
-    const deadline = Date.now() + 3500;
+  async function until(predicate, phase) {
+    const deadline = performance.now() + 3500;
     while (!await predicate()) {
-      assert.ok(Date.now() < deadline, "scene relay did not recover");
+      assert.ok(performance.now() < deadline, "Timed out waiting for " + phase);
       await delay(20);
     }
   }
+  const expectHeartbeat = value => until(async () => await heartbeat() === value, "heartbeat " + value);
   async function publish(n, keyPacket) {
+    if (writeDelay) await delay(writeDelay);
     await fs.writeFile(path.join(dir, `packet-${n % 32}.json`), JSON.stringify({
       n, config: {}, frames: [[Number(n === keyPacket), n, "AA=="]],
     }));
@@ -100,46 +113,72 @@ test("mid-stream joins and a stalled decoder share fresh references without repl
     };
   }
   const a = viewer(), b = viewer();
-  let stopping = false, relay, scenePerformance, sceneResolution;
+  let stopping = false, relay, scenePerformance, sceneResolution, sceneFps = 30;
   try {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
-    await publish(100, 1);
     relay = relayStudioScene(path.join(root, "pause"), () => ({
-      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps: 30, scenePerformance, sceneResolution,
+      payload: { mediaRevision: sha256, revision: "test" }, sessions: [a, b], paused: false, sceneFps, scenePerformance, sceneResolution,
     }), () => stopping);
-    await until(async () => await heartbeat() === "30:100");
+    await expectHeartbeat("30");
+    await publish(100, 1);
+    await expectHeartbeat("30:100");
     assert.deepEqual([a.seen, b.seen], [[], []]);
     await publish(101, 101);
-    await until(() => a.batch === 101 && b.batch === 101);
-    await until(async () => await heartbeat() === "30");
+    await until(() => a.batch === 101 && b.batch === 101, "both decoders to join at 101");
+    clock += 1000; // Sample batch 101 and clear the initial request cooldown.
+    await expectHeartbeat("30");
     scenePerformance = 3;
-    await until(async () => await heartbeat() === "30@3");
+    await expectHeartbeat("30@3");
     b.stalled = true;
-    for (let i = 102; i <= 108; i++) {
+    for (let i = 102; i <= sampleAt; i++) {
       await publish(i, 101);
-      await until(() => a.batch === i && b.seen.includes(i));
+      await until(() => a.batch === i && b.seen.includes(i), "delivery of packet " + i);
     }
-    await until(async () => await heartbeat() === "30:108@3");
+    assert.equal(b.batch, 101);
+    const sent = [101, 102, 103, 104, 105, 106, 107, 108];
+    const beforeStall = sent.filter(n => n <= sampleAt);
+    assert.deepEqual(b.seen, beforeStall);
+
+    // The next visibility poll detects the stall. Let periodic heartbeats
+    // run normally from here, including while a fresh reference is pending.
+    const resumed = performance.now();
+    relayClock.mock.mockImplementation(() => clock + 550 + Math.floor(performance.now() - resumed));
+    const cached = sampleAt === 106; // Keyframe 101 plus at most five deltas.
+    if (cached) {
+      await until(() => b.batch === sampleAt, "catch-up from cached keyframe 101");
+      assert.deepEqual(b.seen, [...beforeStall, ...beforeStall]);
+      await expectHeartbeat("30@3");
+    } else {
+      await expectHeartbeat("30:" + sampleAt + "@3");
+    }
+    for (let i = sampleAt + 1; i <= 108; i++) {
+      await publish(i, 101);
+      await until(() => a.batch === i && (!cached || b.batch === i), "playback of packet " + i);
+    }
+    assert.equal(b.batch, cached ? 108 : 101);
     await publish(109, 109);
-    await until(() => a.batch === 109 && b.batch === 109);
-    assert.deepEqual(a.seen, [101, 102, 103, 104, 105, 106, 107, 108, 109]);
-    assert.equal(b.seen[0], 101);
+    await until(() => a.batch === 109 && b.batch === 109, "both decoders to reach 109");
+    assert.deepEqual(a.seen, [...sent, 109]);
+    assert.deepEqual(b.seen, cached ? [...beforeStall, ...sent, 109] : [...beforeStall, 109]);
     scenePerformance = 1;
-    await until(async () => await heartbeat() === "30@1");
+    await expectHeartbeat("30@1");
     scenePerformance = 2;
-    await until(async () => await heartbeat() === "30@2");
+    await expectHeartbeat("30@2");
     scenePerformance = 4;
     sceneResolution = 1440;
-    await until(async () => await heartbeat() === "30@4~1440");
+    await expectHeartbeat("30@4~1440");
+    sceneFps = 60;
+    await expectHeartbeat("60@4~1440");
+    sceneFps = 30;
     scenePerformance = 99;
-    await until(async () => await heartbeat() === "30");
+    await expectHeartbeat("30");
   } finally {
     stopping = true;
     await relay;
     await fs.rm(root, { recursive: true, force: true });
   }
-});
+}
 
 test("a pause does not age the shown scene, but a vanished stream still times out after wake", async t => {
   const root = await makeSceneRoot("studio-scene-resume-");
