@@ -6,8 +6,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { relayStudioScene } from "../scripts/studio-scene-relay.mjs";
 
+// Windows can expose TEMP as an 8.3 alias. Use its canonical path so the
+// relay's check against redirected scene directories stays enabled.
+async function makeSceneRoot(prefix) {
+  return fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), prefix));
+}
+
 test("a blocked scene window does not stall other windows and catches up at a keyframe", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-scene-relay-"));
+  const root = await makeSceneRoot("studio-scene-relay-");
   const id = "a".repeat(32);
   const sha256 = "b".repeat(64);
   const directory = path.join(root, "scene-live", id);
@@ -62,7 +68,7 @@ test("a blocked scene window does not stall other windows and catches up at a ke
 });
 
 test("mid-stream joins and a stalled decoder share fresh references without replaying old deltas", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-scene-join-"));
+  const root = await makeSceneRoot("studio-scene-join-");
   const id = "c".repeat(32), sha256 = "d".repeat(64);
   const dir = path.join(root, "scene-live", id);
   const heartbeat = () => fs.readFile(path.join(dir, "playing"), "utf8").catch(() => "");
@@ -136,7 +142,7 @@ test("mid-stream joins and a stalled decoder share fresh references without repl
 });
 
 test("a pause does not age the shown scene, but a vanished stream still times out after wake", async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-scene-resume-"));
+  const root = await makeSceneRoot("studio-scene-resume-");
   const id = "1".repeat(32), sha256 = "2".repeat(64);
   const dir = path.join(root, "scene-live", id);
   let paused = false, sampledPause = false, stopping = false, batch = 0, clears = 0;
@@ -191,7 +197,7 @@ test("a pause does not age the shown scene, but a vanished stream still times ou
 });
 
 test("another window confirming a switch rechecks visibility before the idle heartbeat", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-ready-"));
+  const root = await makeSceneRoot("studio-ready-");
   const id = "2".repeat(32), sha256 = "e".repeat(64), revision = "ready";
   const directory = path.join(root, "scene-live", id);
   let stopping = false, ready = false, checks = 0, first = 0, second = 0, relay;
