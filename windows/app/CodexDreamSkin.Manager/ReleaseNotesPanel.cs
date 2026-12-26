@@ -10,6 +10,7 @@ internal sealed class ReleaseNotesPanel : Panel
   private readonly StudioSettingsViewport _viewport = new();
   private readonly NotesText _body = new() { DetectUrls = false, ShortcutsEnabled = true };
   private string _summary = "";
+  private string _caption = "更新内容";
   internal event EventHandler? ExpandedChanged;
   internal bool Expanded => _toggle.Expanded;
   private int Px(int n) => (int)Math.Round(n * DeviceDpi / 96d);
@@ -51,24 +52,38 @@ internal sealed class ReleaseNotesPanel : Panel
     Controls.AddRange([_toggle, _viewport]);
   }
 
-  internal void SetContent(string raw)
+  internal void SetContent(string raw, Version? target = null, ReleaseHistory? history = null)
   {
-    var (blocks, headings, intro) = ReleaseNotesParser.ParseContent(raw);
-    _summary = intro ?? blocks.Where((_, i) => !headings.Contains(i)).FirstOrDefault()?.TrimStart('•', ' ') ??
-      "暂时无法显示此版本的更新说明。";
+    var (blocks, headings, summary) = ReleaseNotesParser.ForDisplay(raw, target, history);
+    _summary = summary;
+    _caption = history switch
+    {
+      { Complete: false } => "更新内容 · 部分公告未加载",
+      { Earlier.Count: > 0 } => $"更新内容 · {history.Earlier.Count + 1} 个版本",
+      _ => "更新内容"
+    };
+    _viewport.AccessibleName = _caption;
     // Assign plain text only. Never interpret remote content as RTF or clickable links.
     var content = new System.Text.StringBuilder();
-    var offsets = new int[Math.Min(100, blocks.Count)];
+    var offsets = new int[blocks.Count];
     for (int i = 0; i < blocks.Count; i++)
     {
       if (i > 0) content.Append(headings.Contains(i) ? "\n\n" : "\n");
-      if (i < offsets.Length) offsets[i] = content.Length;
+      offsets[i] = content.Length;
       content.Append(blocks[i]);
     }
     _body.Text = content.ToString();
+    _body.SelectAll();
+    _body.SelectionFont = StudioTypography.Body;
+    _body.SelectionColor = _theme.Ink;
+    _body.SelectionHangingIndent = 0;
     int indent = TextRenderer.MeasureText("•  ", _body.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
-    for (var i = 0; i < offsets.Length; i++)
+    int styled = 0;
+    for (var i = 0; i < offsets.Length && styled < 300; i++)
     {
+      // Limit per-paragraph styling work while keeping every version label visible.
+      if (i >= 150 && !(headings.Contains(i) && blocks[i].StartsWith('v'))) continue;
+      styled++;
       var text = blocks[i];
       var bullet = text.StartsWith('•');
       _body.Select(offsets[i], 0);
@@ -114,7 +129,7 @@ internal sealed class ReleaseNotesPanel : Panel
     g.FillPath(brush, path);
     g.DrawPath(border, path);
     var x = Px(17);
-    TextRenderer.DrawText(g, "更新内容", StudioTypography.For(10, FontStyle.Bold),
+    TextRenderer.DrawText(g, _caption, StudioTypography.For(10, FontStyle.Bold),
       new Rectangle(x, Px(4), Math.Max(0, Width - Px(130)), Px(31)), _theme.Ink,
       TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     if (Expanded) g.DrawLine(border, x, Px(37), Width - x, Px(37));
