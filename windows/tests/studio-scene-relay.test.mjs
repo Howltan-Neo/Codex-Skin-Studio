@@ -189,3 +189,51 @@ test("a pause does not age the shown scene, but a vanished stream still times ou
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("another window confirming a switch rechecks visibility before the idle heartbeat", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-ready-"));
+  const id = "2".repeat(32), sha256 = "e".repeat(64), revision = "ready";
+  const directory = path.join(root, "scene-live", id);
+  let stopping = false, ready = false, checks = 0, first = 0, second = 0, relay;
+  const events = new EventTarget();
+  const sessions = [0, 1].map(i => ({
+    async evaluate(expression) {
+      if (expression.includes("setStudioScenePacket")) {
+        if (i) second++; else first++;
+        return true;
+      }
+      assert.match(expression, /isStudioSceneActive/);
+      assert.ok(expression.includes(JSON.stringify(revision)));
+      if (i) checks++;
+      return !i || ready ? 0 : false;
+    },
+  }));
+  const until = async (predicate, timeout) => {
+    const end = Date.now() + timeout;
+    while (!predicate() && Date.now() < end) await delay(8);
+    assert.ok(predicate(), "Timed out waiting for a confirmed window");
+  };
+  try {
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(path.join(root, "studio-scene-active.json"), JSON.stringify({ id, sha256 }));
+    await fs.writeFile(path.join(directory, "packet-index.json"), JSON.stringify({ n: 1, keyPacket: 1 }));
+    await fs.writeFile(path.join(directory, "packet-1.json"), JSON.stringify({ n: 1, config: {}, frames: [[1, 0, "AA=="]] }));
+    relay = relayStudioScene(path.join(root, "pause"), () => ({
+      payload: { mediaRevision: sha256, revision }, sessions, paused: false, sceneFps: 60,
+    }), () => stopping, events);
+    await until(() => first === 1, 2000);
+    const oldChecks = checks;
+    events.dispatchEvent(new Event("ready"));
+    await until(() => checks > oldChecks, 350);
+    assert.equal(second, 0, "confirmation alone cannot start a hidden renderer");
+    ready = true;
+    events.dispatchEvent(new Event("ready"));
+    await until(() => second === 1, 350);
+    assert.equal(first, 1);
+  } finally {
+    stopping = true;
+    events.dispatchEvent(new Event("ready"));
+    await relay;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

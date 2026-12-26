@@ -337,6 +337,39 @@ try {
   assert.ok(expressions.slice(1, -1).every((expression) => expression.includes(".appendMedia(")));
   assert.ok(expressions.every((expression) => Buffer.byteLength(expression) < 1024 * 1024));
 
+  // Hold the first acknowledgement until the sender fills its window.
+  // Reject the second and check that all later writes drain without commit.
+  const blockedFile = path.join(temporary, "bounded-transfer.mp4");
+  const blockedSize = 6 * 512 * 1024;
+  await fs.writeFile(blockedFile, Buffer.alloc(blockedSize));
+  let inflight = 0, peak = 0, sent = 0, commits = 0;
+  const waiting = [];
+  const blocked = {
+    async evaluate(expression) {
+      if (expression.includes(".commitMedia(")) commits++;
+      if (!expression.includes(".appendMedia(")) return true;
+      sent++;
+      peak = Math.max(peak, ++inflight);
+      return new Promise(resolve => {
+        const ok = sent !== 2;
+        const finish = () => { inflight--; resolve(ok); };
+        if (sent <= 4) waiting.push(finish);
+        else setTimeout(finish, 5);
+        if (sent === 4) for (const resume of waiting) setImmediate(resume);
+      });
+    },
+  };
+  const unstick = setTimeout(() => { for (const resume of waiting) resume(); }, 2500);
+  try {
+    await assert.rejects(transferVideoToSession(blocked, {
+      mediaPath: blockedFile, mediaMime: "video/mp4", mediaSize: blockedSize,
+    }), /rejected a video transfer chunk/);
+  } finally { clearTimeout(unstick); }
+  assert.equal(peak, 4);
+  assert.equal(inflight, 0, "no writes from the rejected transfer may outlive it");
+  assert.equal(commits, 0);
+  assert.ok(sent <= 5, "stop reading after the first rejected receipt");
+
   const opacityExpressions = [];
   const opacitySession = {
     async evaluate(expression) {

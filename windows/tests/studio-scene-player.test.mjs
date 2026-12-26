@@ -9,7 +9,7 @@ const script = await readFile(new URL("../assets/renderer-inject.js", import.met
 const source = script.slice(script.indexOf("function createScenePlayer("), script.indexOf("function sceneWorkerMain("));
 assert.ok(source.startsWith("function createScenePlayer("));
 
-function playback() {
+function playback(width = 2538, height = 1450) {
   let time = 0, nextId = 0, batch = 0, open = 0;
   const jobs = new Map(), drawn = [];
   const create = vm.runInNewContext(`(${source})`, {
@@ -32,7 +32,7 @@ function playback() {
     },
   });
   const player = create(s => s, image => drawn.push([time, image.timestamp]), () => true, 280, 24, frame => frame);
-  const config = { codec: "avc1.640033", width: 2538, height: 1450, description: "" };
+  const config = { codec: "avc1.640033", width, height, description: "" };
   function advance(to) {
     let count = 0;
     for (;;) {
@@ -55,6 +55,18 @@ function playback() {
     assert.equal(open, 0);
     assert.equal(jobs.size, 0);
   } };
+}
+
+for (const [width, height] of [[1280, 720], [1920, 1080], [2560, 1440]]) {
+  test(`a newly decoded ${height}p scene starts within one short packet`, () => {
+    const { advance, send, drawn, stop } = playback(width, height);
+    send([0, 16.67, 33.33]);
+    advance(65);
+    assert.deepEqual(drawn, [[64, 0]]);
+    advance(105);
+    assert.equal(drawn.length, 3);
+    stop();
+  });
 }
 
 for (const fps of [15, 30, 60]) {

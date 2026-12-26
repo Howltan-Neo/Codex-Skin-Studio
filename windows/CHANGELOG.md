@@ -1,5 +1,14 @@
 # Windows Changelog
 
+## 2.4.6
+
+[中文](../docs/releases/v2.4.6.md) · [English](../docs/releases/v2.4.6-en.md)
+
+- **连续切换**　Studio 会按需预加载下一张壁纸，切换实时场景时可复用渲染器。首次打开场景仍需加载。
+- **多窗口播放**　多个窗口播放同一视频时，可减少重复传输。
+- **加载提示**　切换较慢时，Studio 和 Codex 会显示等待提示。
+- **HDR 显示**　修复截图或打开浮层时视频壁纸亮度可能突变的问题。
+
 ## 2.4.5
 
 [中文](../docs/releases/v2.4.5.md) · [English](../docs/releases/v2.4.5-en.md)

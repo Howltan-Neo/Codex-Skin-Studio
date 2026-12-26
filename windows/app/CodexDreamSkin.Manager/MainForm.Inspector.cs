@@ -732,7 +732,7 @@ internal sealed partial class MainForm
     };
     ConfigureButton(next, "下一张", false);
     _toolTip.SetToolTip(next, "切换到轮播中的下一张壁纸");
-    next.MouseEnter += (_, _) => _rotation.HintNext(_rotation.FavoriteEnabled);
+    next.MouseEnter += (_, _) => _rotation.HintNextActive();
     next.MouseLeave += (_, _) => _rotation.HintNext(null);
     next.Click += async (_, _) => await RunOperationAsync("正在切换壁纸…", async () =>
     {

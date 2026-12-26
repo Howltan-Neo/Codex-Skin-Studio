@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
+import { watch } from "node:fs";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { readImageMetadata } from "./image-metadata.mjs";
 
 async function readPacketFile(directory, name, limit) {
@@ -11,10 +11,36 @@ async function readPacketFile(directory, name, limit) {
   return data.length <= limit ? JSON.parse(data) : null;
 }
 
-export async function relayStudioScene(pauseFile, snapshot, isStopping) {
+export async function relayStudioScene(pauseFile, snapshot, isStopping, windows) {
   if (!pauseFile) return;
   const root = path.dirname(pauseFile);
   const ticketPath = path.join(root, "studio-scene-active.json");
+  // A committed ticket can arrive while the idle relay is sleeping. Wake on
+  // its atomic replacement; periodic audits remain the fallback for lost
+  // filesystem notifications. Ignore writes to other state files.
+  let wakePending = false, resume, watcher;
+  try {
+    watcher = watch(root, (_, name) => {
+      if (name && String(name).toLowerCase() !== "studio-scene-active.json") return;
+      wakePending = true;
+      resume?.();
+    });
+    watcher.on("error", () => watcher.close());
+    watcher.unref();
+  } catch { /* Polling also works when the state directory is unavailable. */ }
+  // A second window may commit after the first visibility check. Recheck
+  // immediately on a confirmed delivery, not on the next 550 ms heartbeat.
+  // A signal never grants visibility or authorizes a packet on its own.
+  let windowReady = false;
+  const onReady = () => { windowReady = true; resume?.(); };
+  windows?.addEventListener("ready", onReady);
+  const wait = ms => {
+    if (wakePending || windowReady) return Promise.resolve();
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { resume = undefined; resolve(); }, ms);
+      resume = () => { clearTimeout(timer); resume = undefined; resolve(); };
+    });
+  };
   let ticket;
   let auditAfter = 0;
   let lastTime = 0;
@@ -32,7 +58,19 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
   let activeTicket, suspendedTicket;
   let observedRevision, observedFps, observedPerformance, observedResolution;
   let switchingUntil = 0;
+  try {
   while (!isStopping()) {
+    if (windowReady) {
+      windowReady = false;
+      activityCheck = 0;
+    }
+    if (wakePending) {
+      auditAfter = 0;
+      // The ticket may be committed before the renderer publishes its new
+      // revision. Poll briefly until that revision catches up.
+      switchingUntil = Date.now() + 1500;
+      wakePending = false;
+    }
     let interval = 350;
     try {
       const now = Date.now();
@@ -113,10 +151,16 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
               // can hide and resume between two visibility checks. A stalled
               // decoder then needs a new reference, not more delta frames.
               const sent = encoded.get(session);
-              if (Number.isSafeInteger(batch) && sent?.id === ticketId && sent.n > batch && observed.get(session) === batch) {
+              const sample = observed.get(session);
+              // A second window can confirm a few milliseconds after the
+              // first. Do not classify its neighbour's startup as a stall.
+              if (sample?.id !== ticketId || sample.batch !== batch) {
+                observed.set(session, { id: ticketId, batch, since: now });
+              } else if (Number.isSafeInteger(batch) && sent?.id === ticketId &&
+                         sent.n > batch && now - sample.since >= 400) {
                 encoded.delete(session);
+                sample.since = now;
               }
-              observed.set(session, batch);
               return true;
             });
             if (activeSessions.length) await heartbeat();
@@ -125,7 +169,7 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
         }
         // Hidden windows need visibility checks, not file reads at playback rate.
         if (!activeSessions.length && !switching && !checkingActivity) {
-          await delay(Math.min(120, Math.max(22, activityCheck - now)));
+          await wait(Math.min(120, Math.max(22, activityCheck - now)));
           continue;
         }
         const index = await readPacketFile(directory, "packet-index.json", 128);
@@ -173,7 +217,7 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
             })().catch(() => {}).finally(() => sending.delete(session));
           }
           lastTime = now;
-          await delay(interval);
+          await wait(interval);
           continue;
         }
         const filename = path.join(ticket.directory, "latest.jpg");
@@ -206,6 +250,10 @@ export async function relayStudioScene(pauseFile, snapshot, isStopping) {
         }
       }
     } catch { /* An absent or invalid frame leaves the already applied wallpaper in place. */ }
-    await delay(interval);
+    await wait(interval);
+  }
+  } finally {
+    windows?.removeEventListener("ready", onReady);
+    watcher?.close();
   }
 }

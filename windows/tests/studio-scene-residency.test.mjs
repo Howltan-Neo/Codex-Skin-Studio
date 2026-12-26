@@ -5,11 +5,11 @@ import { runInNewContext } from "node:vm";
 
 const code = await readFile(new URL("../studio-scene/live-client.js", import.meta.url), "utf8");
 
-async function play({ mode = "variable", active = () => true, fps = () => 60, stopAt = 4300,
+async function play({ prime = false, mode = "variable", active = () => true, fps = () => 60, stopAt = 4300,
   setting = () => 0, resolution = () => 0, adapter = "Graphics", tickRate = () => 120, width = 2560, height = 1440 } = {}) {
   const encoders = [], packets = [], probes = [], rates = [], posters = [];
   let time = 0, stop, playing, opened = 0, closed = 0;
-  const root = { dataset: { width: String(width), height: String(height) }, style: {} };
+  const root = { dataset: { width: String(width), height: String(height), prime: prime ? "1" : "0" }, style: {} };
   // Like the bundled engine, the drawing buffer follows the parent at render time.
   const canvas = {
     width, height,
@@ -137,6 +137,19 @@ test("directory reads use ordinals, share in-flight work and evict large assets 
 test("a staged scene can wait indefinitely for its first viewer without allocating a codec", async () => {
   const result = await play({ active: () => false });
   assert.equal(result.probes.length + result.encoders.length + result.packets.length, 0);
+});
+
+test("imminent switches overlap just the capability query and never start encoding while hidden", async () => {
+  const waiting = await play({ prime: true, active: () => false });
+  assert.equal(waiting.probes.length, 1);
+  assert.equal(waiting.encoders.length + waiting.packets.length, 0);
+  const full = await play({ prime: true, mode: "fixed" });
+  assert.equal(full.probes.length, 1);
+  assert.equal(full.encoders[0].config.width, 2560);
+  const balanced = await play({ prime: true, mode: "fixed", setting: () => 2 });
+  assert.equal(balanced.probes.length, 2);
+  assert.equal(balanced.encoders[0].config.width, 1920);
+  assert.equal(balanced.encoders[0].config.framerate, 30);
 });
 
 test("keep the exact hardware mode first, then use timestamps without reducing QHD bitrate or cadence", async () => {
@@ -291,7 +304,7 @@ test("a stalled fixed-rate driver and a 720p-only encoder still produce playable
 
 test("repeated overload spaces out automatic retries while a user selection takes precedence", async () => {
   const start = code.indexOf("const sceneMode =");
-  const makePolicy = runInNewContext(code.slice(start, code.indexOf("async function encoderChoices", start)) + "\nplaybackPolicy");
+  const makePolicy = runInNewContext(code.slice(start, code.indexOf("async function* encoderChoices", start)) + "\nplaybackPolicy");
   const control = makePolicy(false);
   let time = 0;
   function feed(n, ratio) { for (let i = 0; i < n; i++) control.observe(time += 2000, ratio); }

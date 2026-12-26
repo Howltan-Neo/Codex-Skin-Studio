@@ -34,6 +34,7 @@ internal sealed class RuntimeProvisioner
       ["Engine.catalog.wallpaper-scan.mjs"] = @"payload\studio-catalog\vendor\wallpaper-scan.mjs",
       ["Engine.catalog.LICENSE"] = @"payload\studio-catalog\vendor\LICENSE",
       ["Engine.scene.live-host.mjs"] = @"payload\studio-scene\live-host.mjs",
+      ["Engine.scene.scene-browser.mjs"] = @"payload\studio-scene\scene-browser.mjs",
       ["Engine.scene.scene-audio-templates.mjs"] = @"payload\studio-scene\scene-audio-templates.mjs",
       ["Engine.scene.live-client.js"] = @"payload\studio-scene\live-client.js",
       ["Engine.scene.webwallgl.global.min.js"] = @"payload\studio-scene\webwallgl.global.min.js",

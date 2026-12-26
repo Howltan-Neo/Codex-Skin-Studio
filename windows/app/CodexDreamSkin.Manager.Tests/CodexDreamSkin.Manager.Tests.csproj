@@ -18,6 +18,7 @@
     <Compile Include="../CodexDreamSkin.Manager/StudioUsage.cs" Link="StudioUsage.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioTheme.cs" Link="StudioTheme.cs" />
     <Compile Include="../CodexDreamSkin.Manager/StudioThemeSwitch.cs" Link="StudioThemeSwitch.cs" />
+    <Compile Include="../CodexDreamSkin.Manager/WallpaperSwitchStore.cs" Link="WallpaperSwitchStore.cs" />
     <Compile Include="../CodexDreamSkin.Manager/WallpaperFraming.cs" Link="WallpaperFraming.cs" />
     <Compile Include="../CodexDreamSkin.Manager/SceneWidgetStore.cs" Link="SceneWidgetStore.cs" />
     <Compile Include="../CodexDreamSkin.Manager/WallpaperAppearance.cs" Link="WallpaperAppearance.cs" />

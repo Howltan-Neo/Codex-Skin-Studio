@@ -12,7 +12,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
   private readonly string _root;
   private readonly string _directory;
   private Process? _process;
-  private bool _ownsDirectory, _published;
+  private bool _ownsDirectory, _published, _sharedBrowser;
   private Task? _retirement;
   private readonly Lifetime _lifetime;
   private readonly object _input = new();
@@ -81,6 +81,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
   // Waiting only for hosts already being cleaned misses a session in Launch.
   internal sealed class Lifetime : IDisposable
   {
+    internal readonly StudioSceneBrowser Browser = new();
     internal readonly HashSet<Task> Retiring = [];
     internal readonly HashSet<StudioSceneHost> Live = [];
     internal bool Closed, RecoveryStarted;
@@ -184,7 +185,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     internal StudioUsageRoot[] Snapshot()
     {
       Process?[] hosts;
-      lock (this) hosts = Live.Select(host => host._process).ToArray();
+      lock (this) hosts = Live.Select(host => host._process).Append(Browser.ProcessSnapshot).ToArray();
       return hosts.Select(StudioUsage.Identify).OfType<StudioUsageRoot>().ToArray();
     }
 
@@ -198,6 +199,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
         foreach (var host in Live.ToArray()) host.Dispose();
         pending = Retiring.ToArray();
       }
+      Browser.Dispose();
       try { Task.WaitAll(pending, 1800); }
       catch (AggregateException) { }
     }
@@ -211,6 +213,8 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     _directory = Path.Combine(_root, _id);
   }
 
+  internal string? PosterDigest { get; private set; }
+  internal bool PrimeEncoder { get; init; }
   public string FirstFrame => Path.Combine(_directory, "first.jpg");
   public bool IsReady => _process is { HasExited: false } && File.Exists(FirstFrame);
   private string Ticket => Path.Combine(_runtime.StateRoot, "studio-scene-active.json");
@@ -253,6 +257,8 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
       WorkingDirectory = _runtime.StudioSceneRoot,
     };
     launch.Environment["CODEX_SKIN_STUDIO_PARENT_PIPE"] = "1";
+    launch.Environment["CODEX_SKIN_STUDIO_POSTER_RECEIPT"] = "1";
+    launch.Environment["CODEX_SKIN_STUDIO_PRIME_ENCODER"] = PrimeEncoder && previewEdge <= 0 ? "1" : "0";
     launch.StandardInputEncoding = new System.Text.UTF8Encoding(false);
     _widgetIdentity = WallpaperAppearance.Identity(source);
     try
@@ -287,21 +293,54 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     launch.ArgumentList.Add(width.ToString(CultureInfo.InvariantCulture));
     launch.ArgumentList.Add(height.ToString(CultureInfo.InvariantCulture));
     if (previewEdge > 0) launch.ArgumentList.Add("--inspect-scene");
+    // An inspector owns its own binary output pipe. Only a full scene
+    // accepts an authenticated, one-line route before its readiness receipt.
+    _sharedBrowser = previewEdge <= 0 && _lifetime.Browser.Reserve(_runtime, _root, _id);
+    launch.Environment["CODEX_SKIN_STUDIO_SHARED_BROWSER"] = _sharedBrowser ? "1" : "0";
     _process = Process.Start(launch) ?? throw new InvalidOperationException("场景进程启动失败。");
-    _process.ErrorDataReceived += (_, _) => { };
+    if (_sharedBrowser)
+    {
+      // A worker can exit while a wallpaper is still selected. In that case
+      // the pooled page must not outlive the worker that owns its server.
+      _process.Exited += (_, _) => _lifetime.Browser.Release(_id);
+      _process.EnableRaisingEvents = true;
+    }
+    _process.ErrorDataReceived += (_, args) =>
+    {
+      if (_sharedBrowser && args.Data == "studio-scene-route-failed") _lifetime.Browser.Release(_id);
+    };
     _process.BeginErrorReadLine();
     return (width, height);
   }
 
   public async Task StartAsync(string source, CancellationToken cancellationToken)
   {
-    await Task.Run(() => Launch(source), cancellationToken).ConfigureAwait(false);
+    var (width, height) = await Task.Run(() => Launch(source), cancellationToken).ConfigureAwait(false);
     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     timeout.CancelAfter(TimeSpan.FromSeconds(20));
     try
     {
-      if (await _process!.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false) != "studio-scene-ready" ||
-          _process.HasExited || !File.Exists(FirstFrame))
+      var signal = await _process!.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+      const string route = "studio-scene-route:";
+      if (_sharedBrowser && signal?.StartsWith(route, StringComparison.Ordinal) == true)
+      {
+        void Fallback()
+        {
+          lock (_lifetime) { if (_lifetime.Closed || _retirement is not null) return; }
+          SendWidgetMessage("{\"dedicated\":true}");
+        }
+        if (!_lifetime.Browser.Open(_id, signal[route.Length..], width, height, Fallback))
+        {
+          _lifetime.Browser.Release(_id);
+          Fallback();
+        }
+        signal = await _process.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+      }
+      const string prefix = "studio-scene-ready:";
+      if (signal?.StartsWith(prefix, StringComparison.Ordinal) == true &&
+          WallpaperAppearance.ValidIdentity(signal[prefix.Length..]))
+        PosterDigest = signal[prefix.Length..];
+      if ((PosterDigest is null && signal != "studio-scene-ready") || _process.HasExited || !File.Exists(FirstFrame))
         throw new InvalidOperationException("场景未能生成首帧。");
     }
     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -346,13 +385,30 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
     if (file.Length is < 1 or > 10 * 1024 * 1024) throw new IOException("场景首帧尺寸无效。");
     var sha256 = Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
     var temporary = Ticket + "." + _id + ".tmp";
+    bool created = false;
     try
     {
-      File.WriteAllText(temporary, JsonSerializer.Serialize(new { id = _id, sha256 }));
-      File.Move(temporary, Ticket, overwrite: existingPoster is null);
-      lock (_lifetime) { _published = true; _lifetime.EnsureWidgetWorkers(); }
+      using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+      {
+        created = true;
+        JsonSerializer.Serialize(stream, new { id = _id, sha256 });
+      }
+      lock (_lifetime)
+      {
+        if (_retirement is not null || _lifetime.Closed || _process.HasExited)
+          throw new IOException("场景进程已结束。");
+        File.Move(temporary, Ticket, overwrite: existingPoster is null);
+        created = false;
+        _published = true;
+        _lifetime.EnsureWidgetWorkers();
+      }
     }
-    finally { File.Delete(temporary); }
+    finally
+    {
+      if (created)
+        try { File.Delete(temporary); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
   }
 
   public void Dispose() => _ = Retire();
@@ -389,6 +445,7 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
 
   private async Task StopAndCleanAsync()
   {
+    if (_sharedBrowser) _lifetime.Browser.Release(_id);
     bool exited = _process is null;
     if (_process is { } process)
     {
@@ -403,23 +460,6 @@ internal sealed class StudioSceneHost : IDisposable, IAsyncDisposable
       finally { process.Dispose(); }
     }
     if (!exited) return;
-    string? retirement = null;
-    // The renderer can exit before its file locks disappear. Retry only the
-    // generated directory that this instance created, off the UI thread.
-    foreach (int wait in new[] { 70, 110, 220, 380, 680 })
-    {
-      await Task.Delay(wait).ConfigureAwait(false);
-      try
-      {
-        if (!Directory.Exists(_directory) || Path.GetDirectoryName(_directory) != _root ||
-            Path.GetFileName(_directory) != _id || File.GetAttributes(_root).HasFlag(FileAttributes.ReparsePoint)
-            || File.GetAttributes(_directory).HasFlag(FileAttributes.ReparsePoint)) return;
-        if (wait == 220) retirement = RetiredSceneCache.Record(_root, _id);
-        Directory.Delete(_directory, recursive: true);
-        if (retirement is not null) File.Delete(retirement);
-        return;
-      }
-      catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    await RetiredSceneCache.CleanAsync(_root, _id).ConfigureAwait(false);
   }
 }

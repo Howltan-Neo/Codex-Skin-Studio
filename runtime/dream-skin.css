@@ -1565,15 +1565,10 @@ html[data-dream-skin="active"][data-dream-ui="full"] [data-local-conversation-fi
   object-fit: var(--dream-wallpaper-fit, cover);
   object-position: var(--dream-wallpaper-position, center);
   opacity: var(--dream-wallpaper-reveal, 1);
-  filter: var(--ds-wallpaper-filter, none);
+  /* Keep the first frame on the same compositing path as updates and previews. */
+  filter: var(--ds-motion-filter, blur(0px));
   transform: var(--ds-wallpaper-layer-transform);
   pointer-events: none;
-}
-
-/* The live scene needs the same filter boundary before its first settings
-   update and after a preview ends. Static art and videos keep their own path. */
-#codex-skin-studio-scene {
-  filter: var(--ds-scene-filter, blur(0px));
 }
 
 html[data-dream-skin="active"]:has(#codex-dream-skin-media) body {

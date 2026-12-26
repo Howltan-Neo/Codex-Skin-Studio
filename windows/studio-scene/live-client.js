@@ -434,8 +434,7 @@ function playbackPolicy(software) {
   };
 }
 
-async function encoderChoices(width, height, tier, resolution = 0, customFps = 0) {
-  const choices = [];
+async function* encoderChoices(width, height, tier, resolution = 0, customFps = 0, probe = null) {
   let [w, h] = sceneSize(width, height, tier);
   if (resolution) {
     const scale = Math.min(1, resolution * 16 / 9 / Math.max(width, height), resolution / Math.min(width, height));
@@ -443,6 +442,8 @@ async function encoderChoices(width, height, tier, resolution = 0, customFps = 0
     h = Math.max(2, Math.min(Math.floor(height / 2) * 2, Math.round(height * scale / 2) * 2));
   }
   const cap = customFps || tierRates[tier];
+  // Probe in preference order on demand. Waiting for every software fallback
+  // delays the first hardware keyframe even when the first choice works.
   for (const [codec, hardware, size, fps] of [
     ["avc1.640033", "prefer-hardware", [w, h], cap],
     ["avc1.640033", "no-preference", [w, h], cap],
@@ -450,24 +451,41 @@ async function encoderChoices(width, height, tier, resolution = 0, customFps = 0
     ["vp8", "no-preference", sceneSize(w, h, balanced), Math.min(cap, 30)],
   ]) {
     const [safeWidth, safeHeight] = size;
-    const config = {
-      codec, width: safeWidth, height: safeHeight, framerate: fps,
-      bitrate: Math.max(3_500_000, Math.round(safeWidth * safeHeight * fps * .08)),
-      hardwareAcceleration: hardware, latencyMode: "realtime",
-      ...(codec.startsWith("avc1") ? { avc: { format: "avc" } } : {}),
-    };
-    if ((await VideoEncoder.isConfigSupported(config).catch(() => null))?.supported) {
-      choices.push(config);
+    const config = encoderConfig(codec, hardware, safeWidth, safeHeight, fps);
+    const support = probe && codec === "avc1.640033" && hardware === "prefer-hardware" &&
+      probe.width === safeWidth && probe.height === safeHeight && fps === tierRates[0]
+      ? probe.result : VideoEncoder.isConfigSupported(config).catch(() => null);
+    if ((await support)?.supported) {
+      yield config;
     } else if (hardware === "prefer-hardware" && codec.startsWith("avc1")) {
       // Some drivers reject the optional fixed-rate hint above 1080p even
       // when they can encode the full stream. Keep the size and bitrate;
       // VideoFrame timestamps still carry the exact requested cadence.
       const { framerate, ...variableRate } = config;
       if ((await VideoEncoder.isConfigSupported(variableRate).catch(() => null))?.supported)
-        choices.push(variableRate);
+        yield variableRate;
     }
   }
-  return choices;
+}
+
+function encoderConfig(codec, hardware, width, height, fps) {
+  return {
+    codec, width, height, framerate: fps,
+    bitrate: Math.max(3_500_000, Math.round(width * height * fps * .08)),
+    hardwareAcceleration: hardware, latencyMode: "realtime",
+    ...(codec.startsWith("avc1") ? { avc: { format: "avc" } } : {}),
+  };
+}
+
+// Asking for the first hardware capability can take longer than loading a
+// texture. Only the manager's imminent switches opt in. Do not allocate a
+// codec, capture a frame or send packets before the visibility lease arrives.
+function primeHardware(width, height) {
+  if (root.dataset.prime !== "1" || root.dataset.inspector === "1" ||
+      typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return null;
+  const fps = tierRates[0];
+  const config = encoderConfig("avc1.640033", "prefer-hardware", width, height, fps);
+  return { width, height, result: Promise.resolve().then(() => VideoEncoder.isConfigSupported(config)).catch(() => null) };
 }
 
 // A scene can finish loading before its first video texture arrives. A
@@ -546,6 +564,7 @@ async function run() {
   const scene = WebWallGL.createScene(root, { fps: 60, renderDpr: 1, scripts: false, volume: 0, localAssets: "off" });
   const assets = WebWallGL.httpSource("./scene");
   if (root.dataset.indexed === "1") assets.sceneDir = sceneDirectory;
+  let codecProbe = primeHardware(width, height);
   await scene.load(assets);
   // On a software rasterizer, queued full-size draws can delay readback by
   // seconds. Leave time for late video textures during the 760 ms poster
@@ -597,7 +616,6 @@ async function run() {
   let posting = false;
   let lastPost = 0;
   let choices;
-  let choice = 0;
   let idleSince = 0;
   let sampleStart, submitted, delivered, blockedUntil;
   let encoder;
@@ -611,7 +629,6 @@ async function run() {
   const streamFps = () => Math.min(requestedFps, policy.fps, target.framerate ?? 60);
   function restartTier() {
     releaseEncoder();
-    choice = 0;
     choices = undefined;
     failure = false;
   }
@@ -634,8 +651,8 @@ async function run() {
     submitted = delivered = blockedUntil = 0;
   }
 
-  function configure() {
-    target = choices[choice];
+  function configure(candidate) {
+    target = candidate;
     if (!target) return false;
     const width = target.width, height = target.height;
     if (root.style) {
@@ -678,6 +695,7 @@ async function run() {
 
   scene.pause();
   if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return;
+  const startupUntil = performance.now() + 1200;
   try {
     while (!abort.signal.aborted) {
       let now = performance.now();
@@ -710,7 +728,7 @@ async function run() {
         }
         if (reconfigure) restartTier();
         if (active && activity.headers.get("X-Studio-Key") === "1") needKey = true;
-        activeCheck = now + (active ? 240 : 160);
+        activeCheck = now + (active ? 240 : now < startupUntil ? 30 : 160);
         if (active !== rendererActive) {
           rendererActive = active;
           policy.reset();
@@ -740,26 +758,29 @@ async function run() {
       if (!rendererActive) {
         // The activity lease already filters short gaps. Keep the warm
         // scene for stills, but retire codec buffers after a longer pause.
-        if (encoder && now - idleSince >= 3200) releaseEncoder();
-        await sleep(100);
+        if (encoder && now - idleSince >= 3200) restartTier();
+        await sleep(now < startupUntil ? 20 : 100);
         continue;
       }
       if (failure) {
         releaseEncoder();
-        choice++;
         failure = false;
       }
       if (!encoder) {
         // Probes follow the actual stream size. Some integrated encoders
         // support 1080p at 30 fps but cannot encode the full source.
-        choices ??= await encoderChoices(width, height, policy.tier, selectedMode === 4 ? requestedResolution : 0, selectedMode === 4 ? requestedFps : 0);
+        choices ??= encoderChoices(width, height, policy.tier, selectedMode === 4 ? requestedResolution : 0,
+          selectedMode === 4 ? requestedFps : 0, codecProbe);
+        codecProbe = null;
         if (abort.signal.aborted) break;
-        if (policy.tier === full && choices[choice]?.hardwareAcceleration !== "prefer-hardware"
+        const candidate = (await choices.next()).value;
+        if (abort.signal.aborted) break;
+        if (policy.tier === full && candidate?.hardwareAcceleration !== "prefer-hardware"
             && policy.limitTo(balanced)) {
           restartTier();
           continue;
         }
-        if (!configure()) {
+        if (!configure(candidate)) {
           if (policy.unavailable()) { restartTier(); continue; }
           break;
         }

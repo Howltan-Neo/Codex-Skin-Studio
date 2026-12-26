@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   }
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
-const SKIN_VERSION = "2.4.5";
+const SKIN_VERSION = "2.4.6";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -99,7 +99,7 @@ const MAX_THEME_METADATA_BYTES = 1024 * 1024; // Read-DreamSkinThemeMetadata
 const MAX_SAFE_CSS_BYTES = 256 * 1024;
 const MAX_VIDEO_BYTES = 128 * 1024 * 1024;
 const MAX_WORKSHOP_VIDEO_BYTES = 256 * 1024 * 1024;
-const VIDEO_CHUNK_BYTES = 512 * 1024;
+const VIDEO_CHUNK_BYTES = 256 * 1024;
 const STRONG_THEME_AUDIT_MS = 30000;
 const MIN_RENDERER_VIEWPORT_WIDTH = 320;
 const MIN_RENDERER_VIEWPORT_HEIGHT = 240;
@@ -1032,7 +1032,8 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
   // stray "$`" produced a SyntaxError, while "$&"/"$$" silently corrupted the
   // theme name. Verified compat-profile overrides (if any landed before this
   // build) are folded in first via the same function-replacement discipline.
-  const source = applyCompatOverridesToTemplate(template, compatSelectorOverrides)
+  const renderer = applyCompatOverridesToTemplate(template, compatSelectorOverrides);
+  const source = renderer
     .replace("__DREAM_SKIN_CSS_JSON__", () => JSON.stringify(combinedCss))
     .replace("__DREAM_SKIN_THEME_JSON__", () => JSON.stringify(loadedTheme.theme))
     .replace("__DREAM_SKIN_VERSION_JSON__", () => JSON.stringify(SKIN_VERSION))
@@ -1059,6 +1060,12 @@ export async function loadPayload(themeDir = path.join(root, "assets"), candidat
     throw new Error(`Payload failed to parse as JavaScript: ${error.message}`);
   }
   const { imageBytes: _imageBytes, mediaBytes: _mediaBytes, ...themeState } = loadedTheme;
+  // A live swap must never carry over a different template, compatibility
+  // profile, stylesheet or stream transport. Reload those through the full path.
+  if (loadedTheme.theme.ui === "wallpaper-only" && !loadedTheme.safeCss && !loadedTheme.safeCssRuntime &&
+      !loadedTheme.theme.media?.streamUrl && !posterTransport && loadedTheme.theme.media?.transport !== "poster") {
+    themeState.studioRenderer = createHash("sha256").update(SKIN_VERSION).update(combinedCss).update(renderer).digest("hex");
+  }
   if (!isImageArt) {
     const result = { ...themeState, payload, revision, artDataUrl: "" };
     if (loadedTheme.mediaType === "video") videoStarts.set(result, { head, tail });
@@ -1342,11 +1349,12 @@ export async function transferVideoToSession(session, loadedPayload, stateExpres
   const handle = await fs.open(mediaPath, "r");
   let offset = 0;
   let chunks = 0;
-  // CDP evaluates synchronous append calls in socket order. Overlap one
-  // acknowledgement with the next read/encode/send, without queuing the file.
-  let pending;
-  const confirm = async receipt => {
-    if (receipt && !await receipt) throw new Error("Renderer rejected a video transfer chunk");
+  // CDP evaluates these synchronous append calls in socket order. Overlap
+  // disk, encoding and acknowledgement without queuing an entire movie.
+  // Cap outstanding input at 4 x 256 KiB, including on a stalled renderer.
+  const pending = [];
+  const confirmOldest = async () => {
+    if (!await pending.shift()) throw new Error("Renderer rejected a video transfer chunk");
   };
   try {
     const buffer = Buffer.alloc(VIDEO_CHUNK_BYTES);
@@ -1355,18 +1363,21 @@ export async function transferVideoToSession(session, loadedPayload, stateExpres
       const { bytesRead } = await handle.read(buffer, 0, length, offset);
       if (bytesRead < 1) throw new Error("Theme video ended during transfer");
       const encoded = buffer.subarray(0, bytesRead).toString("base64");
+      // Buffer's base64 alphabet never contains a quote, backslash or line
+      // break. The CDP envelope already JSON-encodes the complete expression.
       const receipt = session.evaluate(
-        `${stateExpression}?.appendMedia(${JSON.stringify(encoded)}) === true`,
+        `${stateExpression}?.appendMedia("${encoded}") === true`,
       ).catch(() => false);
-      const previous = pending;
-      pending = receipt;
-      await confirm(previous);
+      pending.push(receipt);
+      if (pending.length === 4) await confirmOldest();
       offset += bytesRead;
       chunks += 1;
     }
-    await confirm(pending);
+    while (pending.length) await confirmOldest();
   } finally {
-    await pending;
+    // Drain every submitted write before the caller can tear down the
+    // staging buffer or retry this exact file in the same window.
+    await Promise.all(pending);
     await handle.close();
   }
   const completedStat = await fs.stat(mediaPath);
@@ -1420,33 +1431,47 @@ function hasWallpaper(session, payload) {
   })()`);
 }
 
-export async function applyToSession(session, loadedPayload, controls = null) {
+export async function applyToSession(session, loadedPayload, controls = null, sibling = null) {
   if (!loadedPayload?.payload || !loadedPayload.revision) throw new Error("A loaded theme is required");
   if (session.studioApplying) {
-    return session.studioApplying.catch(() => {}).then(() => applyToSession(session, loadedPayload, controls));
+    return session.studioApplying.catch(() => {}).then(() => applyToSession(session, loadedPayload, controls, sibling));
   }
   const applying = (async () => {
     if (await hasWallpaper(session, loadedPayload)) return;
     const video = loadedPayload.mediaType === "video";
+    const transition = session.studioPayload?.mediaRevision &&
+      session.studioPayload.mediaRevision !== loadedPayload.mediaRevision;
+    const swapInPlace = transition && !session.studioRetry && loadedPayload.studioRenderer &&
+      session.studioPayload.studioRenderer === loadedPayload.studioRenderer;
     try {
       if (video) {
         const stage = await beginVideoStage(session, loadedPayload.revision, loadedPayload.mediaSize);
-        await transferVideoToSession(session, loadedPayload, stage);
-      } else if (!await prepareImage(session, loadedPayload.artDataUrl)) {
+        let copied = false;
+        if (sibling?.payload === loadedPayload && sibling.url) {
+          copied = await session.evaluate(
+            `${stage}?.copyMedia(${JSON.stringify(sibling.url)}, ${JSON.stringify(loadedPayload.mediaMime)})`,
+          ).catch(() => false);
+          // A closing window, a different partition or a rejected decoder
+          // should only lose the fast path. Discard even a partial stage.
+          if (!copied) await beginVideoStage(session, loadedPayload.revision, loadedPayload.mediaSize);
+        }
+        if (!copied) await transferVideoToSession(session, loadedPayload, stage);
+      } else if (!await prepareImage(session, loadedPayload.artDataUrl, swapInPlace ? loadedPayload.revision : null)) {
         throw new Error("The new wallpaper could not be decoded; current appearance was retained");
       }
       if (loadedPayload.sourceStamp && loadedPayload.sourceStamp !== await readThemeSourceStamp(loadedPayload)) {
         throw new Error("The wallpaper changed during preparation; current appearance was retained");
       }
-      const transition = session.studioPayload?.mediaRevision &&
-        session.studioPayload.mediaRevision !== loadedPayload.mediaRevision;
       const firstLook = studioLookTransition(session, controls);
-      if (!transition) await session.evaluate(firstLook ? loadedPayload.payload + "\n;" + firstLook : loadedPayload.payload);
-      else await session.evaluate(`(async () => {
+      if (!transition) {
+        await session.evaluate(firstLook ? loadedPayload.payload + "\n;" + firstLook : loadedPayload.payload);
+        return;
+      }
+      const transitionScript = install => `(async () => {
         const previous = await window.__CODEX_DREAM_SKIN_STATE__?.captureStudioWallpaper?.();
-        ${loadedPayload.payload}
+        ${install}
         ;${firstLook}
-        if (!previous || !document.body) return;
+        if (!previous || !document.body) return true;
         const id = "codex-skin-studio-wallpaper-transition";
         document.getElementById(id)?.remove();
         previous.id = id;
@@ -1456,7 +1481,14 @@ export async function applyToSession(session, loadedPayload, controls = null) {
         const fade = previous.animate([{ opacity: Number(previous.style.opacity) }, { opacity: 0 }],
           { duration: 175, easing: "cubic-bezier(.23,1,.32,1)", fill: "forwards" });
         fade.finished.catch(() => {}).finally(() => { clearTimeout(safetyTimer); remove(); });
-      })()`);
+        return true;
+      })()`;
+      if (swapInPlace) {
+        const args = [session.studioPayload.revision, loadedPayload.revision, loadedPayload.theme];
+        const swap = `if (!window.__CODEX_DREAM_SKIN_STATE__?.replaceStudioWallpaper?.(...${JSON.stringify(args)})) return false;`;
+        if (await session.evaluate(transitionScript(swap))) return;
+      }
+      await session.evaluate(transitionScript(loadedPayload.payload));
     } finally {
       if (video) await disposeVideoStage(session).catch(() => {});
     }
@@ -2229,30 +2261,91 @@ async function deferHiddenVideo(session, payload) {
     })()`);
 }
 
+// Use the existing ordered session. A status update must never hold up a
+// decoder, add a round trip to the switch, or cause a failed media retry.
+async function signalWallpaperTransfer(session, token, identity, starting) {
+  try {
+    await session.evaluate(`window.__CODEX_SKIN_STUDIO_CONTROLS__?.wallpaperTransfer?.(${JSON.stringify(token)}, ${JSON.stringify(identity)}, ${starting})`);
+  } catch { /* A closing window or old controls require no feedback. */ }
+}
+
 // The file revision is shared, but delivery succeeds or fails per window.
 // Never queue old payloads: each audit retries only the latest revision.
-export async function deliverWallpaper(session, payload, preferences, controls, force = false) {
+export async function deliverWallpaper(session, payload, preferences, controls, force = false, sibling = null) {
   const retry = session.studioRetry;
   if (!force && retry?.revision === payload.revision && Date.now() < retry.until) return false;
   if (!force && !retry && session.studioPayload?.revision === payload.revision) return false;
+  let token;
   try {
     if (!force && !retry && isWallpaperPresentationChange(session.studioPayload, payload)) {
       await setWallpaperPresentationOnSession(session, payload, preferences, session.studioPayload.revision);
     } else {
       if (await deferHiddenVideo(session, payload)) return false;
-      await applyToSession(session, payload, controls);
+      if (controls && session.studioPayload?.mediaRevision && session.studioPayload.mediaRevision !== payload.mediaRevision &&
+          retry?.revision !== payload.revision) {
+        token = nextOperationToken();
+        void signalWallpaperTransfer(session, token, payload.wallpaperIdentity, true);
+      }
+      await applyToSession(session, payload, controls, sibling);
     }
     if (!await hasWallpaper(session, payload)) throw new Error("Wallpaper revision was not confirmed");
     session.studioPayload = payload;
     delete session.studioRetry;
-    if (payload.mediaType === "video") await rememberVideoFrame(session, payload).catch(() => {});
+    if (payload.mediaType === "video") {
+      if (sibling?.payload === payload && !sibling.url) {
+        const url = await session.evaluate(`(() => {
+          const state = window.__CODEX_DREAM_SKIN_STATE__;
+          const media = document.getElementById("codex-dream-skin-media");
+          if (state?.revision !== ${JSON.stringify(payload.revision)} || !state.mediaUrl ||
+              media?.currentSrc !== state.mediaUrl || media.readyState < 2) return null;
+          return state.mediaUrl;
+        })()`).catch(() => null);
+        if (typeof url === "string" && url.startsWith("blob:") && url.length <= 256) {
+          sibling.url = url;
+          sibling.sourceReady?.();
+        }
+      }
+      // The next window can decode now. Only the optional startup poster
+      // needs to wait for a pending capture (and retry if that capture failed).
+      if (sibling?.capture) await sibling.capture;
+      const capture = rememberVideoFrame(session, payload).catch(() => {});
+      if (sibling?.payload === payload) sibling.capture = capture;
+      await capture;
+    }
     return true;
   } catch (error) {
     const failures = retry?.revision === payload.revision ? retry.failures + 1 : 1;
     const delay = Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5));
     session.studioRetry = { revision: payload.revision, failures, until: Date.now() + delay };
     throw error;
+  } finally {
+    if (token) void signalWallpaperTransfer(session, token, payload.wallpaperIdentity, false);
   }
+}
+
+// A scene poster is small, already bounded, and decoded independently in each
+// window. Let the next attached window start before the previous one finishes
+// installing its reload script. Keep large images and video transfers serial.
+export async function refreshAttachedWallpapers(entries, payload, refresh) {
+  const queue = [...entries];
+  const sibling = queue.length > 1 && payload?.mediaType === "video" && payload.studioRenderer
+    ? { payload, url: null } : null;
+  const concurrent = payload?.mediaType === "image" && payload.artDataUrl?.length <= 2_100_000;
+  let index = 0;
+  const next = async () => {
+    while (index < queue.length) await refresh(queue[index++], sibling);
+  };
+  if (sibling) {
+    // A hidden or failed window cannot supply the video. Find the first
+    // confirmed owner in order, then overlap only its post-install work with
+    // the serial copy queue. A revoked URL can never cause parallel uploads.
+    const ready = new Promise(resolve => { sibling.sourceReady = resolve; });
+    const owner = (async () => {
+      while (index < queue.length && !sibling.url) await refresh(queue[index++], sibling);
+    })();
+    await Promise.all([owner, Promise.race([owner, ready]).then(next)]);
+  } else if (concurrent && queue.length > 1) await Promise.all([next(), next()]);
+  else await next();
 }
 
 async function runWatch(options) {
@@ -2337,6 +2430,7 @@ async function runWatch(options) {
       }
     }
   }
+  const sceneWindows = new EventTarget();
   const relay = relayStudioScene(options.pauseFile, () => ({
     payload: loadedPayload,
     sessions: [...sessions.values()],
@@ -2344,7 +2438,7 @@ async function runWatch(options) {
     sceneFps: preferences.sceneFps,
     sceneResolution: preferences.sceneResolution,
     scenePerformance: preferences.scenePerformance,
-  }), () => stopping);
+  }), () => stopping, sceneWindows);
   const stop = () => { stopping = true; wake(); };
   const rejectTarget = (target, baseDelayMs, error = null) => {
     const previous = targetFailures.get(target.id) ?? { failures: 0, lastLogAt: 0 };
@@ -2445,7 +2539,7 @@ async function runWatch(options) {
             await mountControls(session, controlsSource, values(), widgetRevision);
             const receipt = ++controlReceipt;
             const pending = await readControlAction(session, receipt);
-            if (pending?.hint) requestStudioHint(pending.hint.id);
+            if (pending?.hint) requestStudioHint(pending.hint.id, pending.hint.operation);
             if (pending?.workspace) {
               void Promise.resolve().then(() => requestStudioWorkspace(pending.workspace))
                 .then((value) => finishStudioWorkspace(session, value, null, receipt),
@@ -2532,10 +2626,12 @@ async function runWatch(options) {
 
       if (pauseChanged || !paused) {
         if (!paused && (payloadChanged || pauseChanged)) await refreshPreferences();
-        for (const [id, session] of sessions) {
-          if (!activeIds.has(id)) continue;
+        // Follow the client's current target order, not the historical order
+        // in which windows connected. A hidden video will still defer below.
+        const attached = [...activeIds].filter(id => sessions.has(id)).map(id => [id, sessions.get(id)]);
+        await refreshAttachedWallpapers(attached, payloadChanged ? loadedPayload : null, async ([id, session], sibling) => {
           if (!paused && !pauseChanged && !session.studioRetry &&
-              session.studioPayload?.revision === loadedPayload.revision) continue;
+              session.studioPayload?.revision === loadedPayload.revision) return;
           try {
             const previousEarlyScript = earlyScripts.get(id);
             if (paused) {
@@ -2547,7 +2643,8 @@ async function runWatch(options) {
               delete session.studioRetry;
             } else {
               if (!await deliverWallpaper(session, loadedPayload, preferences, controlsSource
-                ? { ...studioControlValues(preferences, loadedPayload), codexUpdate } : null, pauseChanged)) continue;
+                ? { ...studioControlValues(preferences, loadedPayload), codexUpdate } : null, pauseChanged, sibling)) return;
+              if (loadedPayload.mediaType === "image") sceneWindows.dispatchEvent(new Event("ready"));
               if (controlsSource) {
                 await updateControls(session, { ...studioControlValues(preferences, loadedPayload), codexUpdate }).catch(() => {});
               }
@@ -2573,7 +2670,7 @@ async function runWatch(options) {
           } catch (error) {
             console.error(`[dream-skin] live theme update failed for ${id}: ${error.message}`);
           }
-        }
+        });
         if (paused) console.log("[dream-skin] paused");
       }
 

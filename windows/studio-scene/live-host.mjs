@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { sceneBrowserArgs, sceneBrowserPath } from "./scene-browser.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, open, readFile, realpath, rename, writeFile } from "node:fs/promises";
@@ -7,6 +8,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readImageMetadata } from "../scripts/image-metadata.mjs";
 import { readScenePatch, sceneDirectoryIndex, sceneWidgets } from "./scene-audio-templates.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +16,12 @@ const [sceneFile, output, renderWidth = "2560", renderHeight = "1440"] = process
 // Inspector mode is opt-in for an owned child process. Frames travel on
 // its bounded stdout pipe. It never publishes a wallpaper, file or ticket.
 const inspector = process.argv[6] === "--inspect-scene" && process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1";
+const primeEncoder = process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1" &&
+  process.env.CODEX_SKIN_STUDIO_PRIME_ENCODER === "1" && !inspector;
+delete process.env.CODEX_SKIN_STUDIO_PRIME_ENCODER;
+const shared = !inspector && process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1" &&
+  process.env.CODEX_SKIN_STUDIO_SHARED_BROWSER === "1";
+delete process.env.CODEX_SKIN_STUDIO_SHARED_BROWSER;
 const width = Number(renderWidth);
 const height = Number(renderHeight);
 if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2 ||
@@ -105,7 +113,9 @@ function receive(line) {
   if (line.length > 1024) return;
   try {
     const message = JSON.parse(line);
-    if (message?.settings && typeof message.settings === "object" && !Array.isArray(message.settings)) {
+    if (shared && message?.dedicated === true) {
+      startDedicated();
+    } else if (message?.settings && typeof message.settings === "object" && !Array.isArray(message.settings)) {
       settings = validSettings(message.settings);
       sendSettings();
     } else if (message?.still === true) {
@@ -151,15 +161,11 @@ async function readEngineWithClock() {
 }
 const engineWithClock = await readEngineWithClock();
 
-const browsers = [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"]].filter(Boolean)
-  .flatMap((root) => ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"].map(name => path.join(root, name)));
-let browser;
-for (const candidate of browsers) {
-  if ((await lstat(candidate).catch(() => null))?.isFile()) { browser = candidate; break; }
-}
-if (!browser) throw Error("No local Chromium rendering engine");
+const browser = await sceneBrowserPath();
+let child, routeTimeout, recovering = false;
+let acceptedDocument = false;
 
-const token = "/" + randomBytes(24).toString("hex");
+let token = "/" + randomBytes(24).toString("hex");
 const firstFrame = path.join(output, "first.jpg");
 const activity = path.join(output, "playing");
 const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -171,6 +177,7 @@ let lastTimestamp = -1;
 let keyPacket = 0;
 
 async function publish(request, response, isPoster, still) {
+  const generation = token;
   const limit = isPoster ? 1_500_000 : 2_500_000;
   const mime = isPoster ? "image/jpeg" : "application/json";
   if ((still ? still.receiving : writing) || request.headers["content-type"] !== mime ||
@@ -185,6 +192,7 @@ async function publish(request, response, isPoster, still) {
       if (size > limit) { response.writeHead(413).end(); return; }
       chunks.push(chunk);
     }
+    if (generation !== token) { response.writeHead(409).end(); return; }
     // Ordinary packets fit in one read. Forward that buffer directly and
     // release any split chunks before waiting on a pipe or the filesystem.
     const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
@@ -208,16 +216,30 @@ async function publish(request, response, isPoster, still) {
       });
       first = false;
     } else if (isPoster) {
-      if (!first || size < 16 || body[0] !== 0xff || body[1] !== 0xd8 ||
+      if ((!first && !recovering) || size < 16 || size > 1_500_000 || !readImageMetadata(body, ".jpg") || body[0] !== 0xff || body[1] !== 0xd8 ||
           body[size - 2] !== 0xff || body[size - 1] !== 0xd9) {
         response.writeHead(400).end(); return;
+      }
+      if (recovering) {
+        // The replacement browser has a new media clock. Keep the immutable
+        // poster, ticket and packet numbering. Do not write into the still pipe.
+        recovering = false;
+        lastTimestamp = -1;
+        lastContact = Date.now();
+        response.writeHead(204).end();
+        return;
       }
       const frame = body;
       const incoming = path.join(output, "first-incoming.jpg");
       await writeFile(incoming, frame, { flag: "wx" });
       await rename(incoming, firstFrame);
       first = false;
-      console.log("studio-scene-ready");
+      if (generation !== token) recovering = true;
+      // Only the parent receives the digest of the exact validated bytes.
+      // A modified file on disk must never inherit this validation.
+      if (process.env.CODEX_SKIN_STUDIO_POSTER_RECEIPT === "1")
+        console.log("studio-scene-ready:" + createHash("sha256").update(frame).digest("hex"));
+      else console.log("studio-scene-ready");
     } else {
       const packet = JSON.parse(body.toString("utf8"));
       if (first || !validPacket(packet)) { response.writeHead(400).end(); return; }
@@ -275,12 +297,12 @@ function validPacket(packet) {
 }
 
 const routes = new Map([
-  [token + "/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-widgets='${JSON.stringify({widgets,settings})}' data-hands='${JSON.stringify(scenePatch?.hands ?? [])}' data-width=${width} data-height=${height} data-indexed=${directory ? 1 : 0} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
-  [token + "/scene/project.json", ["application/json", JSON.stringify(manifest)]],
-  [token + "/engine.js", ["text/javascript", engineWithClock]],
+  ["/", ["text/html; charset=utf-8", `<!doctype html><meta charset=utf-8><div id=wallpaper data-prime=${primeEncoder ? 1 : 0} data-widgets='${JSON.stringify({widgets,settings})}' data-hands='${JSON.stringify(scenePatch?.hands ?? [])}' data-width=${width} data-height=${height} data-indexed=${directory ? 1 : 0} data-inspector=${inspector ? 1 : 0} style='position:fixed;top:0;left:0;width:${width}px;height:${height}px'></div><script src=engine.js></script><script src=live.js></script>`]],
+  ["/scene/project.json", ["application/json", JSON.stringify(manifest)]],
+  ["/engine.js", ["text/javascript", engineWithClock]],
 ]);
 
-const entryPrefix = token + "/scene/part/";
+const entryPrefix = "/scene/part/";
 
 const server = createServer(async (request, response) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -289,21 +311,23 @@ const server = createServer(async (request, response) => {
     if (url.origin !== origin || url.search || request.headers.host !== new URL(origin).host) {
       response.writeHead(403).end(); return;
     }
+    if (!url.pathname.startsWith(token + "/")) { response.writeHead(404).end(); return; }
+    const route = url.pathname.slice(token.length);
     response.setHeader("Content-Security-Policy", csp);
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
-    if (request.method === "POST" && stillRequest && url.pathname === token + "/still/" + stillRequest.id) {
+    if (request.method === "POST" && stillRequest && route === "/still/" + stillRequest.id) {
       if (request.headers.origin !== origin) { response.writeHead(403).end(); return; }
       await publish(request, response, true, stillRequest);
       return;
     }
-    if (request.method === "POST" && [token + "/poster", token + "/packet"].includes(url.pathname)) {
+    if (request.method === "POST" && ["/poster", "/packet"].includes(route)) {
       if (request.headers.origin !== origin) { response.writeHead(403).end(); return; }
-      await publish(request, response, url.pathname.endsWith("/poster"));
+      await publish(request, response, route.endsWith("/poster"));
       return;
     }
     if (request.method !== "GET") { response.writeHead(405).end(); return; }
-    if (widgets.length && url.pathname === token + "/events") {
+    if (widgets.length && route === "/events") {
       stream?.end();
       stream = response;
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
@@ -312,7 +336,7 @@ const server = createServer(async (request, response) => {
       sendSettings();
       return;
     }
-    if (url.pathname === token + "/activity") {
+    if (route === "/activity") {
       lastContact = Date.now();
       const status = await lstat(activity).catch(() => null);
       const age = Date.now() - (status?.mtimeMs ?? 0);
@@ -331,23 +355,28 @@ const server = createServer(async (request, response) => {
       } else response.writeHead(202).end();
       return;
     }
-    if (routes.has(url.pathname)) {
-      const [type, body] = routes.get(url.pathname);
+    if (routes.has(route)) {
+      if (shared && route === "/") {
+        if (acceptedDocument) { response.writeHead(409).end(); return; }
+        acceptedDocument = true;
+        clearTimeout(routeTimeout);
+      }
+      const [type, body] = routes.get(route);
       response.writeHead(200, { "Content-Type": type }).end(body); return;
     }
     let resource, mime, part;
-    const readIndex = directory && url.pathname === token + "/scene/index";
+    const readIndex = directory && route === "/scene/index";
     if (readIndex) resource = sceneFile;
     // A request can select only a checked entry by ordinal. Package names
     // never become host paths, and clients cannot specify arbitrary ranges.
-    if (directory && url.pathname.startsWith(entryPrefix)) {
-      const index = url.pathname.slice(entryPrefix.length);
+    if (directory && route.startsWith(entryPrefix)) {
+      const index = route.slice(entryPrefix.length);
       if (/^(?:0|[1-9]\d{0,3})$/.test(index)) part = directory[Number(index)];
       if (!part) { response.writeHead(404).end(); return; }
       [resource, mime] = [sceneFile, "application/octet-stream"];
     }
-    if (url.pathname === token + "/live.js") [resource, mime] = [path.join(here, "live-client.js"), "text/javascript"];
-    if (url.pathname === token + "/scene/scene.pkg") [resource, mime] = [sceneFile, "application/octet-stream"];
+    if (route === "/live.js") [resource, mime] = [path.join(here, "live-client.js"), "text/javascript"];
+    if (route === "/scene/scene.pkg") [resource, mime] = [sceneFile, "application/octet-stream"];
     if (!resource || path.relative(resource, await realpath(resource))) { response.writeHead(404).end(); return; }
     if (resource === sceneFile) {
       const current = await sceneHandle.stat();
@@ -393,38 +422,55 @@ server.on("connect", (_, socket) => socket.destroy());
 server.requestTimeout = 5000;
 await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const child = spawn(browser, [
-  // One local document per disposable profile. Avoid the extra browser
-  // window and spare renderers. Chromium still isolates sites and workers.
-  "--headless=new", "--disable-default-apps", "--no-default-browser-check", "--renderer-process-limit=2",
-  "--no-first-run", "--disable-background-networking", "--disable-sync", "--disable-component-update",
-  "--disable-extensions", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-  `--proxy-server=${origin}`, "--proxy-bypass-list=<-loopback>",
-  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-  `--user-data-dir=${path.join(output, "profile")}`, `--window-size=${width},${height}`,
-  "--enable-gpu", "--enable-unsafe-swiftshader", "--app=" + origin + token + "/",
-], { windowsHide: true, stdio: "ignore" });
 let closed = false;
+function startDedicated() {
+  if (closed || child) return;
+  clearTimeout(routeTimeout);
+  // If discovery times out, a late pooled navigation must not claim the
+  // dedicated document or post more frames under the old capability.
+  if (shared) {
+    token = "/" + randomBytes(24).toString("hex");
+    stream?.end();
+    server.closeAllConnections();
+  }
+  acceptedDocument = false;
+  recovering = !first;
+  lastContact = Date.now();
+  child = spawn(browser, [
+    ...sceneBrowserArgs(output, origin), "--window-size=" + width + "," + height, "--app=" + origin + token + "/",
+  ], { windowsHide: true, stdio: "ignore" });
+  child.once("error", close);
+  child.once("exit", close);
+}
+if (shared) {
+  // Only the manager reads this line. No debugging service or scene paths
+  // are exposed to a page. An unsupported browser uses our original path.
+  console.log("studio-scene-route:" + server.address().port + " " + token.slice(1));
+  routeTimeout = setTimeout(() => {
+    if (acceptedDocument || closed || child) return;
+    console.error("studio-scene-route-failed");
+    startDedicated();
+  }, 4000);
+} else startDedicated();
 function close() {
   if (closed) return;
   closed = true;
   if (process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1") process.stdin.destroy();
   clearInterval(watch);
-  child.kill();
+  clearTimeout(routeTimeout);
+  child?.kill();
   server.closeAllConnections();
   server.close();
   void sceneHandle.close().catch(() => {});
 }
 const watch = setInterval(() => {
-  if (Date.now() - lastContact > (first ? 18000 : 6000)) close();
+  if (Date.now() - lastContact > (first || recovering ? 18000 : 6000)) close();
 }, 1000);
-if (inspector || widgets.length) process.stdout.once("error", close);
-child.once("error", close);
-child.once("exit", close);
+if (shared || inspector || widgets.length) process.stdout.once("error", close);
 if (process.env.CODEX_SKIN_STUDIO_PARENT_PIPE === "1") {
   process.stdin.once("end", close);
   process.stdin.once("error", close);
-  if (widgets.length) {
+  if (shared || widgets.length) {
     let partial = "", discard = false;
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", chunk => {

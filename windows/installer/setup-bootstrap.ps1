@@ -244,6 +244,7 @@ try {
     'runtime\node\LICENSE',
     'installed-runtime.txt',
     'studio-scene\live-host.mjs',
+    'studio-scene\scene-browser.mjs',
     'studio-scene\live-client.js',
     'studio-scene\scene-audio-templates.mjs',
     'studio-scene\webwallgl.global.min.js',

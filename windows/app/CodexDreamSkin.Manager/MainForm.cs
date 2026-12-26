@@ -137,6 +137,7 @@ internal sealed partial class MainForm : Form
 
     SuspendLayout();
     BuildLayout();
+    _rotation.SwitchActivityChanged += OnWallpaperSwitchActivity;
     WireWorkbench();
     ApplyHighDpiScaling();
     var openingArea = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
@@ -329,6 +330,7 @@ internal sealed partial class MainForm : Form
       _rotation.ListsChanged -= _libraryGrid.Invalidate;
       _rotation.ListsChanged -= RefreshStatus;
       _rotation.WallpaperChanged -= OnApplied;
+      _rotation.SwitchActivityChanged -= OnWallpaperSwitchActivity;
       _rotation.ConnectionFailed -= OnGalleryConnectionFailed;
       _releaseTimer.Dispose();
       if (_releaseClient.IsValueCreated) _releaseClient.Value.Dispose();
@@ -2426,6 +2428,7 @@ internal sealed partial class MainForm : Form
       PaintLaunchAction();
     }
     _applying = applying;
+    if (applying) SetLocalWallpaperActivity(true);
     SetBusy(true);
     ShowMessage(progress, false);
     try
@@ -2454,6 +2457,7 @@ internal sealed partial class MainForm : Form
     finally
     {
       _applying = false;
+      if (applying) SetLocalWallpaperActivity(false);
       if (launchLabel is not null)
       {
         _launchProgress = null;

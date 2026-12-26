@@ -6,6 +6,24 @@ namespace CodexDreamSkin.Manager;
 internal sealed partial class MainForm
 {
   private StudioCaption? _caption;
+  private bool _localWallpaperActivity;
+  private string? _rotationWallpaperActivity;
+  private void SetLocalWallpaperActivity(bool active) { _localWallpaperActivity = active; UpdateWallpaperActivity(); }
+  private void OnWallpaperSwitchActivity(string? activity)
+  {
+    if (IsDisposed || _disposed) return;
+    if (InvokeRequired)
+    {
+      try { BeginInvoke(() => OnWallpaperSwitchActivity(activity)); }
+      catch (InvalidOperationException) { } // The window can close while a switch finishes.
+      return;
+    }
+    _rotationWallpaperActivity = activity;
+    UpdateWallpaperActivity();
+  }
+  private void UpdateWallpaperActivity() => _caption?.SetActivity(
+    _rotationWallpaperActivity ?? (_localWallpaperActivity ? "正在应用壁纸" : null));
+
   private bool _pressedMaximize;
   private bool _trackingCaptionLeave;
 
@@ -115,6 +133,12 @@ internal sealed partial class MainForm
     private readonly TableLayoutPanel _commands;
     private readonly Control _status, _usageIndicator;
     private bool _maximized;
+    private readonly System.Windows.Forms.Timer _activityDelay = new() { Interval = 160 };
+    private readonly System.Windows.Forms.Timer _activityAnimation = new() { Interval = 16 };
+    private long _activityShownAt;
+    private readonly WallpaperActivity _activity = new();
+    private string? _activityText;
+    private bool _activityVisible;
 
     internal StudioCaption(Form form, TableLayoutPanel commands, Control status, Control usageIndicator)
     {
@@ -123,7 +147,20 @@ internal sealed partial class MainForm
       _status = status;
       _usageIndicator = usageIndicator;
       _commands.Dock = _status.Dock = DockStyle.None;
-      Controls.AddRange([_status, _commands, _usageIndicator]);
+      Controls.AddRange([_status, _commands, _usageIndicator, _activity]);
+      _activity.Visible = false;
+      _activityDelay.Tick += (_, _) =>
+      {
+        _activityDelay.Stop();
+        _activityVisible = _activityText is not null;
+        if (_activityVisible) _activityShownAt = Environment.TickCount64;
+        _activity.Visible = _activityVisible && _form.WindowState != FormWindowState.Minimized;
+        UpdateActivityAnimation();
+        PerformLayout();
+        Invalidate();
+      };
+      _activityAnimation.Tick += (_, _) =>
+        _activity.Invalidate(new Rectangle(0, 0, LogicalToDeviceUnits(30), _activity.Height));
       using var master = LoadBrandIcon(256);
       _logo = master.ToBitmap();
       AccessibleName = form.Text;
@@ -146,12 +183,46 @@ internal sealed partial class MainForm
 
     private void OnWindowSizeChanged(object? sender, EventArgs e)
     {
+      _activity.Visible = _activityVisible && _form.WindowState != FormWindowState.Minimized;
+      UpdateActivityAnimation();
       bool maximized = _form.WindowState == FormWindowState.Maximized;
       if (_maximized == maximized) return;
       _maximized = maximized;
       _maximize.Restore = maximized;
       _maximize.AccessibleName = maximized ? "还原" : "最大化";
       _maximize.Invalidate();
+    }
+
+    internal void SetActivity(string? text)
+    {
+      if (IsDisposed || Disposing || _activityText == text) return;
+      _activityText = text;
+      if (text is not null)
+      {
+        _activity.Text = text;
+        _activity.AccessibleName = text;
+        if (!_activityVisible) { _activityDelay.Stop(); _activityDelay.Interval = 160; _activityDelay.Start(); }
+        else { _activityDelay.Stop(); _activity.Invalidate(); }
+      }
+      else if (_activityVisible)
+      {
+        _activityDelay.Stop();
+        _activityDelay.Interval = (int)Math.Max(1, _activityShownAt + 300 - Environment.TickCount64);
+        _activityDelay.Start();
+      }
+      else _activityDelay.Stop();
+    }
+    private void UpdateActivityAnimation()
+    {
+      if (_activity.Visible && _form.Visible && _form.WindowState != FormWindowState.Minimized &&
+          !SystemInformation.HighContrast && System.Windows.SystemParameters.ClientAreaAnimation)
+        _activityAnimation.Start();
+      else _activityAnimation.Stop();
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+      base.OnVisibleChanged(e);
+      if (_activityAnimation is not null) UpdateActivityAnimation();
     }
 
     protected override void OnLayout(LayoutEventArgs e)
@@ -184,13 +255,16 @@ internal sealed partial class MainForm
       }
       _commands.SetBounds(limit - controlsWidth, (Height - Px(36)) / 2, controlsWidth, Px(36));
       int space = Math.Max(0, _commands.Left - Px(205));
-      _status.Visible = space >= Px(201);
+      _status.Visible = space >= Px(201) && !_activityVisible;
       int statusWidth = Math.Min(space, Px(201));
       int meterWidth = Math.Clamp(space - statusWidth, 0, Px(206));
       _usageIndicator.Visible = meterWidth >= Px(156);
       int y = (Height - Px(30)) / 2;
       _status.SetBounds(Px(191), y, _usageIndicator.Visible ? statusWidth : Math.Min(space, Px(302)), Px(30));
       _usageIndicator.SetBounds(_status.Right, y, meterWidth, Px(30));
+      int activityWidth = Px(124);
+      int activityLeft = space >= activityWidth ? Px(191) : Px(48);
+      _activity.SetBounds(activityLeft, y, Math.Max(0, Math.Min(activityWidth, _commands.Left - activityLeft - Px(4))), Px(30));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -212,6 +286,7 @@ internal sealed partial class MainForm
       int room = _commands.Left - textLeft;
       var title = room >= LogicalToDeviceUnits(153) ? _form.Text :
         room >= LogicalToDeviceUnits(94) ? "Skin Studio" : "Studio";
+      if (_activityVisible && _activity.Left < LogicalToDeviceUnits(191)) return;
       TextRenderer.DrawText(g, title, _wordmark,
         new Rectangle(textLeft, 0, Math.Max(1, Math.Min(_commands.Left, _status.Visible ? _status.Left : _commands.Left) - textLeft - 4), Height), ForeColor,
         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
@@ -239,8 +314,43 @@ internal sealed partial class MainForm
 
     protected override void Dispose(bool disposing)
     {
-      if (disposing) { _form.SizeChanged -= OnWindowSizeChanged; _wordmark.Dispose(); _scaledLogo?.Dispose(); _logo.Dispose(); }
+      if (disposing) { _activityDelay.Dispose(); _activityAnimation.Dispose(); _form.SizeChanged -= OnWindowSizeChanged; _wordmark.Dispose(); _scaledLogo?.Dispose(); _logo.Dispose(); }
       base.Dispose(disposing);
+    }
+  }
+
+  private sealed class WallpaperActivity : Control
+  {
+    internal WallpaperActivity() { DoubleBuffered = true; AccessibleRole = AccessibleRole.StaticText; TabStop = false; }
+    protected override void WndProc(ref Message m)
+    {
+      if (m.Msg == 0x84) { m.Result = -1; return; } // Preserve caption dragging.
+      base.WndProc(ref m);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+      base.OnPaint(e);
+      var g = e.Graphics;
+      var theme = StudioTheme.Current;
+      bool contrast = SystemInformation.HighContrast;
+      var ink = contrast ? SystemColors.WindowText : theme.Ink;
+      var accent = contrast ? SystemColors.WindowText : theme.Accent;
+      var fill = contrast ? SystemColors.Window : StudioTheme.Mix(theme.Canvas, theme.Accent, .10f);
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      using var brush = new SolidBrush(fill);
+      using var shape = ActionButton.Round(new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1)), LogicalToDeviceUnits(11));
+      g.FillPath(brush, shape);
+      float scale = DeviceDpi / 96f, size = 16 * scale;
+      var ring = new RectangleF(10 * scale, (Height - size) / 2, size, size);
+      using var track = new Pen(contrast ? SystemColors.GrayText : StudioTheme.Mix(fill, accent, .25f), 2 * scale);
+      using var arc = new Pen(accent, 2 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+      g.DrawEllipse(track, ring);
+      float angle = System.Windows.SystemParameters.ClientAreaAnimation && !contrast ? (float)(Environment.TickCount64 % 900) * .4f : -90f;
+      g.DrawArc(arc, ring, angle, 105);
+      var left = LogicalToDeviceUnits(34);
+      if (e.ClipRectangle.Right <= left) return;
+      TextRenderer.DrawText(g, Text, Font, new Rectangle(left, 0, Math.Max(0, Width - left - LogicalToDeviceUnits(5)), Height), ink,
+        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
     }
   }
 

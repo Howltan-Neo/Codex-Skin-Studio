@@ -33,9 +33,7 @@ internal sealed partial class DreamSkinService : IDisposable
     public required DateTime Modified { get; init; }
     public StudioSceneHost? Host { get; init; }
     public CancellationTokenSource Cancellation { get; } = new();
-    public TaskCompletionSource<WallpaperFraming?> Commit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task Ready { get; set; } = Task.CompletedTask;
-    public Task<ProcessResult>? Command { get; set; }
   }
 
   public DreamSkinService(RuntimeProvisioner runtime)
@@ -298,16 +296,28 @@ internal sealed partial class DreamSkinService : IDisposable
 
     await RunWallpaperChangeAsync(async () =>
     {
+      var blank = path == Path.Combine(_runtime.PayloadRoot, "assets", "blank.png");
+      var installed = blank
+        ? await Task.Run(() => WallpaperSwitchStore.TryClear(_runtime.StateRoot, path, cancellationToken), cancellationToken)
+        : await Task.Run(() => WallpaperSwitchStore.TryLocalAsync(_runtime.StateRoot, path, framingSourcePath ?? path,
+            displayName ?? Path.GetFileNameWithoutExtension(path), framing, _runtime.NodePath,
+            Path.Combine(_runtime.ScriptsRoot, "image-metadata.mjs"), cancellationToken), cancellationToken);
+      if (installed)
+      {
+        await StopSceneStreamAsync();
+        await EnsureWatcherAsync(cancellationToken);
+        return true;
+      }
       var arguments = new List<string> { "-Action", "SetWallpaper", "-Path", path };
       if (!string.IsNullOrWhiteSpace(displayName)) arguments.AddRange(new[] { "-Name", displayName });
       if (framingSourcePath is not null)
       {
         arguments.AddRange(new[] { "-FramingSourcePath", framingSourcePath });
       }
-      var result = await ApplyNonSceneCommandAsync(
+      await ApplyNonSceneCommandAsync(
         WithFraming(arguments, framing), "切换壁纸", cancellationToken);
       await EnsureWatcherAsync(cancellationToken);
-      return result;
+      return true;
     }, cancellationToken);
   }
 
@@ -406,7 +416,7 @@ internal sealed partial class DreamSkinService : IDisposable
       Path = path,
       Length = file.Length,
       Modified = file.LastWriteTimeUtc,
-      Host = scene ? new StudioSceneHost(_runtime, _sceneLifetime) : null,
+      Host = scene ? new StudioSceneHost(_runtime, _sceneLifetime) { PrimeEncoder = true } : null,
     };
     lock (_preloadLock)
     {
@@ -419,21 +429,29 @@ internal sealed partial class DreamSkinService : IDisposable
       _preload = candidate;
       candidate.Ready = Task.Run(async () =>
       {
-        var preparation = candidate.Host?.StartAsync(path, candidate.Cancellation.Token) ?? Task.CompletedTask;
-        var action = item.ApplyMode == "reference" && !scene ? "UseWallpaperEngine" : "SetWallpaper";
-        var args = new List<string> { "-Action", action, "-Path", candidate.Host?.FirstFrame ?? path };
-        if (scene) args.AddRange(new[] { "-FramingSourcePath", path });
-        args.AddRange(new[] { "-Name", item.Title });
-        args.Add("-WaitForSceneReady");
-        var video = item.ApplyMode is "reference" or "video";
-        candidate.Command = _runner.RunScriptAsync(_runtime.ManagerCommandScript, args,
-          candidate.Cancellation.Token, readyToCommit: candidate.Commit.Task,
-          readyForPreflight: preparation, waitIndefinitelyForCommit: true,
-          preflightMarker: video && !scene ? "studio-media-preflight" : "studio-scene-preflight");
-        await preparation;
+        if (candidate.Host is { } host)
+        {
+          await host.StartAsync(path, candidate.Cancellation.Token);
+          return;
+        }
+        // Avoid speculative copies and idle shell processes. Warm a bounded
+        // prefix and the trailing video index, then re-open on the real click.
+        await PrimeMediaAsync(path, candidate.Cancellation.Token);
       });
     }
     _ = ObservePreloadAsync(candidate);
+  }
+
+  private static async Task PrimeMediaAsync(string path, CancellationToken token)
+  {
+    await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+      64 * 1024, FileOptions.Asynchronous);
+    var buffer = new byte[64 * 1024];
+    var end = Math.Min(stream.Length, 4 * 1024 * 1024);
+    while (stream.Position < end && await stream.ReadAsync(buffer.AsMemory(), token) > 0) { }
+    stream.Position = Math.Max(stream.Position, stream.Length - 1024 * 1024);
+    end = stream.Length;
+    while (stream.Position < end && await stream.ReadAsync(buffer.AsMemory(), token) > 0) { }
   }
 
   private async Task ObservePreloadAsync(PreloadedScene candidate)
@@ -441,11 +459,6 @@ internal sealed partial class DreamSkinService : IDisposable
     try
     {
       await candidate.Ready;
-      if (candidate.Command is not null)
-      {
-        var result = await candidate.Command;
-        result.ThrowIfFailed("准备壁纸");
-      }
     }
     catch
     {
@@ -465,7 +478,6 @@ internal sealed partial class DreamSkinService : IDisposable
     _ = Task.Run(async () =>
     {
       try { await candidate.Ready; } catch { }
-      if (candidate.Command is not null) try { await candidate.Command; } catch { }
       candidate.Host?.Dispose();
       candidate.Cancellation.Dispose();
     });
@@ -490,47 +502,6 @@ internal sealed partial class DreamSkinService : IDisposable
       catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
       DiscardPreload(candidate);
       return null;
-    }
-  }
-
-  private async Task<bool> TryApplyPreloadedMediaAsync(
-    WallpaperEngineGalleryItem item, string path, WallpaperFraming? framing, CancellationToken cancellationToken)
-  {
-    var warm = TakePreloadedScene(item, path);
-    if (warm is null) return false;
-    var committed = false;
-    try
-    {
-      await warm.Ready.WaitAsync(cancellationToken);
-      var source = new FileInfo(path);
-      if (warm.Host is not null || warm.Command is null || warm.Command.IsCompleted ||
-          !source.Exists || source.Length != warm.Length || source.LastWriteTimeUtc != warm.Modified)
-        return false;
-      return await RunWallpaperChangeAsync(async () =>
-      {
-        using var registration = cancellationToken.Register(warm.Cancellation.Cancel);
-        cancellationToken.ThrowIfCancellationRequested();
-        source.Refresh();
-        if (!source.Exists || source.Length != warm.Length || source.LastWriteTimeUtc != warm.Modified ||
-            WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath,
-              item.ApplyMode == "reference" ? WallpaperEngineReferenceCatalog.MaxWorkshopVideoBytes :
-              item.ApplyMode == "video" ? 128 * 1024 * 1024 : 10 * 1024 * 1024) is null)
-          return false;
-        committed = true;
-        warm.Commit.TrySetResult(framing);
-        var result = await warm.Command;
-        result.ThrowIfFailed("切换壁纸");
-        await StopSceneStreamAsync();
-        await EnsureWatcherAsync(cancellationToken);
-        return true;
-      }, cancellationToken);
-    }
-    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-    catch when (!committed) { return false; }
-    finally
-    {
-      if (!committed) DiscardPreload(warm);
-      else warm.Cancellation.Dispose();
     }
   }
 
@@ -570,7 +541,7 @@ internal sealed partial class DreamSkinService : IDisposable
           {
             await warm.Ready.WaitAsync(cancellationToken);
             var source = new FileInfo(scenePath);
-            if (warm.Host?.IsReady != true || warm.Command is null || warm.Command.IsCompleted ||
+            if (warm.Host?.IsReady != true ||
                 !source.Exists || source.Length != warm.Length || source.LastWriteTimeUtc != warm.Modified)
               throw new InvalidOperationException("预加载场景已失效。");
           }
@@ -585,38 +556,34 @@ internal sealed partial class DreamSkinService : IDisposable
             warm = null;
           }
         }
-        var candidate = warm?.Host ?? new StudioSceneHost(_runtime, _sceneLifetime);
+        var candidate = warm?.Host ?? new StudioSceneHost(_runtime, _sceneLifetime) { PrimeEncoder = true };
         var kept = false;
         try
         {
           using var cancelWarm = cancellationToken.Register(() => warm?.Cancellation.Cancel());
-          var preparation = warm?.Ready ?? candidate.StartAsync(scenePath, cancellationToken);
-          var command = warm?.Command;
-          if (warm is null) command = _runner.RunScriptAsync(_runtime.ManagerCommandScript, WithFraming(new[] {
-            "-Action", "SetWallpaper", "-Path", candidate.FirstFrame, "-FramingSourcePath", scenePath,
-            "-Name", item.Title, "-WaitForSceneReady", "-PrepareGeneratedPoster",
-          }, framing), cancellationToken, readyToCommit: preparation);
-          try { await preparation; }
+          try
+          {
+            if (warm is null) await candidate.StartAsync(scenePath, cancellationToken);
+          }
           catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
           {
-            if (command is not null) try { await command; } catch { }
             if (item.ApplyPath is null) throw;
             return false;
           }
-          catch
+          if (!candidate.IsReady) throw new InvalidOperationException("场景准备进程已结束。");
+          if (!await Task.Run(() => WallpaperSwitchStore.TryPoster(_runtime.StateRoot,
+              candidate.FirstFrame, scenePath, candidate.PosterDigest, item.Title, framing, cancellationToken,
+              () => candidate.Publish()), cancellationToken))
           {
-            if (command is not null) try { await command; } catch { }
-            throw;
+            // Legacy host, import recovery or custom theme. Keep the complete
+            // script's validation, inheritance and CSS rollback semantics.
+            var result = await RunManagerCommandAsync(WithFraming(new[] {
+              "-Action", "SetWallpaper", "-Path", candidate.FirstFrame,
+              "-FramingSourcePath", scenePath, "-Name", item.Title,
+            }, framing), cancellationToken);
+            result.ThrowIfFailed("应用实时场景首帧");
+            candidate.Publish();
           }
-          if (warm is not null)
-          {
-            command = warm.Command;
-            if (!candidate.IsReady) throw new InvalidOperationException("预加载场景已结束。");
-            warm.Commit.TrySetResult(framing);
-          }
-          var result = await (command ?? throw new InvalidOperationException("场景应用服务不可用。"));
-          result.ThrowIfFailed("应用实时场景首帧");
-          candidate.Publish();
           await StopSceneStreamAsync();
           _studioScene = candidate;
           kept = true;
@@ -637,11 +604,20 @@ internal sealed partial class DreamSkinService : IDisposable
     }
     var path = await Task.Run(() => WallpaperEngineReferenceCatalog.GetGalleryFile(item, item.ApplyPath, GalleryMediaLimit(item)),
       cancellationToken) ?? throw new InvalidOperationException("壁纸文件已移动或不可用。请刷新壁纸库。");
-    if (await TryApplyPreloadedMediaAsync(item, path, framing, cancellationToken))
-      return item.ApplyMode ?? "image";
+    if (TakePreloadedScene(item, path) is { } cached) DiscardPreload(cached);
     if (item.ApplyMode == "reference")
     {
-      await ApplyWallpaperEngineCoreAsync(path, framing, cancellationToken, item.Title);
+      await RunWallpaperChangeAsync(async () =>
+      {
+        if (await Task.Run(() => WallpaperSwitchStore.TryVideo(_runtime.StateRoot, item, path, framing, cancellationToken),
+            cancellationToken))
+          await StopSceneStreamAsync();
+        else
+          await ApplyNonSceneCommandAsync(WithFraming(new[] { "-Action", "UseWallpaperEngine",
+            "-Path", path, "-Name", item.Title }, framing), "应用 Wallpaper Engine 本地壁纸", cancellationToken);
+        await EnsureWatcherAsync(cancellationToken);
+        return true;
+      }, cancellationToken);
     }
     else if (item.ApplyMode == "preview" && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
     {
@@ -938,49 +914,11 @@ internal sealed partial class DreamSkinService : IDisposable
   internal Task<WallpaperFraming> ReadSavedFramingAsync(string id, WallpaperFraming fallback, CancellationToken token) =>
     Task.Run(() => ReadFraming(WallpaperAppearance.ThemeIdentity(id), fallback, token), token);
 
-  private WallpaperFraming ReadFraming(string identity, WallpaperFraming fallback, CancellationToken token)
-  {
-    // The active entry is the last committed value, including after an interrupted archive write.
-    using var active = ReadStateFile(Path.Combine(_runtime.StateRoot, "active-theme", "theme.json"), 1024 * 1024, optional: true);
-    if (active?.RootElement is { ValueKind: JsonValueKind.Object } theme)
-    {
-      var version = WallpaperFraming.Property(theme, "schemaVersion");
-      var image = WallpaperFraming.Property(theme, "image");
-      var id = WallpaperFraming.Property(theme, "wallpaperFramingIdentity");
-      if (version.ValueKind == JsonValueKind.Number && version.TryGetDouble(out var number) && number == 1 &&
-          image.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(image.GetString()) &&
-          id.ValueKind == JsonValueKind.String && id.GetString() == identity)
-        return WallpaperFraming.Read(theme);
-    }
+  private WallpaperFraming ReadFraming(string identity, WallpaperFraming fallback, CancellationToken token) =>
+    WallpaperSwitchStore.ReadFraming(_runtime.StateRoot, identity, fallback, token);
 
-    token.ThrowIfCancellationRequested();
-    using var archived = ReadStateFile(Path.Combine(_runtime.StateRoot, "wallpaper-framing", identity + ".json"), 1024);
-    return archived is null ? fallback : WallpaperFraming.ReadPreference(archived.RootElement) ?? fallback;
-  }
-
-  private static JsonDocument? ReadStateFile(string path, int limit, bool optional = false)
-  {
-    try
-    {
-      if (!WallpaperEngineReferenceCatalog.HasRegularPathComponents(Path.GetPathRoot(path)!, path, file: true))
-        throw new InvalidDataException("设置文件路径包含重解析点或不是常规文件。");
-      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
-      var length = stream.Length;
-      if (length is 0 || length > limit) return null;
-      var bytes = new byte[(int)length];
-      stream.ReadExactly(bytes);
-      var offset = bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? 3 : 0;
-      return JsonDocument.Parse(bytes.AsMemory(offset));
-    }
-    catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException)
-    {
-      return null;
-    }
-    catch (Exception error) when (optional && error is (IOException or UnauthorizedAccessException or InvalidDataException))
-    {
-      return null;
-    }
-  }
+  private static JsonDocument? ReadStateFile(string path, int limit, bool optional = false) =>
+    WallpaperSwitchStore.ReadStateFile(path, limit, optional);
 
   public Task<WallpaperFraming> GetSavedThemeFramingAsync(string themeId, CancellationToken cancellationToken = default) =>
     GetWallpaperFramingCoreAsync(new[] { "-ThemeId", themeId }, cancellationToken);
