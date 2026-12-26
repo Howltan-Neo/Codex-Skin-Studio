@@ -10,6 +10,10 @@ internal static class WallpaperAppearance
 {
   private const int Limit = 2048;
   private static readonly string[] RegionFields = ["enabled", "blur", "gloss", "transparency"];
+  private static readonly string[] ChromeKeys = ["region-menu-enabled", "region-titlebar-enabled", "region-sidebar-enabled"];
+  internal static int ChromeEnabledCount(IReadOnlyDictionary<string, int> values) =>
+    ChromeKeys.Count(key => values.GetValueOrDefault(key, values.GetValueOrDefault(
+      key == "region-sidebar-enabled" ? "glass-sidebar" : "glass-titlebar", 0)) == 1);
   internal static string ThemeIdentity(string id) =>
     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("theme:" + id))).ToLowerInvariant();
 
@@ -41,8 +45,9 @@ internal static class WallpaperAppearance
     };
   }
 
-  private static bool Valid(string key, int value, bool allowReset = false) => key switch
+  private static bool Valid(string key, int value, bool allowCommands = false) => key switch
   {
+    "glass-chrome" => allowCommands && value is 0 or 1,
     "accent-color" => value is >= -1 and <= 0xffffff,
     "palette-mode" => value is >= 0 and <= 3,
     "effect-blur" or "glass-blur" => value is >= 0 and <= 24,
@@ -52,11 +57,17 @@ internal static class WallpaperAppearance
     "effect-dim" => value is >= 0 and <= 80,
     "effect-flip" or "glass-enabled" or "glass-sidebar" or "glass-titlebar" or "glass-top-fade" => value is 0 or 1,
     "glass-gloss" or "set-reveal" or "set-transparency" => value is >= 0 and <= 100,
-    _ => Regional(key, value, allowReset),
+    _ => Regional(key, value, allowCommands),
   };
 
   internal static void Apply(IDictionary<string, int> values, string key, int value)
   {
+    if (key == "glass-chrome")
+    {
+      if (value is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(value));
+      foreach (var regionKey in ChromeKeys) values[regionKey] = value;
+      return;
+    }
     if (key == "scene-performance")
     {
       if (value is >= 0 and <= 3)
@@ -147,7 +158,7 @@ internal static class WallpaperAppearance
   internal static Task SaveAsync(string root, string identity, string key, int value, int baseMode, CancellationToken token) =>
     Task.Run(async () =>
     {
-      if (!Valid(key, value, allowReset: true)) throw new ArgumentOutOfRangeException(nameof(value));
+      if (!Valid(key, value, allowCommands: true)) throw new ArgumentOutOfRangeException(nameof(value));
       var file = FileFor(root, identity);
       var directory = Path.GetDirectoryName(file)!;
       CheckPath(root, false);
@@ -176,7 +187,12 @@ internal static class WallpaperAppearance
   private static void SaveLocked(string file, string key, int value, int baseMode, CancellationToken token)
   {
     var settings = Read(file);
-    if (key.EndsWith("-reset", StringComparison.Ordinal))
+    if (key == "glass-chrome")
+    {
+      if (ChromeKeys.All(regionKey => settings.TryGetValue(regionKey, out var stored) && stored == value)) return;
+      Apply(settings, key, value);
+    }
+    else if (key.EndsWith("-reset", StringComparison.Ordinal))
     {
       // -1 also removes a regional value inherited from the legacy defaults.
       foreach (var field in RegionFields) settings[key[..^5] + field] = -1;

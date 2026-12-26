@@ -10,6 +10,38 @@ namespace CodexDreamSkin.Manager;
 
 internal static class ReleaseNotesParser
 {
+  internal const string Missing = "暂时无法显示此版本的更新说明。";
+
+  internal static (List<string> Blocks, HashSet<int> Headings, string Summary) ForDisplay(
+    string raw, Version? target, ReleaseHistory? history)
+  {
+    var latest = ParseContent(raw);
+    var summary = latest.Intro ?? latest.Blocks.Where((_, i) => !latest.Headings.Contains(i))
+      .FirstOrDefault()?.TrimStart('•', ' ') ?? Missing;
+    if (target == null || history == null) return (latest.Blocks, latest.Headings, summary);
+
+    var blocks = new List<string>();
+    var headings = new HashSet<int>();
+    void Append(Version version, List<string> lines, HashSet<int> titles)
+    {
+      headings.Add(blocks.Count);
+      blocks.Add($"v{version}");
+      foreach (int i in titles) headings.Add(blocks.Count + i);
+      if (lines.Count == 0) blocks.Add(Missing);
+      else blocks.AddRange(lines);
+    }
+
+    // Each release has its own download footer. Parse it before joining sections.
+    Append(target, latest.Blocks, latest.Headings);
+    foreach (var note in history.Earlier)
+    {
+      var section = ParseContent(note.Body);
+      Append(note.Version, section.Blocks, section.Headings);
+    }
+    if (!history.Complete) blocks.Add("部分历史公告暂时无法加载。");
+    return (blocks, headings, summary);
+  }
+
   internal static (List<string> Blocks, HashSet<int> Headings, string? Intro) ParseContent(string raw)
   {
     var blocks = new List<string>();
@@ -47,6 +79,9 @@ internal static class ReleaseNotesParser
     return (blocks, headings, intro);
   }
 }
+
+internal sealed record ReleaseNotice(Version Version, string Body);
+internal sealed record ReleaseHistory(IReadOnlyList<ReleaseNotice> Earlier, bool Complete);
 
 internal sealed record StudioRelease(Version Version, string Notes, long Size, string Sha256)
 {
@@ -274,6 +309,64 @@ internal sealed partial class StudioReleaseClient : IDisposable
       found = match.Groups[1].Value.ToLowerInvariant();
     }
     return found ?? throw new InvalidDataException("Installer checksum missing.");
+  }
+
+  // Fetch display text only when the dialog is open. No URL, checksum or
+  // installer selection is ever taken from history, even on a partial page.
+  internal async Task<ReleaseHistory> HistoryAsync(Version current, Version target, CancellationToken token)
+  {
+    var notes = new Dictionary<Version, string>();
+    ReleaseHistory Result(bool complete) => new(notes.OrderByDescending(pair => pair.Key)
+      .Select(pair => new ReleaseNotice(pair.Key, pair.Value)).ToArray(), complete);
+    if (target <= current || (target.Major == current.Major && target.Minor == current.Minor &&
+        target.Build - current.Build == 1)) return Result(true);
+
+    using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+    budget.CancelAfter(_connectBudget);
+    const int pageSize = 30;
+    int remaining = 128 * 1024;
+    try
+    {
+      for (int page = 1; page <= 5; page++)
+      {
+        var url = new Uri($"https://api.github.com/repos/{Repository}/releases?per_page={pageSize}&page={page}");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)
+          .ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK) return Result(false);
+        var bytes = await ReadBoundedAsync(response, 2 * 1024 * 1024, budget.Token).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(bytes);
+        var list = doc.RootElement;
+        if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > pageSize) return Result(false);
+        RejectDuplicateProperties(list);
+        bool reachedCurrent = false;
+        foreach (var item in list.EnumerateArray())
+        {
+          if (item.ValueKind != JsonValueKind.Object ||
+              !item.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
+              !item.TryGetProperty("prerelease", out var preview) || preview.ValueKind != JsonValueKind.False ||
+              !item.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String ||
+              tag.GetString() is not string name || !StableTag.IsMatch(name)) continue;
+          var version = ParseTag(name);
+          if (version == current) reachedCurrent = true;
+          if (version <= current || version >= target || notes.ContainsKey(version)) continue;
+          string text = item.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
+            ? body.GetString() ?? "" : "";
+          if (text.Length > 65536 || text.IndexOf('\0') >= 0) text = "";
+          if (text.Length > remaining) return Result(false);
+          remaining -= text.Length;
+          notes.Add(version, text);
+        }
+        if (reachedCurrent || list.GetArrayLength() < pageSize) return Result(true);
+      }
+    }
+    catch (Exception e) when (!token.IsCancellationRequested &&
+        e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or JsonException)
+    {
+      // Keep the validated target and any complete pages already received.
+    }
+    return Result(false);
   }
 
   private async Task<byte[]> LatestMetadataAsync(CancellationToken token)

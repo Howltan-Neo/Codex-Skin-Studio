@@ -4371,7 +4371,54 @@ try {
   assert.equal((await toggleTop("menu"))[0], "true");
   const bothOn = { ...topPrefs.glass, regions:{menu:{enabled:true},titlebar:{enabled:true}} };
   await updateControls(session, {...topPrefs,glass:bothOn}, true, null, 706);
+  const chromeButton = `${settingsRoot}.querySelector('[data-setting="glass-chrome"]')`;
+  const chromeState = () => evaluate(`((button) => [
+    button.getAttribute("aria-checked"), button.disabled, button.offsetWidth > 0,
+    button.getRootNode().getElementById(button.getAttribute("aria-describedby")).textContent,
+    button.getRootNode().querySelector('[data-region][aria-checked=true]').dataset.region,
+  ])(${chromeButton})`);
+  const caption = "顶部菜单、会话标题栏和侧栏";
+  const mixed = "部分开启 · 点击全部开启";
+  assert.deepEqual(await chromeState(), ["false", false, true, mixed, "menu"]);
+  const chromePrefs = enabled => ({ ...topPrefs, glass: { ...topPrefs.glass, regions:
+    Object.fromEntries(["menu", "titlebar", "sidebar"].map(area => [area, { enabled }])) } });
+  const clickChrome = () => evaluate(`${chromeButton}.click()`);
+  await clickChrome();
+  assert.deepEqual((await readControlAction(session, 801)).action, { kind: "glass-chrome", value: 1 });
+  assert.deepEqual(await chromeState(), ["true", false, true, caption, "menu"]);
+  for (const area of ["menu", "titlebar", "sidebar"]) assert.equal((await toggleTop(area))[0], "true");
+  // Toggle again while the first write is in flight. An intervening region
+  // reset must not land after the last click or erase the new checked state.
+  await clickChrome();
+  assert.deepEqual(await chromeState(), ["false", false, true, caption, "sidebar"]);
+  await evaluate(`${settingsRoot}.querySelector('[data-reset-group="region"]').click()`);
+  await clickChrome();
+  await updateControls(session, chromePrefs(true), true, null, 801);
+  assert.deepEqual((await readControlAction(session, 802)).action, { kind: "region-sidebar-reset", value: 0 });
+  await updateControls(session, { ...topPrefs, glass: bothOn }, true, null, 802);
+  assert.deepEqual((await readControlAction(session, 803)).action, { kind: "glass-chrome", value: 1 });
+  assert.deepEqual(await chromeState(), ["true", false, true, caption, "sidebar"]);
+  await updateControls(session, chromePrefs(true), true, null, 803);
+  await toggleTop("sidebar", true);
+  assert.deepEqual(await chromeState(), ["false", false, true, mixed, "sidebar"]);
+  assert.deepEqual((await readControlAction(session, 804)).action, { kind: "region-sidebar-enabled", value: 0 });
+  const partial = { ...topPrefs, glass: { ...bothOn, regions: { ...bothOn.regions, sidebar: { enabled: false } } } };
+  await updateControls(session, partial, true, null, 804);
+  await clickChrome();
+  assert.deepEqual((await readControlAction(session, 805)).action, { kind: "glass-chrome", value: 1 });
+  await updateControls(session, partial, true, "write rejected", 805);
+  assert.deepEqual(await chromeState(), ["false", false, true, mixed, "sidebar"]);
+  await updateControls(session, { ...topPrefs, glass: { ...topPrefs.glass, titlebar: true, sidebar: true } });
+  assert.deepEqual(await chromeState(), ["true", false, true, caption, "sidebar"]);
+  await clickChrome();
+  assert.deepEqual((await readControlAction(session, 806)).action, { kind: "glass-chrome", value: 0 });
+  await updateControls(session, chromePrefs(false), true, null, 806);
+  for (const area of ["sidebar", "menu", "titlebar"]) assert.equal((await toggleTop(area))[0], "false");
+  assert.deepEqual(await readControlAction(session), { action: null });
   await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false}});
+  assert.deepEqual(await chromeState(), ["false", true, true, caption, "titlebar"]);
+  await clickChrome();
+  assert.deepEqual(await readControlAction(session), { action: null });
   for (const area of ["menu","titlebar","sidebar","user","composer","assistant"]) assert.deepEqual(await toggleTop(area), ["false",true,"玻璃已关闭"]);
   const fadeSwitch = `${settingsRoot}.querySelector('.glass-editor [data-setting="glass-top-fade"]')`;
   assert.deepEqual(await evaluate(`((button) => [button.getAttribute("role"), button.getAttribute("aria-checked"),
@@ -4554,8 +4601,8 @@ try {
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 11);
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.region-options [data-setting]')].map(
     item => item.dataset.setting.replace(/^region-[^-]+-/, ""))`),
-    ["enabled", "blur", "gloss", "transparency", "glass-top-fade"],
-    "Repeated docking keeps the four regional controls and one separate gradient switch");
+    ["glass-chrome", "enabled", "blur", "gloss", "transparency", "glass-top-fade"],
+    "Repeated docking keeps one chrome switch, four regional controls and one separate gradient switch");
   // Saving an older draft must not overwrite an edit made in the desktop.
   await evaluate(`${dock}.click()`);
   assert.equal((await readControlAction(session)).workspace.operation, "list");

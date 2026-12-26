@@ -12,6 +12,8 @@ internal sealed class StudioUpdateDialog : Form
   private readonly CancellationToken _lifetime;
   private CancellationTokenSource? _download;
   private StudioRelease? _release;
+  private CancellationTokenSource? _historyRequest;
+  private StudioRelease? _historyTarget;
   private ReleaseRouteChoice? _route;
   private readonly Panel _routes = new() { AccessibleName = "下载线路", AccessibleRole = AccessibleRole.Grouping, Visible = false };
   private readonly Label _routeTitle = new() { Text = "下载线路", TextAlign = ContentAlignment.MiddleLeft };
@@ -240,7 +242,7 @@ internal sealed class StudioUpdateDialog : Form
 
   protected override void Dispose(bool disposing)
   {
-    if (disposing) { _brand?.Dispose(); _brandFont.Dispose(); }
+    if (disposing) { _historyRequest?.Cancel(); _brand?.Dispose(); _brandFont.Dispose(); }
     base.Dispose(disposing);
   }
 
@@ -264,13 +266,34 @@ internal sealed class StudioUpdateDialog : Form
     {
       _title.Text = $"发现新版本  v{release.Version}";
       _detail.Text = $"当前 v{current}    ·    {release.Size / 1048576d:0.#} MB";
-      _notes.SetContent(release.Notes);
+      if (!ReferenceEquals(_historyTarget, release))
+      {
+        _historyTarget = release;
+        _notes.SetContent(release.Notes);
+        _ = ShowHistoryAsync(current, release);
+      }
       var installed = StudioUpdateInstaller.IsRegisteredInstallation();
       _apply.Text = installed ? "一键更新" : "前往发布页";
       _apply.Glyph = ActionGlyph.Download;
       _status.Text = installed ? "保留壁纸与设置，更新后自动重开。" : "独立运行版请下载完整安装包。";
     }
     Arrange();
+  }
+
+  private async Task ShowHistoryAsync(Version current, StudioRelease target)
+  {
+    _historyRequest?.Cancel();
+    using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+    _historyRequest = request;
+    try
+    {
+      var history = await _client.HistoryAsync(current, target.Version, request.Token);
+      if (request.IsCancellationRequested || IsDisposed || !ReferenceEquals(target, _release)) return;
+      if (history.Earlier.Count > 0 || !history.Complete)
+        _notes.SetContent(target.Notes, target.Version, history);
+    }
+    catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+    finally { if (_historyRequest == request) _historyRequest = null; }
   }
 
   private async Task CheckAsync()

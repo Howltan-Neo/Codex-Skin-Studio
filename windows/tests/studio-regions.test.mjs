@@ -260,6 +260,44 @@ test("Wallpaper colors, framing overlays, filters and six glass regions follow t
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("The chrome switch changes only three flags in one wallpaper profile", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-chrome-"));
+  try {
+    const pause = join(root, "paused");
+    const id = "a".repeat(64), other = "b".repeat(64);
+    const file = join(root, "wallpaper-appearance", id + ".json");
+    const set = (kind, value, key = id) => applyStudioAction(pause, { kind, value }, key);
+    await set("glass-chrome", 0, null);
+    await set("glass-top-fade", 0);
+    await set("region-menu-enabled", 1);
+    await set("region-menu-blur", 17);
+    await set("region-titlebar-gloss", 32);
+    await set("region-sidebar-transparency", 53);
+    await set("region-composer-enabled", 0);
+    await set("region-assistant-enabled", 1);
+    await set("region-user-enabled", 1);
+    const defaults = await readStudioPreferences(pause, other);
+    const expected = JSON.parse(await readFile(file, "utf8"));
+    const areas = ["menu", "titlebar", "sidebar"];
+    for (const value of [1, 0, 1]) {
+      await set("glass-chrome", value);
+      for (const area of areas) expected.settings["region-" + area + "-enabled"] = value;
+      assert.deepEqual(JSON.parse(await readFile(file, "utf8")), expected);
+      const { glass } = await readStudioPreferences(pause, id);
+      assert.deepEqual(areas.map(area => glass.regions[area].enabled), Array(3).fill(Boolean(value)));
+      assert.deepEqual(await readStudioPreferences(pause, other), defaults);
+    }
+    const { glass } = await set("region-menu-reset", 0);
+    assert.equal(glass.regions.menu, undefined);
+    assert.ok(glass.regions.titlebar.enabled && glass.regions.sidebar.enabled);
+    const prior = await readFile(file, "utf8");
+    for (const n of [-1, 2, 0.5, "1"]) await assert.rejects(set("glass-chrome", n), /Unknown Studio action/);
+    assert.equal(await readFile(file, "utf8"), prior);
+    const global = await set("glass-chrome", 1, null);
+    assert.deepEqual(global.glass.regions, { menu: { enabled: true }, titlebar: { enabled: true }, sidebar: { enabled: true } });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("An open reader only delays a look commit, a persistent conflict keeps the last good file", async (t) => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "studio-reader-"));
   try {
@@ -293,7 +331,7 @@ test("An invalid or redirected wallpaper profile cannot overwrite other settings
     for (const value of [-2, 1.5, 0x1000000, "#ff00ff"]) await assert.rejects(set(id, value));
     await mkdir(folder);
     for (const invalid of ["x".repeat(2049), "{}", '{"version":1,"settings":{"accent-color":16777216}}',
-      '{"version":1,"settings":{"paused":1}}', '{"version":1,"settings":{"region-menu-reset":0}}']) {
+      '{"version":1,"settings":{"glass-chrome":1}}', '{"version":1,"settings":{"paused":1}}', '{"version":1,"settings":{"region-menu-reset":0}}']) {
       await writeFile(file, invalid);
       await assert.rejects(readStudioPreferences(pause, id));
       await assert.rejects(set(id));
