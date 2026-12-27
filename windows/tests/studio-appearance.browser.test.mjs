@@ -4369,6 +4369,27 @@ try {
   assert.deepEqual(await readControlAction(session), { action: null });
   await updateControls(session, preferencesNow, true);
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
+  // Short split-screen docks must not wrap the playback actions and push
+  // a glass setting out of view while the region diagram is in use.
+  const compactGlass = await evaluate(`(() => {
+    const root = ${settingsRoot}, css = document.createElement("style");
+    const box = name => root.querySelector(name).getBoundingClientRect();
+    root.appendChild(css);
+    try {
+      return [28, 31, 37.62].map(width => {
+        css.textContent = ".settings[data-studio-docked]{width:" + width +
+          "em!important;height:35.25em!important;max-height:none!important;max-width:none!important}";
+        const cover = box(".studio-poster"), bar = box(".studio-bar");
+        return box(".glass-editor").height > 0 &&
+          box(".glass-editor").height <= box(".dock-controls").height + 1 &&
+          box(".glass-diagram").right <= box(".glass-controls").left &&
+          bar.height < box(".settings").height * .17 &&
+          cover.width > 0 && Math.abs(cover.width - cover.height * 16 / 9) < 1;
+      });
+    } finally { css.remove(); }
+  })()`);
+  assert.deepEqual(compactGlass, [true, true, true], "The complete glass editor fits under a single 16:9 player row");
+
   // Rebind the very same switch before the previous write is acknowledged.
   const toggleTop = async (area, click = false) => evaluate(`(() => {
     const panel = ${settingsRoot};

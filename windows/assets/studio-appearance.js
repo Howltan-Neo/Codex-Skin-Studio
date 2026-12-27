@@ -464,8 +464,8 @@
       .glass-editor .setting-caption small { color: var(--muted); font-size: .87em; }
       .studio-controls-group.glass-editor { grid-column: 1 / -1; }
       .surface:not([data-studio-docked]) .glass-editor { margin-block: .62em; }
-      @container workspace (min-width: 37em) {
-        .glass-body { display: grid; grid-template-columns: minmax(15.8em, .91fr) minmax(0, 1.25fr); align-items: center; gap: .85em; }
+      @container workspace (min-width: 28em) {
+        .glass-body { display: grid; grid-template-columns: minmax(min(15.8em, 46%), .91fr) minmax(0, 1.25fr); align-items: center; gap: .85em; }
         .glass-diagram { margin: 0; }
         .studio-controls-group.glass-editor .setting:has([type=range]) {
           display: grid; grid-template-columns: 1fr auto; gap: 0 .3em; min-height: 0; padding-block: .15em;
@@ -636,13 +636,13 @@
         background: #bc3042; color: #fff; transition-duration: 0s;
       }
       .studio-bar {
-        position: relative; flex: none; flex-wrap: wrap; padding: .78em .95em .78em .78em;
+        position: relative; flex: none; flex-wrap: nowrap; padding: .78em .95em .78em .78em;
         border-radius: 1.08em; gap: .56em; background-color: var(--reading);
         background-image: linear-gradient(113deg, color-mix(in srgb, var(--ds-wallpaper-accent, var(--tone)) 12%, transparent), transparent 74%);
       }
       .studio-poster {
         display: flex; align-items: center; justify-content: center; flex: none;
-        width: min(9em, 32%); aspect-ratio: 16 / 9; height: auto; margin-inline-end: .4em;
+        width: clamp(5.1em, 100cqi - 23.7em, 9em); aspect-ratio: 16 / 9; height: auto; margin-inline-end: .4em;
         background: var(--field); border-radius: .67em; overflow: hidden;
       }
       .studio-poster > svg { color: var(--muted); width: 1.9em; height: 1.9em; opacity: .72; }
@@ -918,17 +918,24 @@
         .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 2; grid-row: 1; }
         .studio-controls-group[data-wide] .setting .value { grid-column: 3; justify-self: end; }
       }
-      @container workspace (max-width: 30em) {
+      @container workspace (max-width: 32em) {
+        .studio-bar { gap: .4em; padding-inline: .42em; }
+        .studio-poster { margin-inline-end: .2em; }
+        .surface .glass-diagram .item[data-region=sidebar] { padding-inline: .08em; }
+      }
+      @container workspace (width < 28em) {
         .dock-content { padding-inline: .84em; }
         .studio-bar { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: .42em; padding: .65em; }
         .studio-current { grid-column: 2; }
-        .studio-poster { grid-row: 1 / 3; width: 6.6em; height: 4em; }
+        .studio-poster { grid-row: 1 / 3; width: 6.6em; }
         .studio-bar .item[data-playback] { grid-row: 1 / 3; grid-column: 3; }
         .studio-bar > .item[data-icon=next] { grid-column: 4; grid-row: 1 / 3; }
         .studio-bar .studio-refresh-actions { grid-column: 2; grid-row: 2; gap: .48em; }
         .studio-refresh-actions .item[data-glyph] { width: 2em; height: 1.9em; }
         .studio-current strong { font-size: 1em; }
         .studio-current small { margin-top: .15em; }
+      }
+      @container workspace (max-width: 30em) {
         .studio-tabs .item { gap: .28em; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) > select { grid-column: 1 / -1; }
@@ -939,17 +946,17 @@
         .studio-filters .item[data-glyph] { width: 2.25em; }
       }
       @container workspace (max-width: 26em) {
-        .studio-tabs .item svg { display: none; }
+        .studio-tabs .item svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
+        .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
       }
       @container workspace (max-width: 22em) {
         .dock-content { padding: .5em; gap: .45em; }
         .dock-heading .heading { font-size: 1.13em; }
-        .dock-heading .heading svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
-        .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
+        .dock-heading .heading svg { display: none; }
         .dock-heading-actions .item:not(.dock-close) { font-size: .88em; }
         .studio-bar { grid-template-columns: repeat(4,minmax(0,1fr)); justify-items: center; gap: .35em; padding: .5em; }
         .studio-current { grid-column: 2 / -1; grid-row: 1; justify-self: stretch; }
-        .studio-poster { grid-column: 1; grid-row: 1; width: 100%; height: 3.3em; margin: 0; }
+        .studio-poster { grid-column: 1; grid-row: 1; width: 100%; margin: 0; }
         .studio-bar .item[data-playback] { grid-area: 2 / 1; width: 2.35em; height: 2.35em; }
         .studio-bar > .item[data-icon=next] { grid-area: 2 / 2; }
         .studio-bar .studio-refresh-actions { display: contents; }
@@ -978,10 +985,19 @@
         .studio-filters select[aria-label="内容分级"] { grid-column: 2 / -1; }
         .studio-filters:has(.search-field) > button { grid-row: 1; }
       }
+      /* On short windows the glass map, heading and three sliders should
+         fit at once. Keep the original type and input hit areas. */
+      @container workspace (max-height: 41em) {
+        .dock-content .studio-controls-group.glass-editor { padding-block: .62em; }
+        .glass-editor .glass-head { margin-block-end: .16em; }
+        .glass-editor .glass-chrome { margin-block-end: .22em; }
+        .glass-editor .glass-fade { margin-top: .28em; padding-top: .22em; }
+        .glass-editor :is(.glass-fade, .glass-chrome) .setting { padding-block: .16em; }
+      }
       @container workspace (max-height: 39em) {
         .dock-content { padding-block: .42em; gap: .36em; }
         .studio-bar { padding: .42em; }
-        .studio-poster { max-height: 3.85em; }
+        .studio-poster { max-width: calc(3.85em * 16 / 9); max-height: 3.85em; }
         .studio-tabs .item { min-height: 2.64em; }
         .studio-gallery { min-height: 11em; }
       }
