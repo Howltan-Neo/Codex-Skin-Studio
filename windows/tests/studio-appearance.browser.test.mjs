@@ -4470,7 +4470,10 @@ try {
     "Rebinding the six surfaces must not move or replace a switch or slider");
   await controlChange("region-composer-blur", 17);
   assert.deepEqual((await readControlAction(session, 710)).action, { kind: "region-composer-blur", value: 17 });
+  const sampleGloss = () => evaluate(`Number(getComputedStyle(${settingsRoot}.querySelector('.glass-diagram')).getPropertyValue('--ds-map-lustre'))`);
   await controlChange("region-composer-gloss", 52);
+  assert.equal(await sampleGloss(), .52, "The selected glass region previews live gloss before a save returns");
+  assert.match(await evaluate(`${settingsRoot}.querySelector('[data-setting="region-composer-gloss"]').getAttribute("aria-description")`), /鼠标追光/);
   await evaluate(`${settingsRoot}.querySelector('[data-reset-group="region"]').click()`);
   await controlChange("region-composer-transparency", 37);
   const ack = async (receipt, row) => updateControls(session, { ...preferencesNow, glass: {
@@ -4481,6 +4484,7 @@ try {
   assert.deepEqual((await readControlAction(session, 712)).action, { kind: "region-composer-transparency", value: 37 });
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.glass-controls [data-setting]')].map(c => c.value)`),
     ["1","8","80","37"], "A late preview write cannot replace a reset or subsequent edit");
+  assert.equal(await sampleGloss(), .8, "The map returns to the inherited highlight after a reset");
   await ack(712, { transparency: 37 });
   await evaluate(`${settingsRoot}.querySelector('[data-reset="region-composer-transparency"]').click()`);
   assert.deepEqual((await readControlAction(session, 713)).action, { kind: "region-composer-transparency", value: -1 });

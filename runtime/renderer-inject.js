@@ -959,6 +959,69 @@
     const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
     let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
     let x, y, targetX, targetY, previous = 0, halo = 0;
+    // Adding even a hidden child inside a native composer can force style
+    // resolution over the entire conversation. Anchor outside that tree.
+    // The Studio popover has its own shadow root and top-layer stacking.
+    let clipping, resizing, anchored, dirty;
+    const mounted = () => surface?.isConnected && light.parentNode === (workspace ? surface : document.body);
+    const invalidate = () => {
+      if (!surface || removal) return;
+      dirty = true;
+      if (!frame) frame = window.requestAnimationFrame(paint);
+    };
+    function position(r, scale) {
+      const css = window.getComputedStyle(surface);
+      const level = css.getPropertyValue("--ds-lustre");
+      if (!level || !css.getPropertyValue("--ds-reflective")) return false;
+      const zoom = scale / (document.body.currentCSSZoom || 1);
+      if (anchored) {
+        const box = light.getBoundingClientRect();
+        // An intervening anchor scope or an animated native transform may
+        // isolate the target. Do not replace the application's own anchor.
+        if (["x", "y", "width", "height"].some(k => Math.abs(box[k] - r[k]) > 1)) {
+          surface.removeAttribute("data-dream-reflection-anchor");
+          light.removeAttribute("data-anchored");
+          anchored = false;
+        }
+      }
+      if (!anchored) {
+        light.style.left = r.left / scale + "px";
+        light.style.top = r.top / scale + "px";
+        light.style.width = r.width / scale + "px";
+        light.style.height = r.height / scale + "px";
+      }
+      light.style.zoom = String(zoom);
+      light.style.borderRadius = css.borderRadius;
+      light.style.setProperty("--ds-lustre", level);
+      light.toggleAttribute("data-joined", css.getPropertyValue("--ds-joined-reading").trim() === "yes");
+      dirty = false;
+      return true;
+    }
+    function mountOutside(css) {
+      anchored = css.anchorName === "none" && window.CSS?.supports?.("position-anchor: --ds-reflection");
+      if (anchored) {
+        surface.setAttribute("data-dream-reflection-anchor", "");
+        light.setAttribute("data-anchored", "");
+      }
+      dirty = true;
+      document.body.appendChild(light);
+      if (typeof IntersectionObserver === "function") {
+        clipping = new IntersectionObserver(entries => {
+          const { target, boundingClientRect: box, intersectionRect: view, isIntersecting } = entries.at(-1);
+          if (target !== surface || workspace) return;
+          if (!isIntersecting) return hide();
+          const scale = target.currentCSSZoom || 1;
+          const cut = [view.top - box.top, box.right - view.right, box.bottom - view.bottom, view.left - box.left];
+          light.style.clipPath = cut.some(d => d > .5)
+            ? "inset(" + cut.map(d => Math.max(0, d / scale) + "px").join(" ") + ")" : "";
+        }, { threshold: [0, 1] });
+        clipping.observe(surface);
+      }
+      if (typeof ResizeObserver === "function") {
+        resizing = new ResizeObserver(invalidate);
+        resizing.observe(surface);
+      }
+    }
     const hide = () => {
       if (frame) window.cancelAnimationFrame(frame);
       frame = previous = 0;
@@ -971,6 +1034,11 @@
         window.removeEventListener("blur", hide);
         workspace?.removeEventListener("scroll", hide, true);
         workspace?.removeEventListener("beforetoggle", hide, true);
+        clipping?.disconnect();
+        resizing?.disconnect();
+        clipping = resizing = null;
+        if (anchored) surface.removeAttribute("data-dream-reflection-anchor");
+        anchored = dirty = false;
         workspace = surface = null;
       }
       lastTarget = null;
@@ -979,6 +1047,11 @@
       light?.removeAttribute("data-lit");
       light?.part.remove("illuminated");
       light?.remove();
+      light?.removeAttribute("style");
+      light?.removeAttribute("data-anchored");
+      light?.removeAttribute("data-joined");
+      point?.removeAttribute("data-smooth");
+      point?.part.remove("gliding");
     };
     function leave() {
       if (!surface || removal) return;
@@ -991,10 +1064,11 @@
     }
     function paint(time) {
       frame = 0;
-      if (!surface?.isConnected || light.parentNode !== surface || document.hidden) return hide();
+      if (!mounted() || document.hidden) return hide();
       const r = surface.getBoundingClientRect();
       const scale = surface.currentCSSZoom || 1;
       if (!r.width || !r.height || r.height > 680 * scale) return hide();
+      if (!workspace && (dirty || !anchored) && !position(r, scale)) return hide();
       // Keep the highlight continuous across rounded corners, even when
       // hit-testing briefly returns the transparent area outside the curve.
       const dx = (targetX - r.left) / scale, dy = (targetY - r.top) / scale;
@@ -1003,6 +1077,7 @@
       if (Math.hypot(dx - px, dy - py) > halo) return leave();
       // Retarget one composited transition. A jump across the field should
       // appear under the pointer immediately, never travel through the text.
+      if (previous && px === x && py === y && light.hasAttribute("data-lit")) return;
       const smooth = previous > 0 && time - previous < 76 && Math.hypot(px - x, py - y) <= 48;
       if (point.hasAttribute("data-smooth") !== smooth) {
         point.toggleAttribute("data-smooth", smooth);
@@ -1039,7 +1114,8 @@
     function enter(target, dock) {
       let next = target.closest?.(dock ? ".studio-bar, .studio-controls-group" : selector);
       if (!next && !surface) return;
-      if ((dock ? !next : target.closest?.(blocked)) || next?.isContentEditable) return leave();
+      if (!dock && target.closest?.(blocked)) return hide();
+      if ((dock && !next) || next?.isContentEditable) return leave();
       if (!next) {
         if (!halo) leave();
         return;
@@ -1050,7 +1126,7 @@
       // surface. Only a rule that paints the outer glass can own the light.
       let css;
       while (next) {
-        if (next === surface && light.parentNode === next) return;
+        if (next === surface && mounted()) return;
         css = window.getComputedStyle(next);
         if (css.getPropertyValue("--ds-reflective")) break;
         next = dock ? null : next.parentElement?.closest(selector);
@@ -1070,11 +1146,13 @@
       }
       surface = next;
       halo = next.matches(composer) ? 12 : 1;
-      surface.appendChild(light);
       if (dock) {
+        surface.appendChild(light);
         workspace = surface.getRootNode();
         workspace.addEventListener("scroll", hide, { capture: true, passive: true });
         workspace.addEventListener("beforetoggle", hide, { capture: true, passive: true });
+      } else {
+        mountOutside(css);
       }
       document.addEventListener("pointerleave", leave, { passive: true });
       document.addEventListener("keydown", leave, { passive: true, capture: true });
@@ -1107,9 +1185,9 @@
     }
     function prune() {
       if (lastTarget && !lastTarget.isConnected) lastTarget = null;
-      if (surface && (!surface.isConnected || light.parentNode !== surface)) hide();
+      if (surface && !mounted()) hide();
     }
-    return { start, sync, hide, dispose, prune, owns: node => node === light };
+    return { start, sync, hide, dispose, prune, invalidate, owns: node => node === light };
   })();
 
   const readGlassAreas = (source) => {
@@ -2671,6 +2749,8 @@
       if (partPass) {
         refreshParts();
         refreshPredicates();
+        // Joined reading edges depend on the freshly resolved markers.
+        reflections.invalidate();
         syncTitlebarGlass();
         syncVisualizationViews();
       }
@@ -3262,6 +3342,8 @@
             reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
         if (record.type !== "attributes") return !messageContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
+        if (record.attributeName === "data-open" && !record.target.matches?.(
+          "[data-turn-transcript] > *,[data-turn-activity-window],[data-history-section]")) return false;
         const current = record.target.getAttribute(record.attributeName);
         if (record.oldValue === current) return false;
         if (record.attributeName !== "class") return true;
@@ -3465,7 +3547,7 @@
         "data-app-shell-active-page", "data-codex-composer-root", "type", "partition",
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
         "data-viewer-placement", "data-page-document-canvas", "data-writing-block-table-controls-container",
-        "data-markdown-copy-content",
+        "data-markdown-copy-content", "data-open",
       ],
     });
   };

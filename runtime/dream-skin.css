@@ -3158,15 +3158,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 @property --ds-joined-reading { syntax: "*"; inherits: false; }
 
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
-  /* Supply a containing block only when the app has not positioned it. */
+  /* Containing blocks for the two static rim highlights. */
   :where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"]
-    :is([class*="ComposerLayoutBody"], [class*="bg-user-message"], [data-local-conversation-final-assistant],
-        [data-message-author-role="assistant"], [data-turn-transcript] :is([data-turn-activity-window][data-open="true"],
-        [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"]),
-        [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]),
-        .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id] :is(.message-bubble, [data-dot-request-card]))) {
-    position: relative;
-  }
+    [class*="ComposerLayoutBody"],
+    html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
+    [class*="bg-user-message"]) { position: relative; }
 
   html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
     --ds-glass-hue: var(--ds-wallpaper-accent, #789ae4);
@@ -3279,16 +3275,27 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
         linear-gradient(rgb(0 0 0 / .84) 0 0) content-box;
       /* Alpha is 1 on the rim, .21 on the bevel and .0336 behind text. */
       mask-composite: subtract, add;
-      /* Streaming can join two rows while the pointer is stationary. The
-         light follows the same CSS rules as the rounded outer corners. */
-      @container style(--ds-joined-reading: yes) {
-        mask: linear-gradient(to right, black, #0008 1px, transparent 4px, transparent calc(100% - 4px), #0008 calc(100% - 1px), black);
-      }
+    }
+    /* Keep the native editor's child list, selection and scroll geometry
+       untouched. Hide torn-down anchors before the observer runs. */
+    & :where([data-dream-reflection-anchor]) { anchor-name: --ds-reflection; }
+    & body > [data-dream-reflection] {
+      position: fixed;
+      inset: auto;
+      z-index: 2147483001;
+    }
+    & body > [data-dream-reflection][data-anchored] {
+      position-anchor: --ds-reflection;
+      inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+      position-visibility: anchors-visible;
+    }
+    & [data-dream-reflection][data-joined] {
+      mask: linear-gradient(to right, black, #0008 1px, transparent 4px, transparent calc(100% - 4px), #0008 calc(100% - 1px), black);
     }
     & [data-dream-reflection][data-lit],
     & [data-codex-skin-studio]::part(glass-contour illuminated) {
       opacity: min(1, calc(var(--ds-lustre) * 1.32));
-      transition-duration: 74ms;
+      transition: opacity 64ms cubic-bezier(.15,.7,.3,1);
     }
     & [data-dream-reflection] > span,
     & [data-codex-skin-studio]::part(glass-beam) {

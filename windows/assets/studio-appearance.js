@@ -443,6 +443,15 @@
       .surface .glass-diagram .item[aria-checked=true], .surface .glass-diagram .item[aria-checked=true]:hover {
         color: var(--on-accent, var(--paper)); background: var(--accent); font-weight: 590;
       }
+      @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+        .surface .glass-diagram .item[aria-checked=true],
+        .surface .glass-diagram .item[aria-checked=true]:hover {
+          box-shadow: inset 0 1.5px 0 rgb(255 255 255 / calc(.68 * var(--ds-map-lustre, 0))),
+            inset 0 -1.5px 0 rgb(255 255 255 / calc(.31 * var(--ds-map-lustre, 0)));
+          background-image: linear-gradient(135deg, rgb(255 255 255 / calc(.23 * var(--ds-map-lustre, 0))),
+            transparent 31% 74%, rgb(255 255 255 / calc(.12 * var(--ds-map-lustre, 0))));
+        }
+      }
       .surface .glass-diagram .item[data-custom]::after {
         content: ""; position: absolute; right: .47em; top: .46em; width: .34em; height: .34em;
         box-shadow: none; left: auto; opacity: .84; background: currentColor; border-radius: 50%;
@@ -1386,7 +1395,7 @@
       "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80, "glass-top-fade": 1,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
     const cancelPictureEdits = [];
-    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description, layersFor } = {}) {
+    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description, layersFor, paintSample } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
       const caption = document.createElement("label");
@@ -1444,6 +1453,7 @@
         const value = String(number);
         if (control.value !== value) control.value = value;
         if (options) return;
+        paintSample?.(number, control.disabled);
         const progress = ((number - min) / (max - min)) * 100;
         control.style?.setProperty("--level", progress + "%");
         control.setAttribute("aria-valuetext", isDefault ? "默认" : value + unit);
@@ -1562,7 +1572,7 @@
       row.appendChild(control);
       container.appendChild(row);
       return {
-        control, paint, hint, key: () => kind,
+        control, paint, hint, caption, key: () => kind,
         bind(next) {
           if (kind === next) return;
           if (root.activeElement === readout) readout.blur();
@@ -1924,7 +1934,9 @@
     const regional = [
       ["玻璃效果", "enabled", { options: [[0, "关闭"], [1, "开启"]] }],
       ["雾化", "blur", { max: 24, unit: " px" }],
-      ["高光", "gloss", {}],
+      ["高光", "gloss", { paintSample(value, disabled) {
+        diagram.style?.setProperty("--ds-map-lustre", String(disabled ? 0 : value / 100));
+      } }],
       ["透明度", "transparency", {}],
     ].map(([label, field, options]) =>
       [setting(label, regionKey(activeArea, field), { ...options, regional: true, container: regionControls }), field]);
@@ -2011,7 +2023,16 @@
         item.setAttribute("aria-checked", String(area === activeArea));
         item.tabIndex = area === activeArea ? 0 : -1;
       });
+      const help = {
+        blur: "数值越大，玻璃背后的画面越模糊。",
+        gloss: chromeAreas.includes(activeArea) ? "调节边缘高光，设为 0 可关闭。" : "调节边缘高光和鼠标追光，设为 0 可关闭。",
+        transparency: "数值越大，壁纸越清晰。文字看不清时，点复位恢复自动透明度。",
+      };
       for (const [item, field] of regional) {
+        if (help[field] && item.caption.title !== help[field]) {
+          item.caption.title = help[field];
+          item.control.setAttribute("aria-description", help[field]);
+        }
         item.control.disabled = !enabled || (field !== "enabled" && !active) ||
           !actions.includes(regionKey(activeArea, field));
         if (!item.control.editing) {

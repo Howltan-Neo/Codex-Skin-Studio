@@ -660,7 +660,11 @@ internal sealed partial class MainForm
       {
         readout.Text = $"{slider.Value}{unit}";
         if (!reading && !_disposed && slider.Enabled)
-          live[RegionKey(dragRegion ?? glassMap.SelectedKey, field)] = slider.Value;
+        {
+          var region = dragRegion ?? glassMap.SelectedKey;
+          live[RegionKey(region, field)] = slider.Value;
+          if (field == "gloss" && region == glassMap.SelectedKey) glassMap.PreviewGloss(slider.Value);
+        }
       };
       slider.ValueCommitted += async (_, _) =>
       {
@@ -676,11 +680,20 @@ internal sealed partial class MainForm
         var key = RegionKey(region, field);
         var hasOverride = values.TryGetValue(key, out var current);
         slider.Value = Math.Clamp(hasOverride ? current : RegionFallback(region, field, values), 0, maximum);
+        if (field == "gloss") glassMap.PreviewGloss(slider.Enabled ? slider.Value : 0);
         reset.Enabled = slider.Enabled && hasOverride;
         readout.Text = !hasOverride && field == "transparency" ? "自动" : $"{slider.Value}{unit}";
         readout.ForeColor = hasOverride ? Accent : TextMuted;
         caption.ForeColor = slider.Enabled ? TextPrimary : TextMuted;
-        slider.AccessibleDescription = hasOverride ? "当前区域使用单独设置" : "当前区域跟随默认值";
+        var hint = field switch
+        {
+          "gloss" when region is "composer" or "user" or "assistant" => "调节边缘高光和鼠标追光，设为 0 可关闭。",
+          "gloss" => "调节边缘高光，设为 0 可关闭。",
+          "transparency" => "数值越大，壁纸越清晰。文字看不清时，点复位恢复自动透明度。",
+          _ => "数值越大，玻璃背后的画面越模糊。",
+        };
+        if (_toolTip.GetToolTip(caption) != hint) _toolTip.SetToolTip(caption, hint);
+        slider.AccessibleDescription = (hasOverride ? "当前区域使用单独设置。" : "当前区域跟随默认值。") + hint;
       });
       row.Controls.Add(caption, 0, 0);
       row.Controls.Add(slider, 1, 0);

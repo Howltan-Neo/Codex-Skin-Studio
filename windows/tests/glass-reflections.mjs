@@ -8,7 +8,7 @@ export async function checkGlassReflections({ command, evaluate }) {
   const set = changes => evaluate(`${state}.setStudioGlass(${JSON.stringify({ ...base, ...changes })})`);
   const move = (x, y) => command("Input.dispatchMouseEvent", { type: "mouseMoved", pointerType: "mouse", x, y });
   const root = 'document.getElementById("glass-probe")';
-  const lit = `${root}.querySelector("[data-dream-reflection][data-lit]")`;
+  const lit = `document.querySelector("body > [data-dream-reflection][data-lit]")`;
   const settle = () => evaluate("new Promise(resolve => setTimeout(resolve, 125))");
   const hasLight = () => evaluate(`Boolean(${lit})`);
   const media = (overrides = []) => command("Emulation.setEmulatedMedia", {
@@ -20,6 +20,9 @@ export async function checkGlassReflections({ command, evaluate }) {
     outer.style.cssText = "position:fixed;left:24px;top:80px;z-index:2147483000;background:#61748a;width:420px;height:140px";
     outer.innerHTML = '<div class="ComposerLayoutBody" style="width:100%;height:100%;border-radius:24px;--composer-surface-border-radius:24px"><textarea style="position:absolute;inset:20px;width:80%;height:50px;background:transparent;border:0">unsent</textarea></div>';
     document.body.append(outer);
+    outer.childChanges = 0;
+    outer.observer = new MutationObserver(rows => { outer.childChanges += rows.length; });
+    outer.observer.observe(outer.firstElementChild, { subtree: true, childList: true });
     return document.documentElement.getAttribute('data-theme');
   })()`);
   let checks = 0;
@@ -73,10 +76,13 @@ export async function checkGlassReflections({ command, evaluate }) {
           const layer = ${lit};
           const owner = ${root}.firstElementChild;
           const at = document.elementFromPoint(${clip.x+x},${clip.y+y});
+          const ownerBox = owner.getBoundingClientRect(), lightBox = layer.getBoundingClientRect();
           return [peak(${x},${y}), peak(${w-x},${h-y}), layer.contains(at), owner.contains(at),
-            Math.abs(new DOMMatrix(getComputedStyle(layer.firstChild).transform).m41 - ${x / zoom})];
+            Math.abs(new DOMMatrix(getComputedStyle(layer.firstChild).transform).m41 - ${x / zoom}),
+            layer.parentElement === document.body && owner.hasAttribute("data-dream-reflection-anchor"),
+            Math.max(...["top","bottom","left","right"].map(k => Math.abs(lightBox[k]-ownerBox[k])))];
         })()`);
-        assert.ok(delta[0] > 33 && delta[1] < 8 && !delta[2] && delta[3] && delta[4] < 1.1,
+        assert.ok(delta[0] > 33 && delta[1] < 8 && !delta[2] && delta[3] && delta[4] < 1.1 && delta[5] && delta[6] < 1,
           JSON.stringify({ scheme, x, y, delta }));
         checks++;
       }
@@ -154,13 +160,18 @@ export async function checkGlassReflections({ command, evaluate }) {
     assert.ok(await stroke());
     await move(4, 4);
     await evaluate("new Promise(resolve => setTimeout(resolve, 190))");
-    assert.equal(await evaluate(`!!${root}.querySelector("[data-dream-reflection]")`), false);
+    assert.deepEqual(await evaluate(`[!!document.querySelector("[data-dream-reflection]"),
+      !!document.querySelector("[data-dream-reflection-anchor]"), ${root}.childChanges]`), [false,false,0],
+      "Entering and leaving never inserts a child into the native editor");
+    await evaluate(`${root}.observer.disconnect()`);
+    await checkPortalGeometry({ evaluate, move, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
     await checkBackdropSampling({ command, evaluate, set });
     console.log("Glass perimeter pixel checks", checks);
   } finally {
     await media();
     await evaluate(`(() => {
+      ${root}.observer.disconnect();
       ${root}.remove();
       const theme = ${JSON.stringify(saved)};
       if (theme === null) document.documentElement.removeAttribute('data-theme');
@@ -169,6 +180,52 @@ export async function checkGlassReflections({ command, evaluate }) {
     })()`);
     await set({});
   }
+}
+
+async function checkPortalGeometry({ evaluate, move, settle }) {
+  const host = 'document.getElementById("glass-probe")';
+  const inspect = () => evaluate(`(() => {
+    const field = ${host}.firstElementChild;
+    const layer = document.querySelector('body > [data-dream-reflection][data-lit]');
+    if (!layer) return null;
+    const b = layer.getBoundingClientRect(), f = field.getBoundingClientRect();
+    return {
+      error: Math.max(...["left","top","right","bottom"].map(k => Math.abs(b[k]-f[k]))),
+      anchor: getComputedStyle(field).anchorName,
+      clip: getComputedStyle(layer).clipPath,
+      body: layer.parentNode === document.body,
+    };
+  })()`);
+  await evaluate(`(() => {
+    const root = ${host}, field = root.firstElementChild;
+    root.style.cssText += ";zoom:1;overflow:hidden;height:86px";
+    field.style.height = "148px";
+    field.style.anchorName = "--app-suggestion-list";
+  })()`);
+  await move(80, 116);
+  await settle();
+  const appAnchor = await inspect();
+  assert.ok(appAnchor?.body && appAnchor.error < 1 && appAnchor.anchor === "--app-suggestion-list",
+    "A native popover anchor survives the manual bounds fallback");
+  assert.match(appAnchor.clip, /inset\(0px 0px 62px/, "Clip highlights to the visible area");
+  await move(4, 4);
+  await evaluate("new Promise(done => setTimeout(done, 190))");
+  await evaluate(`(() => {
+    const root = ${host}, field = root.firstElementChild;
+    root.style.overflow = "visible";
+    root.style.height = "140px";
+    field.style.height = "100%";
+    field.style.removeProperty("anchor-name");
+  })()`);
+  await move(125, 122);
+  await settle();
+  await evaluate(`${host}.style.height = '112px'; ${host}.style.left = '36px'`);
+  await settle();
+  const moved = await inspect();
+  assert.ok(moved?.body && moved.error < 1 && moved.clip === "none", "Track the resized and repositioned editor");
+  await evaluate("window.dispatchEvent(new Event('scroll'))");
+  assert.equal(await inspect(), null, "Scrolling immediately removes the detached reflection");
+  await evaluate(`${host}.style.height = '140px'; ${host}.style.left = '24px'`);
 }
 
 async function checkActivityOwner({ evaluate, move, set, settle }) {
@@ -182,13 +239,25 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
     await move(60, 108);
     await settle();
     return evaluate(`(() => {
-      const lights = ${root}.querySelectorAll("[data-dream-reflection][data-lit]");
-      return [lights.length, !!lights[0]?.parentElement.matches("[data-turn-activity-window]"),
+      const lights = document.querySelectorAll("body > [data-dream-reflection][data-lit]");
+      return [lights.length, !!${root}.querySelector("[data-turn-activity-window][data-dream-reflection-anchor]"),
         !!lights[0] && getComputedStyle(lights[0]).maskImage.includes("to right")];
     })()`);
   };
   await set({});
   assert.deepEqual(await owner(), [1, true, true], "Only the joined outer plate can light up");
+  // A streaming transition can split a joined plate without pointer motion.
+  for (const [open, joined] of [["false", false], ["true", true]]) {
+    await evaluate(`${root}.firstElementChild.lastElementChild.dataset.open = "${open}"`);
+    await settle();
+    const state = await evaluate(`(() => {
+      const light = document.querySelector("body > [data-dream-reflection][data-lit]");
+      const field = ${root}.querySelector("[data-dream-reflection-anchor]");
+      return [!!light && getComputedStyle(light).maskImage.includes("to right"),
+        !!field && !!light && getComputedStyle(field).borderRadius === getComputedStyle(light).borderRadius];
+    })()`);
+    assert.deepEqual(state, [joined, true], "A stationary light follows the live transcript edge");
+  }
   await set({ regions: { assistant: { enabled: false } } });
   assert.deepEqual(await owner(), [0, false, false]);
   await set({ gloss: 0, regions: { assistant: { gloss: 90 } } });
