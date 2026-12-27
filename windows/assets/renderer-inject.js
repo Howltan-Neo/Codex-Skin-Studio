@@ -3317,11 +3317,28 @@
     !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
   const positionalPredicates = CSS_PREDICATES.some(({ branches }) =>
     branches.some(({ selector }) => /:(?:empty|first-child|last-child|only-child|nth-child|nth-last-child)\b/i.test(selector)));
-  const messageContentOnly = (record) => {
+  // Running tools update labels, spinners and disclosure buttons outside
+  // assistant messages. Only accept their small, plain fragments. A detached
+  // leaf may no longer match the ancestor-qualified selector that marked it.
+  const activityLandmarks = [
+    messageMutationSelector,
+    ":not(:is(span, div, button, time, b, i, em, strong, small, svg, g, path, circle, rect, line, polyline))",
+    "[data-transcript-key], [data-turn-transcript], [data-turn-activity-window], [data-history-section]",
+    "[data-live-response-surface], [data-open], [data-markdown-text-style], [data-codex-escape-boundary]",
+    "[data-app-shell-titlebar], [data-app-shell-main-content-top-fade], [data-slate-sidebar-content]",
+    '[data-testid="theme-preview"], .writing-block-editor, [class*="ComposerLayoutFooter"], [class*="_footer_"]',
+  ].join(", ");
+  const siblingLandmarks = CSS_PREDICATES.flatMap(({ branches }) => branches)
+    .filter(({ relation }) => relation === "adjacent" || relation === "sibling")
+    .map(({ selector }) => ":scope > " + selector).join(", ");
+  const inlineContentOnly = (record) => {
     if (record.type !== "childList" || !record.target?.closest ||
-        !record.addedNodes || !record.removedNodes || positionalPredicates ||
-        !record.target.closest(`[${PART_ATTR}="message"]`) ||
-        !record.target.closest('[data-local-conversation-final-assistant], [data-message-author-role="assistant"]')) return false;
+        !record.addedNodes || !record.removedNodes || positionalPredicates) return false;
+    const reply = record.target.closest(`[${PART_ATTR}="message"]`) &&
+      record.target.closest('[data-local-conversation-final-assistant], [data-message-author-role="assistant"]');
+    // Never skip a change to the transcript's own rows or a route change.
+    if (!reply && (!record.target.parentElement?.closest?.("[data-turn-transcript]") ||
+        record.target.hasAttribute?.("data-turn-transcript"))) return false;
     const changes = [...record.addedNodes, ...record.removedNodes];
     const elements = changes.filter((node) => node.nodeType === 1);
     if (!elements.length) return true;
@@ -3335,8 +3352,11 @@
       if (current === 0 || current - added + removed === 0) return false;
     }
     try {
-      return elements.every((node) => !node.matches(messageMutationSelector) &&
-        !node.querySelector(messageMutationSelector));
+      // Inserting an ordinary sibling can split a joined reading surface
+      // even if the fragment itself contains no landmarks.
+      if (!reply && siblingLandmarks && record.target.querySelector(siblingLandmarks)) return false;
+      const landmarks = reply ? messageMutationSelector : activityLandmarks;
+      return elements.every((node) => !node.matches(landmarks) && !node.querySelector(landmarks));
     } catch {
       // A future selector the browser cannot evaluate must retain the old
       // conservative refresh rather than hiding a route or message change.
@@ -3354,7 +3374,7 @@
       const changed = records.some((record) => {
         if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
             reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
-        if (record.type !== "attributes") return !messageContentOnly(record);
+        if (record.type !== "attributes") return !inlineContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
         if (record.attributeName === "data-open" && !record.target.matches?.(
           "[data-turn-transcript] > *,[data-turn-activity-window],[data-history-section]")) return false;

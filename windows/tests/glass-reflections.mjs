@@ -287,6 +287,57 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
   };
   await set({});
   assert.deepEqual(await owner(), [1, true, true], "Only the joined outer plate can light up");
+  // Tool progress lives outside the final answer. Text and spinner changes
+  // must leave the entire conversation alone, even during a stationary hover.
+  const updates = await evaluate(`(async () => {
+    const frame = ${root}.firstElementChild;
+    const label = document.createElement("span");
+    label.className = "group/activity-header";
+    label.hidden = true;
+    frame.lastElementChild.append(label);
+    const wait = () => new Promise(done => setTimeout(done, 145));
+    await wait();
+    const metrics = window.__CODEX_DREAM_SKIN_STATE__.metrics;
+    const snapshot = () => [metrics.partPasses, metrics.predicatePasses, metrics.routePasses];
+    const before = snapshot();
+    const beam = () => document.querySelector("body > [data-dream-reflection][data-lit]");
+    const initial = beam();
+    label.innerHTML = '<span>Running <span><svg><path d="M0 0h2"/></svg></span></span>';
+    await wait();
+    label.replaceChildren("Elapsed", document.createElement("span"));
+    label.innerHTML = '<button type="button"><span>Details</span></button>';
+    await wait();
+    const after = snapshot(), stable = initial !== null && initial === beam();
+    label.innerHTML = '<div role="dialog"><span data-message-author-role="assistant">New reply</span></div>';
+    await wait();
+    const dialog = label.firstElementChild, reply = dialog.firstElementChild;
+    const added = [dialog.dataset.dsPart, reply.dataset.dsPart];
+    label.replaceChildren("Done");
+    await wait();
+    const cleared = !dialog.hasAttribute("data-ds-part") && !reply.hasAttribute("data-ds-part");
+    label.remove();
+    return { before, after, stable, added, cleared };
+  })()`);
+  assert.deepEqual(updates.after, updates.before, "Inline progress must not rescan every glass surface");
+  assert.equal(updates.stable, true);
+  assert.deepEqual(updates.added, ["dialog", "message"]);
+  assert.equal(updates.cleared, true);
+  // An unmarked separator is structural when placed between transcript rows.
+  for (const split of [true, false]) {
+    await evaluate(`(() => {
+      const frame = ${root}.firstElementChild;
+      if (${split}) {
+        const separator = document.createElement("span");
+        separator.hidden = true;
+        frame.insertBefore(separator, frame.lastElementChild);
+      } else {
+        frame.firstElementChild.nextElementSibling.remove();
+      }
+    })()`);
+    await settle();
+    assert.equal(await evaluate(`document.querySelector("body > [data-dream-reflection][data-lit]")?.hasAttribute("data-joined")`),
+      !split, "Inserting and removing a separator must update the stationary highlight");
+  }
   // A streaming transition can split a joined plate without pointer motion.
   for (const [open, joined] of [["false", false], ["true", true]]) {
     await evaluate(`${root}.firstElementChild.lastElementChild.dataset.open = "${open}"`);
