@@ -3281,6 +3281,19 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     /* Keep the native editor's child list, selection and scroll geometry
        untouched. Hide torn-down anchors before the observer runs. */
     & :where([data-dream-reflection-anchor]) { anchor-name: --ds-reflection; }
+    /* Keep a zero-sized box between passes, with no mask, transform,
+       promoted texture or input surface. Removing the skin removes it. */
+    & body > [data-dream-reflection-slot]:not([data-dream-reflection]) {
+      position: fixed;
+      display: block;
+      inset: 0 auto auto 0;
+      width: 0;
+      height: 0;
+      overflow: clip;
+      contain: strict;
+      opacity: 0;
+      pointer-events: none;
+    }
     & body > [data-dream-reflection] {
       position: fixed;
       inset: auto;

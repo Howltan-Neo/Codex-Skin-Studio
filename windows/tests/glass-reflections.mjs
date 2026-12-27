@@ -198,12 +198,28 @@ export async function checkGlassReflections({ command, evaluate }) {
       return [previous === light, Math.abs(target-coord) < 1, ok, cleared, draft.value];
     })()`);
     assert.deepEqual(result, [true,true,true,true,"unsent"], "One stable light, last position wins, text survives");
+    const slot = 'document.querySelector("body > [data-dream-reflection-slot]")';
+    assert.equal(await evaluate(`Boolean(${root}.probeSlot = ${slot})`), true, "Prepare a slot before entry");
     assert.ok(await stroke());
+    assert.ok(await evaluate(`${root}.probeSlot === ${lit}`), "Light the prepared slot");
     await move(4, 4);
     await evaluate("new Promise(resolve => setTimeout(resolve, 190))");
     assert.deepEqual(await evaluate(`[!!document.querySelector("[data-dream-reflection]"),
       !!document.querySelector("[data-dream-reflection-anchor]"), ${root}.childChanges]`), [false,false,0],
       "Entering and leaving never inserts a child into the native editor");
+    assert.deepEqual(await evaluate(`(() => {
+      const former = ${root}.probeSlot;
+      const style = getComputedStyle(former);
+      const { width, height } = former.getBoundingClientRect();
+      return [${slot} === former, width, height, style.display, style.pointerEvents, former.inert,
+        style.maskImage, style.willChange, style.transform, former.firstElementChild.style.length];
+    })()`), [true, 0, 0, "block", "none", true, "none", "auto", "none", 0],
+      "Keep a zero-size, unpainted box without toggling layout or retaining a texture");
+    assert.ok(await stroke());
+    assert.ok(await evaluate(`${root}.probeSlot === ${lit}`), "Reuse the same box on re-entry");
+    await set({ enabled: false });
+    assert.ok(await evaluate(`!${slot} && !${root}.probeSlot.isConnected`), "Turning glass off releases the slot");
+    await set({ regions: { composer: { blur: 16, gloss: 85, transparency: 74 } } });
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
     await checkActivityOwner({ evaluate, move, set, settle });

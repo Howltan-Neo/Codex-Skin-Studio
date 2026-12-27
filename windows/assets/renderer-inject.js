@@ -958,6 +958,7 @@
       '.message-bubble', '[data-dot-request-card]'].join(",");
     const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
     let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
+    let pageSlot, dockSlot;
     let x, y, targetX, targetY, previous = 0, halo = 0;
     let cadence = 0, glide = 19;
     // Adding even a hidden child inside a native composer can force style
@@ -998,6 +999,27 @@
       dirty = false;
       return true;
     }
+    function makeSlot() {
+      const slot = document.createElement("span");
+      slot.inert = true;
+      slot.setAttribute("aria-hidden", "true");
+      slot.part.add("glass-contour");
+      const beam = document.createElement("span");
+      beam.part.add("glass-beam");
+      slot.appendChild(beam);
+      return slot;
+    }
+    // Mount one empty slot with the skin. Adding a rendered body child on
+    // every hover (even toggling display:none) stalls the desktop host.
+    // The popover uses its own shadow tree and must not reparent this slot.
+    function pageSlotForBody() {
+      if (!pageSlot) {
+        pageSlot = makeSlot();
+        pageSlot.setAttribute("data-dream-reflection-slot", "");
+      }
+      if (pageSlot.parentNode !== document.body) document.body.appendChild(pageSlot);
+      return pageSlot;
+    }
     function mountOutside(css) {
       anchored = css.anchorName === "none" && window.CSS?.supports?.("position-anchor: --ds-reflection");
       if (anchored) {
@@ -1005,11 +1027,10 @@
         light.setAttribute("data-anchored", "");
       }
       dirty = true;
-      document.body.appendChild(light);
       if (typeof IntersectionObserver === "function") {
-        clipping = new IntersectionObserver(entries => {
+        clipping = new IntersectionObserver((entries, observer) => {
           const { target, boundingClientRect: box, intersectionRect: view, isIntersecting } = entries.at(-1);
-          if (target !== surface || workspace) return;
+          if (observer !== clipping || target !== surface || workspace) return;
           if (!isIntersecting) return hide();
           const scale = target.currentCSSZoom || 1;
           const cut = [view.top - box.top, box.right - view.right, box.bottom - view.bottom, view.left - box.left];
@@ -1045,14 +1066,19 @@
       lastTarget = null;
       clearTimeout(removal);
       removal = 0;
-      light?.removeAttribute("data-lit");
-      light?.part.remove("illuminated");
-      light?.remove();
-      light?.removeAttribute("style");
-      light?.removeAttribute("data-anchored");
-      light?.removeAttribute("data-joined");
-      point?.removeAttribute("data-smooth");
-      point?.part.remove("gliding");
+      if (!light) return;
+      if (light === dockSlot) light.remove();
+      light.removeAttribute("data-lit");
+      light.part.remove("illuminated");
+      light.removeAttribute("style");
+      light.removeAttribute("data-anchored");
+      light.removeAttribute("data-joined");
+      light.removeAttribute("data-dream-reflection");
+      point.removeAttribute("style");
+      point.removeAttribute("data-smooth");
+      point.part.remove("gliding");
+      glide = 19;
+      light = point = null;
     };
     function leave() {
       if (!surface || removal) return;
@@ -1149,15 +1175,9 @@
       if (!next || next.isContentEditable ||
           Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0 ||
           next.offsetHeight > 680) return;
-      if (!light) {
-        light = document.createElement("span");
-        light.setAttribute("data-dream-reflection", "");
-        light.setAttribute("aria-hidden", "true");
-        point = document.createElement("span");
-        light.part.add("glass-contour");
-        point.part.add("glass-beam");
-        light.appendChild(point);
-      }
+      light = dock ? (dockSlot ??= makeSlot()) : pageSlotForBody();
+      point = light.firstElementChild;
+      light.setAttribute("data-dream-reflection", "");
       surface = next;
       halo = next.matches(composer) ? 12 : 1;
       if (dock) {
@@ -1179,7 +1199,10 @@
       const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
         !studioFocused && !document.hidden && !motion?.matches && typeof window.requestAnimationFrame === "function" &&
         (studioGlass.gloss > 0 || ["composer", "assistant", "user"].some(area => studioGlass.regions[area]?.gloss > 0));
-      if (!enabled) hide();
+      if (!enabled) {
+        hide();
+        pageSlot?.remove();
+      } else if (document.body) pageSlotForBody();
       if (active === enabled) return;
       active = enabled;
       if (active) document.addEventListener("pointermove", move, { passive: true, capture: true });
@@ -1195,13 +1218,14 @@
       hide();
       motion?.removeEventListener?.("change", sync);
       document.removeEventListener?.("pointermove", move, true);
-      light = point = null;
+      pageSlot?.remove();
+      pageSlot = dockSlot = null;
     }
     function prune() {
       if (lastTarget && !lastTarget.isConnected) lastTarget = null;
       if (surface && !mounted()) hide();
     }
-    return { start, sync, hide, dispose, prune, invalidate, owns: node => node === light };
+    return { start, sync, hide, dispose, prune, invalidate, owns: node => node === pageSlot };
   })();
 
   const readGlassAreas = (source) => {
