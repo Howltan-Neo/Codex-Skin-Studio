@@ -202,6 +202,20 @@ export async function checkGlassReflections({ command, evaluate }) {
     assert.equal(await evaluate(`Boolean(${root}.probeSlot = ${slot})`), true, "Prepare a slot before entry");
     assert.ok(await stroke());
     assert.ok(await evaluate(`${root}.probeSlot === ${lit}`), "Light the prepared slot");
+    const fade = await evaluate(`(() => {
+      const contour = ${lit}, beam = contour.firstElementChild;
+      const alpha = element => Number(getComputedStyle(element).opacity);
+      const level = alpha(contour), start = alpha(beam);
+      document.dispatchEvent(new Event("pointerleave"));
+      const exit = beam.getAnimations().find(a => a.transitionProperty === "opacity");
+      if (!exit) return null;
+      exit.pause();
+      exit.currentTime = exit.effect.getTiming().duration / 2;
+      const half = alpha(beam);
+      exit.finish();
+      return [level > 0, alpha(contour) === level, contour.getAnimations().length, start, half > 0 && half < start, alpha(beam)];
+    })()`);
+    assert.deepEqual(fade, [true, true, 0, 1, true, 0], "Animate only the beam and never the positioned contour");
     await move(4, 4);
     await evaluate("new Promise(resolve => setTimeout(resolve, 190))");
     assert.deepEqual(await evaluate(`[!!document.querySelector("[data-dream-reflection]"),
@@ -390,7 +404,8 @@ export async function checkWorkspaceReflection({ command, evaluate, root }) {
       return {x,y,width,height};
     };
     return {bar:bounds(bar), tile:bounds(tile), onBar:light?.parentElement === bar, onTile:light?.parentElement === tile,
-      opacity:Number(css?.opacity || 0), count:dock.querySelectorAll("[data-dream-reflection]").length,
+      opacity:light ? Number(css.opacity) * Number(getComputedStyle(light.firstChild).opacity) : 0,
+      count:dock.querySelectorAll("[data-dream-reflection]").length,
       visible:css?.position === "absolute" && css.pointerEvents === "none"
         && getComputedStyle(light.firstChild).backgroundImage.startsWith("radial-gradient")};
   })()`;

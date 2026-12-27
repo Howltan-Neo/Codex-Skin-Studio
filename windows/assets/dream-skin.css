@@ -3269,8 +3269,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       overflow-clip-margin: border-box;
       pointer-events: none;
       user-select: none;
-      opacity: 0;
-      transition: opacity 130ms ease-out;
+      opacity: min(1, calc(var(--ds-lustre) * 1.32));
       mask: linear-gradient(#000 0 0), linear-gradient(rgb(0 0 0 / .79) 0 0) padding-box,
         linear-gradient(rgb(0 0 0 / .84) 0 0) content-box;
       /* The opaque outer layer makes exclusion equivalent to subtraction
@@ -3313,11 +3312,17 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       mask: linear-gradient(to right, black, #0008 1px, transparent) left / 4px 100% no-repeat,
         linear-gradient(to left, black, #0008 1px, transparent) right / 4px 100% no-repeat;
     }
+    /* Animating the anchor forces a geometry pass on each frame. Keep the
+       contour still and fade just the beam. Set its resting opacity before
+       the first pointer event so the initial highlight cannot flash. */
+    & [data-dream-reflection-slot] > span,
+    & [data-codex-skin-studio]::part(glass-beam) {
+      opacity: var(--ds-beam-alpha, 0);
+    }
     & [data-dream-reflection][data-lit],
     & [data-codex-skin-studio]::part(glass-contour illuminated) {
-      opacity: min(1, calc(var(--ds-lustre) * 1.32));
-      /* Show a faint rim on first paint, then ease into full intensity. */
-      transition: opacity 64ms cubic-bezier(.15,.7,.3,1) -4ms;
+      --ds-beam-alpha: 1;
+      --ds-beam-fade: 64ms cubic-bezier(.15,.7,.3,1) -4ms;
     }
     & [data-dream-reflection] > span,
     & [data-codex-skin-studio]::part(glass-beam) {
@@ -3329,13 +3334,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       height: clamp(146px, 215%, 440px);
       translate: -50% -50%;
       will-change: transform;
+      transition: transform var(--ds-beam-travel, 0ms) linear, opacity var(--ds-beam-fade, 130ms ease-out);
       /* Let the radius set the falloff. Four stops including both ends keep
          the first moving highlight on the common gradient path in Chromium. */
       background: radial-gradient(45.5% 45.5%, white, #fffefa 17%,
         color-mix(in srgb, var(--ds-glass-refraction) 89%, transparent) 59%, transparent);
     }
     & [data-dream-reflection] > span[data-smooth],
-    & [data-codex-skin-studio]::part(glass-beam gliding) { transition: transform var(--ds-glide, 19ms) linear; }
+    & [data-codex-skin-studio]::part(glass-beam gliding) { --ds-beam-travel: var(--ds-glide, 19ms); }
     &[data-dream-shell="light"] [data-dream-reflection] > span,
     &[data-dream-shell="light"] [data-codex-skin-studio]::part(glass-beam) {
       background: radial-gradient(41.5% 41.5%, white,
