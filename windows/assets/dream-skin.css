@@ -3273,8 +3273,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       transition: opacity 130ms ease-out;
       mask: linear-gradient(#000 0 0), linear-gradient(rgb(0 0 0 / .79) 0 0) padding-box,
         linear-gradient(rgb(0 0 0 / .84) 0 0) content-box;
-      /* Alpha is 1 on the rim, .21 on the bevel and .0336 behind text. */
-      mask-composite: subtract, add;
+      /* The opaque outer layer makes exclusion equivalent to subtraction
+         inside the curve. Reuse the static rim's blending path on first hover.
+         Alpha is 1 on the rim, .21 on the bevel and .0336 behind text. */
+      mask-composite: exclude, add;
     }
     /* Keep the native editor's child list, selection and scroll geometry
        untouched. Hide torn-down anchors before the observer runs. */
@@ -3283,6 +3285,11 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       position: fixed;
       inset: auto;
       z-index: 2147483001;
+      /* The fixed layer is outside the scrollable content. Its mask clips
+         the curve already. A second rounded paint clip stalls first use
+         at each new corner size. Keep containment in the scrolling dock. */
+      contain: layout size style;
+      overflow: visible;
     }
     & body > [data-dream-reflection][data-anchored] {
       position-anchor: --ds-reflection;
@@ -3290,7 +3297,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       position-visibility: anchors-visible;
     }
     & [data-dream-reflection][data-joined] {
-      mask: linear-gradient(to right, black, #0008 1px, transparent 4px, transparent calc(100% - 4px), #0008 calc(100% - 1px), black);
+      mask: linear-gradient(to right, black, #0008 1px, transparent) left / 4px 100% no-repeat,
+        linear-gradient(to left, black, #0008 1px, transparent) right / 4px 100% no-repeat;
     }
     & [data-dream-reflection][data-lit],
     & [data-codex-skin-studio]::part(glass-contour illuminated) {
@@ -3308,16 +3316,18 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       height: clamp(146px, 215%, 440px);
       translate: -50% -50%;
       will-change: transform;
-      background: radial-gradient(closest-side, white 0 9%, #fffefa 17%, var(--ds-glass-rim) 34%,
-        color-mix(in srgb, var(--ds-glass-refraction) 89%, transparent) 54%, transparent 91%);
+      /* Let the radius set the falloff. Four stops including both ends keep
+         the first moving highlight on the common gradient path in Chromium. */
+      background: radial-gradient(45.5% 45.5%, white, #fffefa 17%,
+        color-mix(in srgb, var(--ds-glass-refraction) 89%, transparent) 59%, transparent);
     }
     & [data-dream-reflection] > span[data-smooth],
     & [data-codex-skin-studio]::part(glass-beam gliding) { transition: transform var(--ds-glide, 19ms) linear; }
     &[data-dream-shell="light"] [data-dream-reflection] > span,
     &[data-dream-shell="light"] [data-codex-skin-studio]::part(glass-beam) {
-      background: radial-gradient(closest-side, white 0%,
-        color-mix(in srgb, var(--ds-glass-refraction) 90%, white) 10%,
-        color-mix(in srgb, var(--ds-glass-refraction) 76%, transparent) 32%, transparent 83%);
+      background: radial-gradient(41.5% 41.5%, white,
+        color-mix(in srgb, var(--ds-glass-refraction) 90%, white) 12%,
+        color-mix(in srgb, var(--ds-glass-refraction) 76%, transparent) 38.5%, transparent);
     }
   }
 }

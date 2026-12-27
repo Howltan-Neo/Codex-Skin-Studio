@@ -43,6 +43,8 @@ export async function checkGlassReflections({ command, evaluate }) {
       })()`);
       const photo = async () => (await command("Page.captureScreenshot", { format: "png", clip })).data;
       const before = await photo();
+      const extent = () => evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]");
+      const originalExtent = await extent();
       const w = Math.round(clip.width), h = Math.round(clip.height), midX = w / 2, midY = h / 2, d = 9 * zoom;
       for (const [x, y] of [[midX, 3], [w - d, d], [w - 3, midY], [w - d, h - d],
         [midX, h - 3], [d, h - d], [3, midY], [d, d]]) {
@@ -77,13 +79,22 @@ export async function checkGlassReflections({ command, evaluate }) {
           const owner = ${root}.firstElementChild;
           const at = document.elementFromPoint(${clip.x+x},${clip.y+y});
           const ownerBox = owner.getBoundingClientRect(), lightBox = layer.getBoundingClientRect();
+          // The fixed light relies on its rounded mask. The corners of the
+          // bounding rectangle sit outside the glass and must stay unchanged.
+          let spill = 0;
+          for (const i of [1, ${w}-2]) for (const j of [1, ${h}-2]) {
+            const index = (i + j * ${w}) * 4;
+            for (let k = index; k < index + 3; k++) spill = Math.max(spill, Math.abs(a[k] - b[k]));
+          }
           return [peak(${x},${y}), peak(${w-x},${h-y}), layer.contains(at), owner.contains(at),
             Math.abs(new DOMMatrix(getComputedStyle(layer.firstChild).transform).m41 - ${x / zoom}),
             layer.parentElement === document.body && owner.hasAttribute("data-dream-reflection-anchor"),
-            Math.max(...["top","bottom","left","right"].map(k => Math.abs(lightBox[k]-ownerBox[k])))];
+            Math.max(...["top","bottom","left","right"].map(k => Math.abs(lightBox[k]-ownerBox[k]))), spill];
         })()`);
         assert.ok(delta[0] > 33 && delta[1] < 8 && !delta[2] && delta[3] && delta[4] < 1.1 && delta[5] && delta[6] < 1,
           JSON.stringify({ scheme, x, y, delta }));
+        assert.ok(delta[7] <= 4, `Light leaked through a rounded corner (${scheme}, ${zoom}, ${x}/${y}): ${delta[7]}`);
+        assert.deepEqual(await extent(), originalExtent, "The moving light must not extend the native scroll area");
         checks++;
       }
       // Walk through the transparent area at the curve. Hit testing leaves
