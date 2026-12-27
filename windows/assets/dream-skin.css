@@ -1983,6 +1983,21 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   --app-shell-main-content-border-width: 0px !important;
 }
 
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  /* The native border-box clip creates a new backdrop root. A blur inside
+     that root cannot sample the wallpaper, even when the filter computes to
+     12px. Preserve the same rounded clip without introducing a scroll port.
+     Leave inactive panes, route transitions and custom clips alone. */
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"]
+    [data-app-shell-workspace-row]
+    main[data-app-shell-main-surface][class~="[clip-path:border-box]"]:not(
+      [style*="clip-path"], [data-app-shell-active-page="false"], [data-app-shell-active-page="false"] *) {
+    clip-path: none;
+    overflow: clip;
+    overflow-clip-margin: border-box;
+  }
+}
+
 /* Leave Codex in charge of the gradient, including its scroll transitions.
    Opting out hides only the empty conversation overlay, never the route. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-top-fade="off"]
@@ -2067,8 +2082,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 [class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
   --ds-material-base: editor;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-editor-opacity))) !important;
-  box-shadow: inset 0 1px 1px var(--ds-scrub-shine, var(--ds-glass-highlight)),
-    0 0 0 1px var(--ds-wallpaper-separator), 0 6px 22px rgb(0 0 0 / .17) !important;
+  box-shadow: var(--ds-bevel, inset 0 1px 1px var(--ds-scrub-shine, var(--ds-glass-highlight)),
+    0 0 0 1px var(--ds-wallpaper-separator), 0 6px 22px rgb(0 0 0 / .17)) !important;
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(var(--ds-glass-blur)) saturate(1.18))) !important;
 }
 
@@ -3129,13 +3144,178 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   color: var(--ds-wallpaper-ink);
 }
 
-/* Regional material overrides are emitted only for the selected surfaces.
-   Their scalar variables live on these rules, not the document. Don't change
-   the turn geometry, scroll anchors, native hit targets or the app drag area. */
 /* A material only paints its own box (including the two titlebar pseudos).
    Inheriting these values would restyle every descendant on each pointer move. */
 @property --ds-material-base { syntax: "*"; inherits: false; }
 @property --ds-material-target { syntax: "*"; inherits: false; }
+/* A quiet centre for text, a broad reflection at grazing angles, and a
+   separate polished edge. Area overrides and live edits resolve on the
+   surface itself, never on the entire transcript. */
+@property --ds-light-level { syntax: "*"; inherits: false; }
+@property --ds-reflective { syntax: "*"; inherits: false; }
+@property --ds-lustre { syntax: "*"; inherits: false; }
+@property --ds-bevel { syntax: "*"; inherits: false; }
+@property --ds-joined-reading { syntax: "*"; inherits: false; }
+
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  /* Supply a containing block only when the app has not positioned it. */
+  :where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"]
+    :is([class*="ComposerLayoutBody"], [class*="bg-user-message"], [data-local-conversation-final-assistant],
+        [data-message-author-role="assistant"], [data-turn-transcript] :is([data-turn-activity-window][data-open="true"],
+        [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"]),
+        [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]),
+        .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id] :is(.message-bubble, [data-dot-request-card]))) {
+    position: relative;
+  }
+
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
+    --ds-glass-hue: var(--ds-wallpaper-accent, #789ae4);
+    --ds-glass-rim: color-mix(in srgb, var(--ds-glass-hue) 32%, #fff);
+    --ds-glass-refraction: color-mix(in srgb, var(--ds-glass-hue) 72%, #5082ac);
+
+    /* Light only the outside of the shell. Keep the menu/title seam and
+       sidebar join free of extra edges, even on fractional display scales. */
+    &[data-dream-studio-titlebar-glass] [data-dream-titlebar-layer]::before,
+    &[data-dream-studio-areas~="menu"] [data-dream-titlebar-layer]::after {
+      --ds-lustre: var(--ds-light-level, calc(var(--ds-glass-gloss) * 5));
+      background-image: radial-gradient(ellipse 39% 29px at 30% -12px,
+        rgb(255 255 255 / calc(.19 * var(--ds-lustre))), transparent);
+    }
+    /* The docked sidebar shares its sampling edge with the transcript fade.
+       A separate paint here changes the rounding of the neighbouring pixel. */
+    &[data-dream-studio-areas~="sidebar"] #root aside[data-app-shell-floating-left-panel="true"] {
+      --ds-lustre: var(--ds-light-level, calc(var(--ds-glass-gloss) * 5));
+      background-image:
+        linear-gradient(transparent, rgb(255 255 255 / calc(.35 * var(--ds-lustre))) 17%, transparent 48%),
+        radial-gradient(ellipse 110% 46% at -45% 38%, rgb(255 255 255 / calc(.085 * var(--ds-lustre))), transparent) !important;
+      background-size: 1px 100%, 100% 100% !important;
+      background-position: left top, center !important;
+      background-repeat: no-repeat !important;
+    }
+
+    & [class*="ComposerLayoutBody"],
+    &[data-dream-studio-areas~="user"] [class*="bg-user-message"],
+    &[data-dream-studio-areas~="user"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble,
+    &[data-dream-studio-areas~="assistant"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)),
+    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)) {
+      --ds-reflective: yes;
+      --ds-material-base: reflection;
+      --ds-lustre: var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5)));
+      background-image:
+        radial-gradient(ellipse 65% 110% at 4% -57%, rgb(255 255 255 / calc(.28 * var(--ds-lustre))), transparent 94%),
+        radial-gradient(ellipse 58% 95% at 100% 134%, color-mix(in srgb, var(--ds-glass-hue) calc(24% * var(--ds-lustre)), transparent), transparent),
+        linear-gradient(155deg, rgb(255 255 255 / calc(.04 * var(--ds-lustre))), transparent 57%) !important;
+    }
+
+    /* No extra backdrop pass. The softer bevel remains inside the plate. */
+    & [class*="ComposerLayoutBody"] {
+      --ds-bevel:
+        inset 0 1px 1px rgb(255 255 255 / calc(.36 * var(--ds-lustre))),
+        inset 0 5px 9px -5px rgb(243 250 255 / calc(.45 * var(--ds-lustre))),
+        inset 0 -5px 7px -5px rgb(11 30 62 / calc(.41 * var(--ds-lustre))),
+        inset 0 0 0 3px rgb(245 249 255 / calc(.045 * var(--ds-lustre))),
+        inset 0 0 14px rgb(171 200 255 / calc(.19 * var(--ds-lustre))),
+        0 0 0 1px var(--ds-wallpaper-separator),
+        0 6px 22px rgb(0 0 0 / .17);
+      background-image:
+        radial-gradient(ellipse 45% 69% at 5% -30%, rgb(255 255 255 / calc(.44 * var(--ds-lustre))), transparent 88%),
+        radial-gradient(ellipse 48% 65% at 94% 127%, rgb(201 229 255 / calc(.30 * var(--ds-lustre))), transparent 86%),
+        radial-gradient(ellipse 67% 150% at 106% 151%, color-mix(in srgb, var(--ds-glass-hue) calc(42% * var(--ds-lustre)), transparent), transparent 95%),
+        linear-gradient(158deg, rgb(255 255 255 / calc(.085 * var(--ds-lustre))), transparent 41%),
+        linear-gradient(0deg, rgb(218 235 255 / calc(.13 * var(--ds-lustre))), transparent 15%) !important;
+    }
+
+    & [class*="ComposerLayoutBody"]::after,
+    &[data-dream-studio-areas~="user"] [class*="bg-user-message"]::after {
+      --ds-lustre: inherit;
+      content: "";
+      position: absolute;
+      z-index: 1;
+      box-sizing: border-box;
+      inset: 0;
+      padding: 1.5px;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: var(--ds-lustre);
+      background:
+        radial-gradient(ellipse 19% 107% at 0 0, white 15%, transparent 87%),
+        radial-gradient(ellipse 22% 103% at 100% 100%, white 9%, transparent 80%),
+        linear-gradient(149deg, #ffffffed 4%, #ffffff13 28%, #ffffff4c 46%,
+          #ffffff0a 53%, #ffffff67 70%, var(--ds-glass-rim) 92%);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+    }
+
+    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] *, [data-local-conversation-final-assistant])) {
+      --ds-bevel: inset 0 1px rgb(255 255 255 / calc(.42 * var(--ds-lustre))),
+        inset 0 0 0 1px rgb(255 255 255 / calc(.14 * var(--ds-lustre))),
+        0 5px 16px -8px rgb(6 18 42 / calc(.28 * var(--ds-lustre)));
+    }
+  }
+
+  /* The light travels in two dimensions. Only its pre-painted child moves.
+     A faint transmitted highlight occupies the inner face of the glass. */
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
+    & [data-dream-reflection],
+    & [data-codex-skin-studio]::part(glass-contour) {
+      --ds-lustre: inherit;
+      position: absolute;
+      display: block;
+      inset: 0;
+      z-index: 2;
+      box-sizing: border-box;
+      border: 2px solid transparent;
+      padding: 3px;
+      border-radius: inherit;
+      contain: strict;
+      overflow: clip;
+      /* Keep the brightest two pixels inside the paint clip at every edge. */
+      overflow-clip-margin: border-box;
+      pointer-events: none;
+      user-select: none;
+      opacity: 0;
+      transition: opacity 130ms ease-out;
+      mask: linear-gradient(#000 0 0), linear-gradient(rgb(0 0 0 / .79) 0 0) padding-box,
+        linear-gradient(rgb(0 0 0 / .84) 0 0) content-box;
+      /* Alpha is 1 on the rim, .21 on the bevel and .0336 behind text. */
+      mask-composite: subtract, add;
+      /* Streaming can join two rows while the pointer is stationary. The
+         light follows the same CSS rules as the rounded outer corners. */
+      @container style(--ds-joined-reading: yes) {
+        mask: linear-gradient(to right, black, #0008 1px, transparent 4px, transparent calc(100% - 4px), #0008 calc(100% - 1px), black);
+      }
+    }
+    & [data-dream-reflection][data-lit],
+    & [data-codex-skin-studio]::part(glass-contour illuminated) {
+      opacity: min(1, calc(var(--ds-lustre) * 1.32));
+      transition-duration: 74ms;
+    }
+    & [data-dream-reflection] > span,
+    & [data-codex-skin-studio]::part(glass-beam) {
+      position: absolute;
+      display: block;
+      left: -2px;
+      top: -2px;
+      width: clamp(225px, 52%, 405px);
+      height: clamp(146px, 215%, 440px);
+      translate: -50% -50%;
+      will-change: transform;
+      background: radial-gradient(closest-side, white 0 9%, #fffefa 17%, var(--ds-glass-rim) 34%,
+        color-mix(in srgb, var(--ds-glass-refraction) 89%, transparent) 54%, transparent 91%);
+    }
+    & [data-dream-reflection] > span[data-smooth],
+    & [data-codex-skin-studio]::part(glass-beam gliding) { transition: transform 19ms linear; }
+    &[data-dream-shell="light"] [data-dream-reflection] > span,
+    &[data-dream-shell="light"] [data-codex-skin-studio]::part(glass-beam) {
+      background: radial-gradient(closest-side, white 0%,
+        color-mix(in srgb, var(--ds-glass-refraction) 90%, white) 10%,
+        color-mix(in srgb, var(--ds-glass-refraction) 76%, transparent) 32%, transparent 83%);
+    }
+  }
+}
+
+/* Regional overrides must not alter the turn geometry or native hit targets. */
+@property --ds-live-light { syntax: "*"; inherits: false; }
 @property --ds-area-opacity { syntax: "*"; inherits: false; }
 @property --ds-sidebar-hover-filter { syntax: "*"; inherits: false; }
 @property --ds-area-hint { syntax: "*"; inherits: false; }
@@ -3219,8 +3399,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   --ds-material-target: composer;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
   backdrop-filter: var(--ds-area-filter) !important;
-  box-shadow: inset 0 1px 1px var(--ds-area-shine), 0 0 0 1px var(--ds-wallpaper-separator),
-    0 6px 22px rgb(0 0 0 / .17) !important;
+  box-shadow: var(--ds-bevel, inset 0 1px 1px var(--ds-area-shine), 0 0 0 1px var(--ds-wallpaper-separator),
+    0 6px 22px rgb(0 0 0 / .17)) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
   :is([class*="bg-user-message"], .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
@@ -3242,7 +3422,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   --ds-material-target: assistant;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
   backdrop-filter: var(--ds-area-filter);
-  box-shadow: inset 0 1px 1px var(--ds-area-shine) !important;
+  box-shadow: var(--ds-bevel, inset 0 1px 1px var(--ds-area-shine)) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
   :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
@@ -3253,6 +3433,33 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewpo
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::after {
   --ds-area-filter: none !important;
   --ds-sidebar-hover-filter: none !important;
+}
+
+/* Honour a system contrast/transparency change without rewriting the
+   wallpaper's saved values. This also covers a live slider preview. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] {
+    --ds-wallpaper-min-opacity: 1 !important;
+    --ds-popup-opacity: 1 !important;
+    --ds-glass-highlight: transparent !important;
+    --ds-glass-filter: none !important;
+
+    & :is([class*="ComposerLayoutBody"], [class*="bg-user-message"], [data-local-conversation-final-assistant],
+        [data-message-author-role="assistant"], .message-bubble, [data-dot-request-card],
+        [data-turn-activity-window], [data-history-section], [data-live-response-surface], [class~="group/activity-header"],
+        [data-turn-transcript] > [data-open="true"], aside.app-shell-left-panel, [data-slate-sidebar-content],
+        [data-app-shell-floating-left-panel], [data-app-shell-titlebar], [data-dream-titlebar-pane]),
+    & [data-dream-titlebar-layer]::before, & [data-dream-titlebar-layer]::after {
+      --ds-area-opacity: 1 !important;
+      --ds-scrub-opacity: 1 !important;
+      --ds-area-filter: none !important;
+      --ds-scrub-filter: none !important;
+      --ds-sidebar-hover-filter: none !important;
+      --ds-area-shine: transparent !important;
+      --ds-scrub-shine: transparent !important;
+      --ds-area-hint: auto !important;
+    }
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing] {
@@ -3304,7 +3511,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
   border-radius: .75rem;
-  box-shadow: 0 0 0 .375rem rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
+  box-shadow: var(--ds-bevel, 0 0 0 .375rem rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)));
 
   &:is([data-local-conversation-final-assistant], [data-turn-transcript] *) {
     margin-inline: calc(0px - var(--ds-transcript-gutter));
@@ -3321,6 +3528,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"],
       [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])):not(:where([data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) *, [data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)) {
   --ds-process-paper: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
+  --ds-reflective: reading;
+  --ds-lustre: calc(.62 * var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5))));
   --color-text: var(--ds-wallpaper-ink);
   --color-text-secondary: var(--ds-auto-muted, var(--ds-wallpaper-ink));
   --color-text-tertiary: var(--ds-auto-muted, var(--ds-wallpaper-ink));
@@ -3337,12 +3546,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
 /* Touching top-level activity/history regions use a flush inside edge. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
   > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"]:has(+ :is([data-turn-activity-window], [data-history-section])[data-open="true"], + [data-open="true"] > [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) {
+  --ds-joined-reading: yes;
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
   > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] + :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] {
+  --ds-joined-reading: yes;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }

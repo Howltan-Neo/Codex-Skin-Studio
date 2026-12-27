@@ -14,6 +14,7 @@ import {
 
 import { openFixtureBrowser } from "./fixture-browser.mjs";
 import { checkVisualizationPaper } from "./visualization-paper.mjs";
+import { checkGlassReflections, checkWorkspaceReflection } from "./glass-reflections.mjs";
 
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
@@ -744,6 +745,7 @@ try {
     assert.equal(row.zero[1], "none");
     assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
   }
+  await checkGlassReflections({ command, evaluate });
   const runningBadge = await evaluate(`(() => {
     const wrap = document.createElement('div');
     wrap.dataset.codexComposerRoot = "";
@@ -3329,6 +3331,22 @@ try {
   assert.equal(material.readingSurface, true);
   assert.match(material.filter, /blur\(/);
   await screenshot("workspace-playback-glass.png");
+  await checkWorkspaceReflection({ command, evaluate, root });
+  const schemeBeforeReduction = await evaluate("matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'");
+  const motionBeforeReduction = await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'no-preference'");
+  try {
+    await command("Emulation.setEmulatedMedia", { features: [
+      { name: "prefers-color-scheme", value: schemeBeforeReduction },
+      { name: "prefers-reduced-motion", value: motionBeforeReduction },
+      { name: "prefers-reduced-transparency", value: "reduce" },
+    ] });
+    assert.deepEqual(await evaluate(measureWorkspaceGlass), {
+      layered: false, opaque: true, filter: "none", readingSurface: true,
+    }, "The controls remain readable without translucent materials");
+  } finally {
+    await setDisplayPreferences(schemeBeforeReduction, motionBeforeReduction);
+  }
+  assert.deepEqual(await evaluate(measureWorkspaceGlass), material);
   const dragPreview = await evaluate(`(async () => {
     const shadow = ${root};
     const panel = shadow.querySelector(".settings");

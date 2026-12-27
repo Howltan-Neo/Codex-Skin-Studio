@@ -947,6 +947,171 @@
   };
 
   const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+  // One light across the whole outline, including both arcs at a corner. Move
+  // a small texture under stationary masks. Never repaint the wallpaper, write
+  // coordinates on the root or measure the transcript for every mouse event.
+  const reflections = (() => {
+    const composer = '[class*="ComposerLayoutBody"]';
+    const selector = [composer, '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
+      '[data-message-author-role="assistant"]', '[data-turn-activity-window]', '[data-history-section]',
+      '[data-live-response-surface]', '[class~="group/activity-header"]', '[data-turn-transcript] > [data-open="true"]',
+      '.message-bubble', '[data-dot-request-card]'].join(",");
+    const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
+    let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
+    let x, y, targetX, targetY, previous = 0, halo = 0;
+    const hide = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = previous = 0;
+      if (surface) {
+        document.removeEventListener("pointerleave", leave);
+        document.removeEventListener("keydown", leave, true);
+        document.removeEventListener("pointerdown", leave, true);
+        surface.removeEventListener("pointercancel", hide);
+        window.removeEventListener("scroll", hide, true);
+        window.removeEventListener("blur", hide);
+        workspace?.removeEventListener("scroll", hide, true);
+        workspace?.removeEventListener("beforetoggle", hide, true);
+        workspace = surface = null;
+      }
+      lastTarget = null;
+      clearTimeout(removal);
+      removal = 0;
+      light?.removeAttribute("data-lit");
+      light?.part.remove("illuminated");
+      light?.remove();
+    };
+    function leave() {
+      if (!surface || removal) return;
+      light.removeAttribute("data-lit");
+      light.part.remove("illuminated");
+      lastTarget = null;
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      removal = setTimeout(hide, 145);
+    }
+    function paint(time) {
+      frame = 0;
+      if (!surface?.isConnected || light.parentNode !== surface || document.hidden) return hide();
+      const r = surface.getBoundingClientRect();
+      const scale = surface.currentCSSZoom || 1;
+      if (!r.width || !r.height || r.height > 680 * scale) return hide();
+      // Keep the highlight continuous across rounded corners, even when
+      // hit-testing briefly returns the transparent area outside the curve.
+      const dx = (targetX - r.left) / scale, dy = (targetY - r.top) / scale;
+      const px = Math.max(0, Math.min(dx, r.width / scale));
+      const py = Math.max(0, Math.min(dy, r.height / scale));
+      if (Math.hypot(dx - px, dy - py) > halo) return leave();
+      // Retarget one composited transition. A jump across the field should
+      // appear under the pointer immediately, never travel through the text.
+      const smooth = previous > 0 && time - previous < 76 && Math.hypot(px - x, py - y) <= 48;
+      if (point.hasAttribute("data-smooth") !== smooth) {
+        point.toggleAttribute("data-smooth", smooth);
+        point.part.toggle("gliding", smooth);
+      }
+      previous = time;
+      x = px;
+      y = py;
+      point.style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0)";
+      if (!light.hasAttribute("data-lit")) {
+        light.setAttribute("data-lit", "");
+        light.part.add("illuminated");
+      }
+    }
+    function move(event) {
+      if (event.pointerType === "touch" || event.buttons || document.hidden ||
+          document.documentElement.hasAttribute("data-dream-viewport-changing")) {
+        if (surface) hide();
+        return;
+      }
+      // The workbench lives in a shadow tree. Reuse the same light there,
+      // without walking composed paths for ordinary conversation events.
+      const dock = event.target.hasAttribute?.("data-codex-skin-studio");
+      const target = dock ? event.composedPath()[0] : event.target;
+      if (target !== lastTarget) {
+        enter(target, dock);
+        lastTarget = target;
+      }
+      if (!surface || removal) return;
+      targetX = event.clientX;
+      targetY = event.clientY;
+      if (!frame) frame = window.requestAnimationFrame(paint);
+    }
+    function enter(target, dock) {
+      let next = target.closest?.(dock ? ".studio-bar, .studio-controls-group" : selector);
+      if (!next && !surface) return;
+      if ((dock ? !next : target.closest?.(blocked)) || next?.isContentEditable) return leave();
+      if (!next) {
+        if (!halo) leave();
+        return;
+      }
+      clearTimeout(removal);
+      removal = 0;
+      // Some versions nest a message role inside the actual reading
+      // surface. Only a rule that paints the outer glass can own the light.
+      let css;
+      while (next) {
+        if (next === surface && light.parentNode === next) return;
+        css = window.getComputedStyle(next);
+        if (css.getPropertyValue("--ds-reflective")) break;
+        next = dock ? null : next.parentElement?.closest(selector);
+      }
+      hide();
+      if (!next || next.isContentEditable ||
+          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0 ||
+          next.offsetHeight > 680) return;
+      if (!light) {
+        light = document.createElement("span");
+        light.setAttribute("data-dream-reflection", "");
+        light.setAttribute("aria-hidden", "true");
+        point = document.createElement("span");
+        light.part.add("glass-contour");
+        point.part.add("glass-beam");
+        light.appendChild(point);
+      }
+      surface = next;
+      halo = next.matches(composer) ? 12 : 1;
+      surface.appendChild(light);
+      if (dock) {
+        workspace = surface.getRootNode();
+        workspace.addEventListener("scroll", hide, { capture: true, passive: true });
+        workspace.addEventListener("beforetoggle", hide, { capture: true, passive: true });
+      }
+      document.addEventListener("pointerleave", leave, { passive: true });
+      document.addEventListener("keydown", leave, { passive: true, capture: true });
+      document.addEventListener("pointerdown", leave, { passive: true, capture: true });
+      surface.addEventListener("pointercancel", hide, { passive: true });
+      window.addEventListener("blur", hide);
+      window.addEventListener("scroll", hide, { passive: true, capture: true });
+    }
+    function sync() {
+      const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
+        !studioFocused && !document.hidden && !motion?.matches && typeof window.requestAnimationFrame === "function" &&
+        (studioGlass.gloss > 0 || ["composer", "assistant", "user"].some(area => studioGlass.regions[area]?.gloss > 0));
+      if (!enabled) hide();
+      if (active === enabled) return;
+      active = enabled;
+      if (active) document.addEventListener("pointermove", move, { passive: true, capture: true });
+      else document.removeEventListener?.("pointermove", move, true);
+    }
+    function start() {
+      if (typeof window.requestAnimationFrame !== "function") return;
+      motion = window.matchMedia?.("(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active)");
+      motion?.addEventListener?.("change", sync);
+      sync();
+    }
+    function dispose() {
+      hide();
+      motion?.removeEventListener?.("change", sync);
+      document.removeEventListener?.("pointermove", move, true);
+      light = point = null;
+    }
+    function prune() {
+      if (lastTarget && !lastTarget.isConnected) lastTarget = null;
+      if (surface && (!surface.isConnected || light.parentNode !== surface)) hide();
+    }
+    return { start, sync, hide, dispose, prune, owns: node => node === light };
+  })();
+
   const readGlassAreas = (source) => {
     const rows = {};
     if (source === undefined) return rows;
@@ -1031,6 +1196,7 @@
         ? base : String((100 - row.transparency) / 100);
       const filter = blur ? `blur(${blur}px) saturate(1.12)` : "none";
       for (const style of glassRules().get(area) ?? []) {
+        setStylePropertyIfChanged(style, "--ds-light-level", String(gloss / 100));
         setStylePropertyIfChanged(style, "--ds-area-opacity", opacity);
         setStylePropertyIfChanged(style, "--ds-area-filter", filter);
         if (top || area === "sidebar") setStylePropertyIfChanged(style, "--ds-area-hint", blur ? "backdrop-filter" : "auto");
@@ -1073,6 +1239,9 @@
     for (const { style, base, filter, shine, opacity } of previewRules) {
       if (opacity) write(style, "--ds-scrub-opacity", sample[base]);
       if (shine) write(style, "--ds-scrub-shine", highlight);
+      if (base === "chrome" || base === "reflection" || base === "reading") {
+        write(style, base === "chrome" ? "--ds-light-level" : "--ds-live-light", gloss === undefined ? null : String(gloss / 100));
+      }
       if (filter) {
         const limit = base === "reading" ? 8 : base === "editing" ? 12 : 24;
         const tint = base === "editor" ? " saturate(1.18)" :
@@ -1091,6 +1260,7 @@
   const paintStudioGlass = (root) => {
     if (!studioGlass) return;
     const { enabled, blur, gloss, sidebar, titlebar } = studioGlass;
+    reflections.sync();
     setAttribute(root, "data-dream-studio-glass", enabled ? "on" : "off");
     if (studioGlass.topFade) root.removeAttribute("data-dream-studio-top-fade");
     else setAttribute(root, "data-dream-studio-top-fade", "off");
@@ -1141,6 +1311,7 @@
   }
 
   const onViewportResize = () => {
+    reflections.hide();
     onDisplayScaleChange();
     // A monitor handoff already invalidates the device-scale raster. Keep
     // the glass layers stable instead of disabling and recreating them.
@@ -2951,6 +3122,7 @@
     clearTimeout(displaySettle);
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
+    reflections.dispose();
     clearTitlebarGlass();
     clearVisualizationViews();
     previewStudioGlass(null);
@@ -3084,7 +3256,10 @@
     // derived from the same post-mutation tree.
     const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
+      reflections.prune();
       const changed = records.some((record) => {
+        if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
+            reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
         if (record.type !== "attributes") return !messageContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
         const current = record.target.getAttribute(record.attributeName);
@@ -3201,6 +3376,7 @@
       const root = document.documentElement;
       const before = root.getAttribute("data-dream-studio-titlebar-glass");
       studioGlass = next;
+      reflections.hide();
       paintStudioGlass(root);
       // Blur, highlight and opacity never move the join. Geometry is otherwise
       // maintained by the existing resize and application zoom observers.
@@ -3315,9 +3491,11 @@
   window[STATE_KEY].timer = timer;
   if (UI_MODE === "wallpaper-only") {
     watchDisplayScale();
+    reflections.start();
     window.addEventListener?.("resize", onViewportResize, { passive: true });
   }
   const visibilityHandler = () => {
+    reflections.sync();
     pauseSceneIfHidden();
     syncMediaElement();
     syncStreamState();

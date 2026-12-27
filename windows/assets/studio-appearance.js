@@ -539,6 +539,74 @@
       .settings[data-floating] {
         border-radius: 1.08em; box-shadow: 0 1.2em 3.5em #0d122b30; outline: 1px solid var(--line);
       }
+      /* One frosted pane. The player and parameter groups catch light without
+         sampling the video again through more backdrop filters. */
+      @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --energy: var(--live-gloss, calc(var(--ds-glass-gloss, .16) * 5));
+          --hue: var(--ds-wallpaper-accent, var(--tone));
+          --rim: color-mix(in srgb, var(--hue) 22%, white);
+          --sheen: rgb(255 255 255 / calc(.4 * var(--energy)));
+          --thin: rgb(255 255 255 / calc(.55 * var(--energy)));
+          --shade: #1c305036;
+          --ambient: color-mix(in srgb, var(--hue) calc(24% * var(--energy)), transparent);
+          --reading: color-mix(in srgb, var(--lift) 65%, transparent);
+          background:
+            linear-gradient(152deg, var(--sheen), transparent 18%),
+            radial-gradient(ellipse 85% 27% at 100% 4%, var(--ambient), transparent 95%),
+            linear-gradient(150deg, color-mix(in srgb, var(--tint) 71%, transparent), color-mix(in srgb, var(--canvas) 88%, transparent) 60%);
+          box-shadow: inset 1px 1px 3px var(--thin), 0 14px 42px -8px var(--shade);
+        }
+        :host([data-studio-scheme=dark][data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --sheen: rgb(220 236 255 / calc(.17 * var(--energy)));
+          --thin: rgb(230 242 255 / calc(.16 * var(--energy)));
+          --shade: #00081b66;
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked]::after,
+        :host([data-studio-workspace-glass=on]) .studio-bar::after {
+          content: ""; position: absolute; inset: 0; z-index: 2; box-sizing: border-box;
+          pointer-events: none; border-radius: inherit; padding: 1px; opacity: var(--energy);
+          background: linear-gradient(136deg, white, #ffffff12 19%, transparent 65%, var(--rim) 106%);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask-composite: exclude;
+        }
+        :host([data-studio-scheme=dark][data-studio-workspace-glass=on]) .studio-bar::after {
+          opacity: calc(.68 * var(--energy));
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] :is(.studio-bar, .studio-controls-group) {
+          --ds-reflective: workspace;
+          --ds-lustre: calc(.5 * var(--energy));
+          position: relative;
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] .studio-bar {
+          --ds-lustre: calc(.75 * var(--energy));
+        }
+        :host([data-studio-workspace-glass=on]) .studio-bar {
+          background-image:
+            radial-gradient(ellipse 62% 101% at 16% -36%, var(--sheen), transparent),
+            radial-gradient(ellipse 54% 111% at 100% 146%, var(--sheen), transparent),
+            linear-gradient(109deg, var(--ambient), transparent 72%);
+          box-shadow: inset 0 1px var(--sheen), inset 0 0 0 1px var(--thin),
+            inset 0 -2px 5px rgb(27 38 67 / calc(.1 * var(--energy))), 0 7px 20px -13px var(--shade);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-poster {
+          box-shadow: 0 3px 12px -3px var(--shade);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-bar .item[data-playback] {
+          box-shadow: inset 0 1px 2px var(--thin), 0 4px 13px var(--ambient);
+          background-image: linear-gradient(158deg, var(--sheen), transparent 63%, #0a16451f);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-controls-group {
+          box-shadow: inset 0 1px 1px var(--thin), inset 1px 0 0 var(--thin), 0 3px 11px -9px var(--shade);
+          background-image: linear-gradient(124deg, rgb(255 255 255 / calc(.045 * var(--energy))), transparent 42%);
+        }
+      }
+      @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --reading: var(--lift); background: var(--canvas);
+          backdrop-filter: none !important; box-shadow: none;
+        }
+      }
       .dock-content {
         display: flex; flex-direction: column; height: 100%; max-width: 68em; gap: .67em; margin-inline: auto;
         padding: .85em var(--panel-pad) .9em; overflow: auto; overscroll-behavior: contain;
@@ -3732,7 +3800,8 @@
       const gloss = local ? livePreviews.get("glass-gloss")?.value : undefined;
       panel.style.backdropFilter = radius === undefined ? "" : !radius ? "none" :
         `blur(${Math.min(18, Math.max(6, radius))}px) saturate(1.15)`;
-      panel.style.boxShadow = gloss === undefined ? "" : `inset 0 1px rgb(255 255 255 / ${gloss / 500})`;
+      if (gloss === undefined) panel.style.removeProperty("--live-gloss");
+      else panel.style.setProperty("--live-gloss", String(gloss / 100));
       const layers = [...pendingSettings.values(), ...livePreviews.values()];
       onPreview(layers.at(-1) ?? null, layers, livePreviews.size > 0);
     }
