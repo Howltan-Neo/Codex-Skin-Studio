@@ -136,6 +136,36 @@ export async function checkGlassReflections({ command, evaluate }) {
     await settle();
     assert.deepEqual(await coating(), initialCoating, "Recovered the saved regional values");
     assert.ok(await stroke(), "Resume after a display preference change");
+    // Drive a fixed sequence on the existing renderer instead of relying on
+    // the test machine's monitor or the scheduler's notion of frame rate.
+    const pacing = await evaluate(`(() => {
+      const field = ${root}.firstElementChild;
+      const rect = field.getBoundingClientRect();
+      const native = window.requestAnimationFrame;
+      const callbacks = [];
+      let now = performance.now() + 120;
+      const step = (offset, gap) => {
+        field.dispatchEvent(new PointerEvent("pointermove", { bubbles:true, pointerType:"mouse",
+          clientX:rect.left + offset, clientY:rect.bottom - 5 }));
+        now += gap;
+        for (const update of callbacks.splice(0)) update(now);
+        return getComputedStyle(${lit}.firstElementChild).transitionDuration;
+      };
+      try {
+        window.requestAnimationFrame = f => callbacks.push(f);
+        const moments = [step(75, 100)];
+        let x = 75;
+        for (const dt of [16.7, 6.7, 11, 16.7]) {
+          for (let i=0; i<20; i++) step(++x, dt);
+          moments.push(step(++x, dt));
+        }
+        moments.push(step(419, 5));
+        const beam = ${lit}.firstElementChild;
+        const jump = Math.abs(new DOMMatrix(getComputedStyle(beam).transform).m41 - 419 / 1.25);
+        return [moments.map(value => Math.round(parseFloat(value) * 1000)), jump < 1];
+      } finally { window.requestAnimationFrame = native; }
+    })()`);
+    assert.deepEqual(pacing, [[0, 19, 10, 14, 19, 0], true], "Follow the delivered cadence and snap across large gaps");
     const result = await evaluate(`(async () => {
       const field = ${root}.firstElementChild;
       const draft = field.querySelector("textarea");

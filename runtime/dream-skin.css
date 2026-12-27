@@ -3295,7 +3295,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     & [data-dream-reflection][data-lit],
     & [data-codex-skin-studio]::part(glass-contour illuminated) {
       opacity: min(1, calc(var(--ds-lustre) * 1.32));
-      transition: opacity 64ms cubic-bezier(.15,.7,.3,1);
+      /* Show a faint rim on first paint, then ease into full intensity. */
+      transition: opacity 64ms cubic-bezier(.15,.7,.3,1) -4ms;
     }
     & [data-dream-reflection] > span,
     & [data-codex-skin-studio]::part(glass-beam) {
@@ -3311,7 +3312,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
         color-mix(in srgb, var(--ds-glass-refraction) 89%, transparent) 54%, transparent 91%);
     }
     & [data-dream-reflection] > span[data-smooth],
-    & [data-codex-skin-studio]::part(glass-beam gliding) { transition: transform 19ms linear; }
+    & [data-codex-skin-studio]::part(glass-beam gliding) { transition: transform var(--ds-glide, 19ms) linear; }
     &[data-dream-shell="light"] [data-dream-reflection] > span,
     &[data-dream-shell="light"] [data-codex-skin-studio]::part(glass-beam) {
       background: radial-gradient(closest-side, white 0%,

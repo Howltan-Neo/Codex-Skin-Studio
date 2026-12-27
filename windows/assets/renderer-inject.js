@@ -959,6 +959,7 @@
     const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
     let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
     let x, y, targetX, targetY, previous = 0, halo = 0;
+    let cadence = 0, glide = 19;
     // Adding even a hidden child inside a native composer can force style
     // resolution over the entire conversation. Anchor outside that tree.
     // The Studio popover has its own shadow root and top-layer stacking.
@@ -1078,7 +1079,20 @@
       // Retarget one composited transition. A jump across the field should
       // appear under the pointer immediately, never travel through the text.
       if (previous && px === x && py === y && light.hasAttribute("data-lit")) return;
-      const smooth = previous > 0 && time - previous < 76 && Math.hypot(px - x, py - y) <= 48;
+      const interval = time - previous;
+      const smooth = previous > 0 && interval < 76 && Math.hypot(px - x, py - y) <= 48;
+      // Follow the actual interval between delivered positions. Separate
+      // entry and exit thresholds keep noisy input from switching every frame.
+      if (smooth) {
+        cadence = cadence ? cadence + (Math.min(interval, 24) - cadence) * .26 : interval;
+        const fast = cadence < (glide === 10 ? 10.5 : 9.1);
+        const slow = cadence >= (glide === 19 ? 13.8 : 15);
+        const ms = fast ? 10 : slow ? 19 : 14;
+        if (ms !== glide) {
+          glide = ms;
+          point.style.setProperty("--ds-glide", ms + "ms");
+        }
+      } else cadence = 0;
       if (point.hasAttribute("data-smooth") !== smooth) {
         point.toggleAttribute("data-smooth", smooth);
         point.part.toggle("gliding", smooth);
