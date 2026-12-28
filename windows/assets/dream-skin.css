@@ -3077,6 +3077,13 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 83%, var(--ds-wallpaper-ink));
   color: var(--ds-wallpaper-ink);
 
+  /* The recommendation badge has its own solid text and soft fill tokens.
+     Pair them locally even when the native and wallpaper themes disagree. */
+  & :is([role="radio"], [role="checkbox"]) .bg-secondary-soft.text-secondary-solid {
+    --color-text-secondary-solid: var(--ds-wallpaper-ink);
+    --color-background-secondary-soft: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
+  }
+
   &:where(:not(.rounded-3xl)) {
     border-radius: var(--composer-radius, 1.25rem);
   }

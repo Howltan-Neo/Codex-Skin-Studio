@@ -198,6 +198,9 @@ try {
       input::placeholder{color:var(--color-text-tertiary)}
       .text-secondary{color:var(--color-text-secondary)}
       .text-tertiary{color:var(--color-text-tertiary)}
+      .bg-secondary-soft{background-color:var(--color-background-secondary-soft,rgba(26,28,31,.047))}
+      .text-secondary-solid{color:var(--color-text-secondary-solid,rgba(26,28,31,.694))}
+      #question-card [aria-checked="true"], #question-card [aria-checked]:hover{background-color:rgb(from currentColor r g b / .05)}
       .bg-background-mode-toggle-track{background:var(--color-background-mode-toggle-track,#f6f6f6)}
       #mode-indicator{background:var(--color-background-mode-toggle-selected,#fff)}
       .text-mode-toggle-primary{color:var(--color-text-mode-toggle-primary,var(--color-text-primary-ghost))}
@@ -1691,9 +1694,11 @@ try {
       <p class="text-default">请选择需要验证的界面状态。</p>
       <button type="button" role="radio" aria-checked="false" class="text-default">
         <span class="text-tertiary">1</span> 默认设置
+        <span class="bg-secondary-soft text-secondary-solid rounded-sm text-xs">推荐</span>
       </button>
-      <button type="button" role="radio" aria-checked="true" class="text-default">
+      <button type="button" role="checkbox" aria-checked="true" class="text-default">
         <span class="text-tertiary">2</span> 深色主题
+        <span class="bg-secondary-soft text-secondary-solid rounded-sm text-xs">Recommended</span>
       </button>
       <div class="ProseMirror" role="textbox" contenteditable="true">
         <p class="placeholder" data-placeholder="或自行撰写回复"></p>
@@ -1964,7 +1969,8 @@ try {
     ["#question-card header", "#question-card"], ["#question-card > p", "#question-card"],
     ...["false", "true"].flatMap(checked => {
       const row = `#question-card [aria-checked="${checked}"]`;
-      return [[row, "#question-card"], [`${row} span`, "#question-card"]];
+      const badge = `${row} .text-secondary-solid`;
+      return [[row, "#question-card"], [`${row} span`, "#question-card"], [badge, ["#question-card", row, badge]]];
     }),
     ["#question-card .placeholder", "#question-card", "::before"],
     ["#question-skip span", "#question-skip"], ["#question-send span", "#question-send"],
@@ -2724,6 +2730,7 @@ try {
   ];
   const { root: { nodeId: rootNode } } = await command("DOM.getDocument");
   const { nodeId: menuRow } = await command("DOM.querySelector", { nodeId: rootNode, selector: "#add-menu button.menu-row-opacity" });
+  const { nodeId: questionOption } = await command("DOM.querySelector", { nodeId: rootNode, selector: '#question-card [aria-checked="false"]' });
   const fileCardNodes = await Promise.all(fileCardChecks.map(async ([selector], index) => {
     const { nodeId } = await command("DOM.querySelector", { nodeId: rootNode, selector });
     return { nodeId, forcedPseudoClasses: [index === 0 ? "focus-visible" : "hover"] };
@@ -2924,6 +2931,16 @@ try {
     for (const backdrop of [0, 255]) {
       const ratios = await evaluate(`(${contrastOf})(${JSON.stringify(questionCardChecks)}, ${backdrop})`);
       assert.ok(ratios.every(ratio => ratio >= 4.5), `Fixed ${shell} question card on ${backdrop}: ${ratios}`);
+    }
+    await command("CSS.forcePseudoState", { nodeId: questionOption, forcedPseudoClasses: ["hover"] });
+    try {
+      const highlighted = await evaluate(`(${contrastOf})(${JSON.stringify(questionCardChecks)}, ${shell === "light" ? 0 : 255})`);
+      assert.ok(highlighted.every(ratio => ratio >= 4.5), `Hovered ${shell} question: ${highlighted}`);
+      assert.ok(await evaluate(`[...document.querySelectorAll("#question-card .text-secondary-solid")].every(badge =>
+        getComputedStyle(badge).color === getComputedStyle(document.querySelector("#question-card")).color)`),
+        "Recommendation badges follow the question foreground even when native and wallpaper themes disagree");
+    } finally {
+      await command("CSS.forcePseudoState", { nodeId: questionOption, forcedPseudoClasses: [] });
     }
     assert.deepEqual(await evaluate(`(() => {
       const card = document.querySelector('#question-card');
