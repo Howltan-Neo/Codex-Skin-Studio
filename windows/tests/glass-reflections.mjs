@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 
+async function readPixels(data) {
+  const image = new Image();
+  image.src = "data:image/png;base64," + data;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0);
+  return ctx.getImageData(0, 0, image.width, image.height).data;
+}
+
 // Inspect pixels from Chromium's compositor. A translated, correctly sized
 // light can still be invisible if the paint clip excludes the border box.
 export async function checkGlassReflections({ command, evaluate }) {
@@ -53,17 +65,7 @@ export async function checkGlassReflections({ command, evaluate }) {
         assert.ok(await hasLight(), `Missing reflection at ${scheme} ${x}/${y}`);
         const after = await photo();
         const delta = await evaluate(`(async () => {
-          const read = async data => {
-            const image = new Image();
-            image.src = "data:image/png;base64," + data;
-            await image.decode();
-            const canvas = document.createElement("canvas");
-            canvas.width = image.width;
-            canvas.height = image.height;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(image, 0, 0);
-            return ctx.getImageData(0,0,image.width,image.height).data;
-          };
+          const read = ${readPixels};
           const a = await read("${before}"), b = await read("${after}");
           const peak = (cx,cy) => {
             let max = 0;
@@ -237,6 +239,7 @@ export async function checkGlassReflections({ command, evaluate }) {
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
+    await checkMixedTranscript({ command, evaluate, move, set, settle });
     await checkBackdropSampling({ command, evaluate, set });
     console.log("Glass perimeter pixel checks", checks);
   } finally {
@@ -388,6 +391,167 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
   await settle();
   assert.deepEqual(await owner(), [1, true, true], "Reattach after a streaming update");
   await move(2, 2);
+}
+
+// A sent turn sometimes shares an activity/history wrapper with both the
+// previous and the next answer. The left side must show the same pixels as
+// the unpainted wallpaper, including after recycling a virtualized row.
+async function checkMixedTranscript({ command, evaluate, move, set, settle }) {
+  const root = 'document.getElementById("glass-probe")';
+  const mixed = `<div data-turn-transcript>
+    <div data-turn-activity-window data-open="true" id="above">Assistant</div>
+    <div data-turn-activity-window data-open="true" id="mixed">
+      <div data-open="true" id="sent">
+        <div style="height:6px"></div><div data-transcript-key="up-1">
+          <div data-conversation-bubble="true"><div data-history-message-id>
+            <div class="group/user-message">
+              <div class="bg-user-message" data-user-message-bubble id="bubble"
+                style="width:57%;margin-left:auto;line-height:36px;border-radius:16px;padding-inline:16px">Sent</div>
+              <div class="turn-action-controls" style="margin-left:auto;width:52px">Copy</div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+      <div data-open="true" id="answer"><div data-transcript-key="message-2">
+        <div data-markdown-text-style="assistant-message" id="text">Response</div>
+      </div></div>
+    </div>
+    <section data-history-section data-open="true" id="history">
+      <div data-local-conversation-user-anchor><div class="bg-user-message" data-user-message-bubble
+        style="width:44%;margin-left:auto">Attachment</div></div>
+    </section>
+  </div>`;
+  await evaluate(`(() => {
+    const panel = ${root};
+    panel.style.height = "242px";
+    panel.style.padding = "12px 18px";
+    panel.style.background = "repeating-linear-gradient(90deg,#afdcff 0 16px,#9f8cb9 16px 32px)";
+    panel.setAttribute("data-app-action-timeline-scroll", "");
+    panel.innerHTML = ${JSON.stringify(mixed)};
+  })()`);
+  const measure = () => evaluate(`(() => {
+    const node = id => document.getElementById(id), style = id => getComputedStyle(node(id));
+    const clear = id => {
+      const s = style(id);
+      return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.backgroundImage === "none" &&
+        s.backdropFilter === "none" && !s.getPropertyValue("--ds-reflective");
+    };
+    return { empty: ["mixed", "sent", "history", "text"].every(clear),
+      sides: ["above","answer","bubble"].every(id => style(id).backgroundColor !== "rgba(0, 0, 0, 0)"),
+      corners: style("above").borderBottomLeftRadius !== "0px" && style("answer").borderTopLeftRadius !== "0px",
+      area: ["answer","bubble"].map(id => style(id).backdropFilter),
+      width: node("bubble").getBoundingClientRect().width < node("sent").getBoundingClientRect().width * .7 };
+  })()`);
+  for (const scheme of ["light", "dark"]) {
+    await evaluate(`document.documentElement.setAttribute("data-theme", "${scheme}")`);
+    for (const enabled of [false, true]) {
+      await set({ enabled, regions: { user: { enabled: true, blur: 13 }, assistant: { blur: 5 } } });
+      await settle();
+      assert.deepEqual(await evaluate(`(() => {
+        const anchor = ${root}.querySelector("[data-local-conversation-user-anchor]");
+        return [anchor.hasAttribute("data-ds-part"), anchor.firstElementChild.dataset.dsPart];
+      })()`), [false, "message"], "Theme packages must target the native bubble, never its full-width anchor");
+      const check = await measure();
+      assert.deepEqual([check.empty, check.sides, check.corners, check.width], [true, true, true, true],
+        "Only the sent bubble and the assistant branches can own a material");
+      assert.deepEqual(check.area.map(filter => filter.split(" ")[0]), enabled ? ["blur(5px)", "blur(13px)"] : ["none", "none"]);
+    }
+    const clip = await evaluate(`(() => {
+      const b = document.getElementById("bubble").getBoundingClientRect();
+      const panel = ${root}.getBoundingClientRect();
+      return {x:panel.left+48, y:b.top+6, width:44, height:18, scale:1};
+    })()`);
+    const capture = async () => (await command("Page.captureScreenshot", { format: "png", clip })).data;
+    const actual = await capture();
+    await evaluate(`${root}.firstElementChild.style.visibility = "hidden"`);
+    const bare = await capture();
+    await evaluate(`${root}.firstElementChild.style.visibility = ""`);
+    // Dithering a composited gradient can round a channel by one level.
+    // Check every pixel on both sides of the stripes, not the encoded PNG.
+    assert.ok(await evaluate(`(async () => {
+      const read = ${readPixels};
+      const a = await read("${actual}"), b = await read("${bare}");
+      return a.length > 0 && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1);
+    })()`), "The wallpaper left of the sent text is unobstructed");
+  }
+
+  const updates = await evaluate(`(async () => {
+    const panel = ${root}, state = window.__CODEX_DREAM_SKIN_STATE__;
+    const turn = panel.firstElementChild, shell = turn.querySelector("#mixed");
+    const sent = shell.firstElementChild;
+    const painted = node => getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)";
+    const out = [];
+    sent.remove();
+    await Promise.resolve();
+    out.push(painted(shell), !painted(shell.lastElementChild));
+    shell.prepend(sent);
+    await Promise.resolve();
+    out.push(!painted(shell), painted(shell.lastElementChild));
+    shell.setAttribute("data-message-author-role", "assistant");
+    await Promise.resolve();
+    out.push(!painted(shell), painted(shell.lastElementChild));
+    shell.removeAttribute("data-message-author-role");
+    // A virtualizer can reparent a painted row and reuse it for the user
+    // without creating a new element. A nested transcript is independent.
+    const other = document.createElement("div");
+    other.setAttribute("data-turn-transcript", "");
+    panel.append(other);
+    const row = turn.firstElementChild;
+    other.append(row);
+    row.append(sent);
+    await Promise.resolve();
+    out.push(!painted(row), painted(shell));
+    row.replaceChildren("Plain");
+    await Promise.resolve();
+    out.push(painted(row));
+    const nested = document.createElement("div");
+    nested.setAttribute("data-turn-transcript", "");
+    row.append(nested);
+    await Promise.resolve();
+    nested.append(sent);
+    await Promise.resolve();
+    out.push(!painted(row), !painted(sent), painted(sent.querySelector("#bubble")));
+    shell.prepend(sent);
+    other.remove();
+    await Promise.resolve();
+    out.push(!painted(shell), painted(shell.lastElementChild));
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    await wait(200);
+    const scans = () => [state.metrics.routePasses, state.metrics.partPasses, state.metrics.predicatePasses];
+    const start = scans();
+    let clear = true, unlit = true, released = true;
+    for (let i = 0; i < 10; i++) {
+      panel.dispatchEvent(new Event("scroll"));
+      const former = panel.firstElementChild;
+      panel.innerHTML = ${JSON.stringify(mixed)};
+      await Promise.resolve();
+      released &&= !former.querySelector("[data-dream-reading]");
+      const group = panel.querySelector("#mixed");
+      clear &&= !painted(group) && painted(group.lastElementChild);
+      group.lastElementChild.dispatchEvent(new PointerEvent("pointermove",
+        { bubbles:true, pointerType:"mouse", clientX:95, clientY:161 }));
+      unlit &&= !document.querySelector("[data-dream-reflection-anchor]");
+      await wait(24);
+    }
+    const moving = scans();
+    await wait(275);
+    return {out, clear, unlit, released, start, moving, end:scans()};
+  })()`);
+  assert.deepEqual(updates.out, Array(14).fill(true), "Restitch replies immediately when an interim user turn moves");
+  assert.ok(updates.clear && updates.unlit && updates.released, JSON.stringify(updates));
+  assert.deepEqual(updates.moving, updates.start, "Recycled transcript rows are handled locally during a scroll");
+  assert.deepEqual(updates.end, updates.start.map(n => n + 1), "One reconciliation after scrolling stops");
+  const point = await evaluate(`(() => {
+    const r = document.getElementById("answer").getBoundingClientRect();
+    return [r.left + 8, r.top + 4];
+  })()`);
+  await move(...point);
+  await settle();
+  assert.equal(await evaluate(`document.getElementById("answer").hasAttribute("data-dream-reflection-anchor")`),
+    true, "Hover resumes on the right answer after scrolling");
+  await move(3, 3);
+  await evaluate(`${root}.removeAttribute("data-app-action-timeline-scroll"); ${root}.style.padding = ""; ${root}.style.height = "140px"`);
+  await set({});
 }
 
 export async function checkWorkspaceReflection({ command, evaluate, root }) {

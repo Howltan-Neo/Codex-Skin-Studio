@@ -94,9 +94,15 @@
   const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
   // Shortcut hints mount only while Alt is held. Keep these bounded child
   // selectors native so the rail and its ink change before the first paint.
-  const liveShortcutSelectors = new Set([":has(> kbd)", ":has(> div > .text-codex-description > kbd)"]);
+  const liveSelectors = new Set([":has(> kbd)", ":has(> div > .text-codex-description > kbd)",
+    // A recycled reply can become a mixed turn before the next deferred
+    // scan. This guard applies only to explicit assistant containers.
+    ':has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])',
+    // A single adjacent marker is cheaper than searching every previous
+    // sibling for a descendant when a virtualized transcript page changes.
+    ':has(+ [data-dream-reading="open"])']);
   const CSS_PREDICATES = __DREAM_SKIN_CSS_PREDICATES_JSON__
-    .filter((item) => cssText.includes(item.selector) && !liveShortcutSelectors.has(item.selector));
+    .filter((item) => cssText.includes(item.selector) && !liveSelectors.has(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
     cssText = cssText.replaceAll(selector, replacement);
   }
@@ -947,14 +953,15 @@
   };
 
   const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+  const timeline = "[data-app-action-timeline-scroll], .thread-scroll-container";
+  let timelineQuietAt = 0;
   // One light across the whole outline, including both arcs at a corner. Move
   // a small texture under stationary masks. Never repaint the wallpaper, write
   // coordinates on the root or measure the transcript for every mouse event.
   const reflections = (() => {
     const composer = '[class*="ComposerLayoutBody"]';
-    const selector = [composer, '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
-      '[data-message-author-role="assistant"]', '[data-turn-activity-window]', '[data-history-section]',
-      '[data-live-response-surface]', '[class~="group/activity-header"]', '[data-turn-transcript] > [data-open="true"]',
+    const selector = [composer, '[data-user-message-bubble]', '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
+      '[data-message-author-role="assistant"]', '[data-dream-reading]',
       '.message-bubble', '[data-dot-request-card]'].join(",");
     const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
     let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
@@ -1052,7 +1059,6 @@
         document.removeEventListener("keydown", leave, true);
         document.removeEventListener("pointerdown", leave, true);
         surface.removeEventListener("pointercancel", hide);
-        window.removeEventListener("scroll", hide, true);
         window.removeEventListener("blur", hide);
         workspace?.removeEventListener("scroll", hide, true);
         workspace?.removeEventListener("beforetoggle", hide, true);
@@ -1132,6 +1138,14 @@
         light.part.add("illuminated");
       }
     }
+    // While the list glides under the pointer Chromium can report a new
+    // target on every frame. Do not anchor, measure and tear down a light
+    // for each passing row. No timer or animation is needed to resume.
+    function scrolled(event) {
+      const target = event.target;
+      if (target?.matches?.(timeline)) timelineQuietAt = now() + 120;
+      if (surface && (target === window || target === document || target?.contains?.(surface))) hide();
+    }
     function move(event) {
       if (event.pointerType === "touch" || event.buttons || document.hidden ||
           document.documentElement.hasAttribute("data-dream-viewport-changing")) {
@@ -1142,6 +1156,7 @@
       // without walking composed paths for ordinary conversation events.
       const dock = event.target.hasAttribute?.("data-codex-skin-studio");
       const target = dock ? event.composedPath()[0] : event.target;
+      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) return;
       if (target !== lastTarget) {
         enter(target, dock);
         lastTarget = target;
@@ -1193,7 +1208,6 @@
       document.addEventListener("pointerdown", leave, { passive: true, capture: true });
       surface.addEventListener("pointercancel", hide, { passive: true });
       window.addEventListener("blur", hide);
-      window.addEventListener("scroll", hide, { passive: true, capture: true });
     }
     function sync() {
       const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
@@ -1210,6 +1224,7 @@
     }
     function start() {
       if (typeof window.requestAnimationFrame !== "function") return;
+      window.addEventListener?.("scroll", scrolled, { passive: true, capture: true });
       motion = window.matchMedia?.("(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active)");
       motion?.addEventListener?.("change", sync);
       sync();
@@ -1218,6 +1233,7 @@
       hide();
       motion?.removeEventListener?.("change", sync);
       document.removeEventListener?.("pointermove", move, true);
+      window.removeEventListener?.("scroll", scrolled, true);
       pageSlot?.remove();
       pageSlot = dockSlot = null;
     }
@@ -2483,13 +2499,113 @@
     }
   };
   const resolvedMessageNodes = () => selectorNodes("message").map((node) => {
-    if (!node?.hasAttribute?.("data-local-conversation-user-anchor")) return node;
+    if (!node?.hasAttribute?.("data-local-conversation-user-anchor") &&
+        node?.getAttribute?.("data-message-author-role") !== "user") return node;
     // Current Codex user anchors span the conversation column. Prefer the
     // adaptive native bubble, while retaining the older anchor as a fallback.
-    return node.querySelector?.(
+    return node.querySelector?.('[data-user-message-bubble], [class~="bg-user-message"]') ?? node.querySelector?.(
       '[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]',
     ) ?? node;
   });
+  // A native activity window may contain interrupted answers and user
+  // turns. Keep intact activity runs together. Split mixed windows only at
+  // message boundaries, never across a sent bubble or its action controls.
+  const transcript = "[data-turn-transcript]";
+  const timelineReading = "[data-dream-reading]";
+  const activity = '[data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), ' +
+    '[data-live-response-surface], [class~="group/activity-header"]';
+  const sentMessage = '[data-user-message-bubble], [data-local-conversation-user-anchor], ' +
+    '[data-conversation-bubble]:not([data-conversation-bubble="assistant"], [data-conversation-bubble="false"]), ' +
+    '[data-message-author-role="user"], [data-markdown-text-style="user-message"], ' +
+    '[data-transcript-key^="user-item-"], [class~="group/user-message"], [class*="bg-user-message"]';
+  const answerText = '[data-markdown-text-style="assistant-message"]';
+  const answerRow = ':scope > [data-transcript-key^="message-"] ' + answerText;
+  const openRow = '[data-open="true"]';
+  const fragment = openRow + ", [data-transcript-key], " + answerText;
+  const readingCandidates = activity + ", " + fragment + ", " + timelineReading;
+  const clearReading = (branch) => {
+    branch.removeAttribute?.("data-dream-reading");
+    for (const node of branch.querySelectorAll(timelineReading)) node.removeAttribute("data-dream-reading");
+  };
+  const refreshReading = (branch) => {
+    const split = new Set();
+    const kind = (node) => {
+      if (node.parentElement?.closest(timelineReading)) return;
+      const host = node.closest(transcript);
+      if (!host || node.closest(sentMessage) || host.closest('[data-app-shell-active-page="false"]')) return;
+      const open = node.matches(openRow);
+      if (!node.matches(activity) && !(open && node.parentElement === host && node.querySelector(answerRow))) {
+        if (!split.size || !node.matches(fragment)) return;
+        let parent = node.parentElement;
+        while (parent && parent !== host && !split.has(parent)) parent = parent.parentElement;
+        if (!parent || parent === host) return;
+      }
+      if (node.querySelector(sentMessage + ", " + transcript)) {
+        split.add(node);
+        return;
+      }
+      return open ? "open" : "single";
+    };
+    const reconcile = (node) => {
+      const value = kind(node);
+      const previous = node.getAttribute("data-dream-reading");
+      if (value && value !== previous) node.setAttribute("data-dream-reading", value);
+      else if (!value && previous !== null) node.removeAttribute("data-dream-reading");
+    };
+    // In document order an owner's marker is already current when its
+    // descendants are tested. No detached message trees are retained.
+    if (branch.matches?.(readingCandidates)) reconcile(branch);
+    for (const node of branch.querySelectorAll(readingCandidates)) reconcile(node);
+  };
+  const refreshReadings = () => {
+    if (UI_MODE !== "wallpaper-only") return;
+    for (const host of queryAll(transcript)) {
+      if (host.querySelectorAll && !host.parentElement?.closest?.(transcript)) refreshReading(host);
+    }
+  };
+  // Reconcile just the changed row before paint. Replacing one row in a
+  // large transcript must not scan its siblings. Never wait on navigation,
+  // dialog mounts or a change outside the scrolling conversation.
+  const updateReadingRows = (changes) => {
+    if (UI_MODE !== "wallpaper-only") return false;
+    const dirty = new Set();
+    const overlays = '[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], webview';
+    let local = timelineQuietAt > now();
+    for (const change of changes) {
+      const target = change.target;
+      if (local && !target.closest?.(timeline)) local = false;
+      const host = target.closest?.(transcript);
+      if (host && host !== target) {
+        let branch = target;
+        while (branch.parentElement !== host) branch = branch.parentElement;
+        dirty.add(branch);
+      }
+      if (change.type === "attributes") {
+        if (change.attributeName === "data-turn-transcript" || change.attributeName === "data-app-shell-active-page") {
+          dirty.add(target);
+          local = false;
+        }
+        if (change.attributeName === "role") local = false;
+        continue;
+      }
+      for (const node of change.removedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (!node.isConnected) clearReading(node);
+        if (local && (node.matches(overlays) || node.querySelector(overlays))) local = false;
+      }
+      for (const node of change.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (!host || host === target) {
+          if (host || node.matches(transcript + ", " + timelineReading) ||
+            node.querySelector(transcript + ", " + timelineReading)) dirty.add(node);
+        }
+        if (local && (node.matches(overlays) || node.querySelector(overlays))) local = false;
+      }
+    }
+    for (const branch of dirty) if (branch.isConnected) refreshReading(branch);
+    return local;
+  };
+
   const refreshParts = () => {
     metrics.partPasses += 1;
     const desired = new Map();
@@ -2528,6 +2644,7 @@
       partNodes.add(node);
     }
     refreshComposerBorders(composerNodes);
+    if (!partObserver) refreshReadings();
   };
 
   const predicateNodes = CSS_PREDICATES.map(() => new Set());
@@ -2604,6 +2721,7 @@
   };
 
   const removeParts = () => {
+    clearReading(document);
     for (const node of [...composerBorderRestores.keys()]) restoreComposerBorders(node);
     for (const node of partNodes) node.removeAttribute?.(PART_ATTR);
     partNodes.clear();
@@ -3299,14 +3417,16 @@
     return true;
   };
 
-  const scheduler = { timeout: null, root: false, scope: false, parts: false };
+  const scheduler = { timeout: null, root: false, scope: false, parts: false, timelineLimit: 0 };
   const flushScheduledEnsure = () => {
     if (scheduler.timeout) clearTimeout(scheduler.timeout);
     scheduler.timeout = null;
     // Streaming can request a full transcript scan on every move. Keep
     // geometry and root preferences live, then process the latest DOM once.
-    const remaining = scheduler.parts && titlebarGlass ? titlebarGlass.sidebarQuietAt - now() : 0;
-    if (remaining > 0 && titlebarGlass.sidebar?.isConnected && titlebarGlass.headers.some(node => node.isConnected)) {
+    const sidebarWait = scheduler.parts && titlebarGlass ? titlebarGlass.sidebarQuietAt - now() : 0;
+    const remaining = Math.max(Math.min(scheduler.timelineLimit, timelineQuietAt) - now(),
+      sidebarWait > 0 && titlebarGlass.sidebar?.isConnected && titlebarGlass.headers.some(node => node.isConnected) ? sidebarWait : 0);
+    if (remaining > 0) {
       scheduler.timeout = setTimeout(flushScheduledEnsure, Math.ceil(remaining));
       if (scheduler.root) {
         scheduler.root = false;
@@ -3318,9 +3438,14 @@
     scheduler.root = false;
     scheduler.scope = false;
     scheduler.parts = false;
+    scheduler.timelineLimit = 0;
     ensure(pending);
   };
-  const scheduleEnsure = ({ root = false, scope = false, parts = false } = {}, delay = 64) => {
+  const scheduleEnsure = ({ root = false, scope = false, parts = false, timelineOnly = false } = {}, delay = 64) => {
+    if (scope || parts) {
+      if (!timelineOnly) scheduler.timelineLimit = 0;
+      else if (!scheduler.parts && !scheduler.scope) scheduler.timelineLimit = now() + 1600;
+    }
     scheduler.root ||= root;
     scheduler.scope ||= scope;
     scheduler.parts ||= parts;
@@ -3331,6 +3456,7 @@
   // message. Re-scanning every shell, route and :has() selector for each token
   // competes with the wallpaper decoder and the app's own rendering.
   const messageMutationSelector = [
+    sentMessage, activity, answerText,
     ...SELECTOR_CONTRACT.selectors.map(({ selector }) => selector),
     ...CSS_PREDICATES.flatMap(({ branches }) => branches.map(({ selector }) => selector))
       .filter((selector) => selector !== "*"),
@@ -3392,16 +3518,15 @@
     // SPA route changes are observable as DOM mutations even when Chromium's
     // Navigation API emits no event. Keep verification scope and public parts
     // derived from the same post-mutation tree.
-    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|^writing-block-editor$|^MarkdownRoot-/;
+    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/(?:project-selector|activity-header|user-message)|bg-user-message|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
       reflections.prune();
-      const changed = records.some((record) => {
+      const changed = records.filter((record) => {
         if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
             reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
         if (record.type !== "attributes") return !inlineContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
-        if (record.attributeName === "data-open" && !record.target.matches?.(
-          "[data-turn-transcript] > *,[data-turn-activity-window],[data-history-section]")) return false;
+        if (record.attributeName === "data-open" && !record.target.closest?.(transcript)) return false;
         const current = record.target.getAttribute(record.attributeName);
         if (record.oldValue === current) return false;
         if (record.attributeName !== "class") return true;
@@ -3409,7 +3534,7 @@
           .filter((token) => predicateClass.test(token)).sort().join(" ");
         return structuralClasses(record.oldValue) !== structuralClasses(current);
       });
-      if (changed) scheduleEnsure({ scope: true, parts: true }, 80);
+      if (changed.length) scheduleEnsure({ scope: true, parts: true, timelineOnly: updateReadingRows(changed) }, 80);
     });
   }
 
@@ -3606,12 +3731,16 @@
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
         "data-viewer-placement", "data-page-document-canvas", "data-writing-block-table-controls-container",
         "data-markdown-copy-content", "data-open",
+        "data-turn-transcript", "data-turn-activity-window", "data-history-section", "data-live-response-surface",
+        "data-transcript-key", "data-local-conversation-user-anchor", "data-user-message-bubble",
+        "data-conversation-bubble", "data-message-author-role", "data-markdown-text-style",
       ],
     });
   };
   observeAttributes(document.documentElement);
   const observeBody = () => {
     observeAttributes(document.body);
+    if (partObserver) refreshReadings();
     observePartTree(document.body);
   };
   if (document.body) observeBody();

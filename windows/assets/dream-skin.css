@@ -2795,7 +2795,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
    collapsed into one uniform block. The tint is a content layer, not a panel
    layer: keep it at a fixed value that survives any slider alpha, and give it
    a hairline edge so it still reads when the wallpaper is bright. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class*="bg-user-message"] {
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] :is([data-user-message-bubble], [class*="bg-user-message"]) {
   background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 90%, var(--ds-wallpaper-accent)) !important;
   --color-text-user-message: var(--ds-wallpaper-ink);
   color: var(--ds-wallpaper-ink) !important;
@@ -3162,7 +3162,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   :where(html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"]
     [class*="ComposerLayoutBody"],
     html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
-    [class*="bg-user-message"]) { position: relative; }
+    :is([data-user-message-bubble], [class*="bg-user-message"])) { position: relative; }
 
   html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
     --ds-glass-hue: var(--ds-wallpaper-accent, #789ae4);
@@ -3190,10 +3190,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     }
 
     & [class*="ComposerLayoutBody"],
-    &[data-dream-studio-areas~="user"] [class*="bg-user-message"],
+    &[data-dream-studio-areas~="user"] :is([data-user-message-bubble], [class*="bg-user-message"]),
     &[data-dream-studio-areas~="user"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble,
     &[data-dream-studio-areas~="assistant"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)),
-    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)) {
+    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])):not(:where([data-dream-reading], [data-dream-reading] *)) {
       --ds-reflective: yes;
       --ds-material-base: reflection;
       --ds-lustre: var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5)));
@@ -3222,7 +3222,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     }
 
     & [class*="ComposerLayoutBody"]::after,
-    &[data-dream-studio-areas~="user"] [class*="bg-user-message"]::after {
+    &[data-dream-studio-areas~="user"] :is([data-user-message-bubble], [class*="bg-user-message"])::after {
       --ds-lustre: inherit;
       content: "";
       position: absolute;
@@ -3242,7 +3242,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       mask-composite: exclude;
     }
 
-    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] *, [data-local-conversation-final-assistant])) {
+    & :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])):not(:where([data-turn-transcript] *, [data-local-conversation-final-assistant])) {
       --ds-bevel: inset 0 1px rgb(255 255 255 / calc(.42 * var(--ds-lustre))),
         inset 0 0 0 1px rgb(255 255 255 / calc(.14 * var(--ds-lustre))),
         0 5px 16px -8px rgb(6 18 42 / calc(.28 * var(--ds-lustre)));
@@ -3440,7 +3440,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
     0 6px 22px rgb(0 0 0 / .17)) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
-  :is([class*="bg-user-message"], .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
+  :is(:is([data-user-message-bubble], [class*="bg-user-message"]), .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
   --ds-material-target: user;
   --ds-user-bubble: color-mix(in srgb, var(--ds-wallpaper-paper) 90%, var(--ds-wallpaper-accent));
   background-color: rgb(from var(--ds-user-bubble) r g b / var(--ds-area-opacity)) !important;
@@ -3449,11 +3449,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 }
 /* A streaming answer can live in an activity window for the whole turn.
    Tint its single outer surface and the final reply with the same controls. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"] [data-turn-transcript]
-  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"],
-      [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])):not(:where([data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) *, [data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"] [data-dream-reading],
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
-  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)),
+  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])):not(:where([data-dream-reading], [data-dream-reading] *)),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="assistant"]
   .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)) {
   --ds-material-target: assistant;
@@ -3463,9 +3461,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
   :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
-      [data-message-author-role="assistant"], [class*="bg-user-message"], .message-bubble, [data-dot-request-card], aside.app-shell-left-panel,
-      [data-app-shell-titlebar], [data-slate-sidebar-content], [data-app-shell-floating-left-panel], [data-turn-activity-window], [data-history-section],
-      [data-live-response-surface], [class~="group/activity-header"], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])),
+      [data-message-author-role="assistant"], :is([data-user-message-bubble], [class*="bg-user-message"]), .message-bubble, [data-dot-request-card], aside.app-shell-left-panel,
+      [data-app-shell-titlebar], [data-slate-sidebar-content], [data-app-shell-floating-left-panel], [data-dream-reading]),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::before,
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::after {
   --ds-area-filter: none !important;
@@ -3481,10 +3478,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewpo
     --ds-glass-highlight: transparent !important;
     --ds-glass-filter: none !important;
 
-    & :is([class*="ComposerLayoutBody"], [class*="bg-user-message"], [data-local-conversation-final-assistant],
+    & :is([class*="ComposerLayoutBody"], :is([data-user-message-bubble], [class*="bg-user-message"]), [data-local-conversation-final-assistant],
         [data-message-author-role="assistant"], .message-bubble, [data-dot-request-card],
-        [data-turn-activity-window], [data-history-section], [data-live-response-surface], [class~="group/activity-header"],
-        [data-turn-transcript] > [data-open="true"], aside.app-shell-left-panel, [data-slate-sidebar-content],
+        [data-dream-reading], aside.app-shell-left-panel, [data-slate-sidebar-content],
         [data-app-shell-floating-left-panel], [data-app-shell-titlebar], [data-dream-titlebar-pane]),
     & [data-dream-titlebar-layer]::before, & [data-dream-titlebar-layer]::after {
       --ds-area-opacity: 1 !important;
@@ -3545,7 +3541,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant])):not(:where([data-turn-transcript] :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *)) {
+  :is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]):not(:has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])):not(:where([data-dream-reading], [data-dream-reading] *)) {
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
   border-radius: .75rem;
   box-shadow: var(--ds-bevel, 0 0 0 .375rem rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)));
@@ -3557,13 +3553,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   }
 }
 
-/* Completed commentary can occupy an open region between commands. Only
-   match rows containing assistant Markdown, leaving sent bubbles clear.
-   A native activity window backs its whole run. Standalone history and
-   live rows still get local glass, without paint spilling above or below. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  :is([data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), [data-live-response-surface], [class~="group/activity-header"],
-      [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])):not(:where([data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) *, [data-turn-activity-window][data-open="true"] *, [data-history-section]:not([data-open="false"]) *, [data-live-response-surface] *)) {
+/* The renderer marks disjoint reading surfaces, including individual
+   answers when an open activity window also contains user messages. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-reading] {
   --ds-process-paper: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
   --ds-reflective: reading;
   --ds-lustre: calc(.62 * var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5))));
@@ -3580,16 +3572,16 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur)))));
 }
 
-/* Touching top-level activity/history regions use a flush inside edge. */
+/* A sent message or a separator breaks both adjoining reading edges. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"]:has(+ :is([data-turn-activity-window], [data-history-section])[data-open="true"], + [data-open="true"] > [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]) {
+  [data-dream-reading="open"]:has(+ [data-dream-reading="open"]) {
   --ds-joined-reading: yes;
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
-  > :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] + :is([data-turn-activity-window], [data-history-section], :has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"]))[data-open="true"] {
+  [data-dream-reading="open"] + [data-dream-reading="open"] {
   --ds-joined-reading: yes;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
@@ -3755,9 +3747,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   background: var(--ds-code-paper) !important;
   color: var(--ds-wallpaper-ink) !important;
 
-  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant],
-             [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
-             [data-live-response-surface], [data-turn-transcript] > [data-open="true"]) *) {
+  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant], [data-dream-reading]) *) {
     background: color-mix(in srgb, var(--ds-code-paper) 56%, transparent) !important;
   }
   &:where([data-dream-wallpaper-palette="dark"] *) { color-scheme: dark !important; }
@@ -3832,9 +3822,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-wallpa
   border-radius: .75rem;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity)) !important;
 
-  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant],
-             [data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]),
-             [data-live-response-surface], [data-turn-transcript] > [data-open="true"]:has(> [data-transcript-key^="message-"] [data-markdown-text-style="assistant-message"])) *) {
+  &:where(:is([data-message-author-role="assistant"], [data-local-conversation-final-assistant], [data-dream-reading]) *) {
     background-color: color-mix(in srgb, var(--ds-auto-raised) 16%, transparent) !important;
   }
 
