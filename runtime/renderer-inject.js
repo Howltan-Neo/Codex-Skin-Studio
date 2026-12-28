@@ -954,12 +954,17 @@
 
   const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
   const timeline = "[data-app-action-timeline-scroll], .thread-scroll-container";
+  // Keep only the two outer edges of each contiguous group. The glass and
+  // its moving reflection must both stop at a user message or separator.
+  const readingRuns = new WeakMap();
   let timelineQuietAt = 0;
   // One light across the whole outline, including both arcs at a corner. Move
   // a small texture under stationary masks. Never repaint the wallpaper, write
   // coordinates on the root or measure the transcript for every mouse event.
   const reflections = (() => {
-    const composer = '[class*="ComposerLayoutBody"]';
+    const composer = '[class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary, ' +
+      '[data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full';
+    const reply = '[data-dream-reading], [data-local-conversation-final-assistant], [data-message-author-role="assistant"]';
     const selector = [composer, '[data-user-message-bubble]', '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
       '[data-message-author-role="assistant"]', '[data-dream-reading]',
       '.message-bubble', '[data-dot-request-card]'].join(",");
@@ -971,7 +976,7 @@
     // Adding even a hidden child inside a native composer can force style
     // resolution over the entire conversation. Anchor outside that tree.
     // The Studio popover has its own shadow root and top-layer stacking.
-    let clipping, resizing, anchored, dirty;
+    let clipping, resizing, anchored, dirty, reading, banded, bandTop, bandHeight, scrollFrame, resume;
     const mounted = () => surface?.isConnected && light.parentNode === (workspace ? surface : document.body);
     const invalidate = () => {
       if (!surface || removal) return;
@@ -983,7 +988,7 @@
       const level = css.getPropertyValue("--ds-lustre");
       if (!level || !css.getPropertyValue("--ds-reflective")) return false;
       const zoom = scale / (document.body.currentCSSZoom || 1);
-      if (anchored) {
+      if (anchored && !banded) {
         const box = light.getBoundingClientRect();
         // An intervening anchor scope or an animated native transform may
         // isolate the target. Do not replace the application's own anchor.
@@ -993,7 +998,7 @@
           anchored = false;
         }
       }
-      if (!anchored) {
+      if (!anchored || banded) {
         light.style.left = r.left / scale + "px";
         light.style.top = r.top / scale + "px";
         light.style.width = r.width / scale + "px";
@@ -1005,6 +1010,31 @@
       light.toggleAttribute("data-joined", css.getPropertyValue("--ds-joined-reading").trim() === "yes");
       dirty = false;
       return true;
+    }
+    // A long answer can be thousands of pixels tall. Keep the same beam
+    // and mask over a short strip. Its artificial ends are always beyond
+    // the 200 px light falloff, even as the response grows under the mouse.
+    function readingBox(rect, scale) {
+      const run = readingRuns.get(surface);
+      const top = run ? run.first.getBoundingClientRect().top : rect.top;
+      const bottom = run ? run.last.getBoundingClientRect().bottom : rect.bottom;
+      const height = (bottom - top) / scale;
+      const slice = Math.min(height, 544);
+      const start = Math.max(0, Math.min(height - slice, Math.floor(((targetY - top) / scale - 224) / 96) * 96));
+      const y = top + start * scale;
+      if (y !== bandTop || slice !== bandHeight) {
+        previous = 0;
+        dirty = true;
+        bandTop = y;
+        bandHeight = slice;
+      }
+      if (dirty || !anchored) {
+        const view = scrollFrame?.getBoundingClientRect();
+        const cut = view && [view.top - y, rect.right - view.right, y + slice * scale - view.bottom, view.left - rect.left];
+        light.style.clipPath = cut?.some(d => d > .5)
+          ? "inset(" + cut.map(d => Math.max(0, d / scale) + "px").join(" ") + ")" : "";
+      }
+      return { left: rect.left, top: y, width: rect.width, height: slice * scale };
     }
     function makeSlot() {
       const slot = document.createElement("span");
@@ -1039,6 +1069,7 @@
         clipping = new IntersectionObserver((entries, observer) => {
           const { target, boundingClientRect: box, intersectionRect: view, isIntersecting } = entries.at(-1);
           if (observer !== clipping || target !== surface || workspace) return;
+          if (banded) return;
           if (!isIntersecting) return hide();
           const scale = target.currentCSSZoom || 1;
           const cut = [view.top - box.top, box.right - view.right, box.bottom - view.bottom, view.left - box.left];
@@ -1050,9 +1081,12 @@
       if (typeof ResizeObserver === "function") {
         resizing = new ResizeObserver(invalidate);
         resizing.observe(surface);
+        if (reading && scrollFrame) resizing.observe(scrollFrame);
+        if (reading && readingRuns.has(surface)) resizing.observe(surface.parentElement);
       }
     }
     const hide = () => {
+      cancelResume();
       if (frame) window.cancelAnimationFrame(frame);
       frame = previous = 0;
       if (surface) {
@@ -1067,7 +1101,8 @@
         resizing?.disconnect();
         clipping = resizing = null;
         if (anchored) surface.removeAttribute("data-dream-reflection-anchor");
-        anchored = dirty = false;
+        anchored = dirty = reading = banded = false;
+        scrollFrame = bandTop = bandHeight = null;
         workspace = surface = null;
       }
       lastTarget = null;
@@ -1080,6 +1115,7 @@
       light.removeAttribute("style");
       light.removeAttribute("data-anchored");
       light.removeAttribute("data-joined");
+      light.removeAttribute("data-reading");
       light.removeAttribute("data-dream-reflection");
       point.removeAttribute("style");
       point.removeAttribute("data-smooth");
@@ -1099,9 +1135,18 @@
     function paint(time) {
       frame = 0;
       if (!mounted() || document.hidden) return hide();
-      const r = surface.getBoundingClientRect();
+      let r = surface.getBoundingClientRect();
       const scale = surface.currentCSSZoom || 1;
-      if (!r.width || !r.height || r.height > 680 * scale) return hide();
+      if (!r.width || !r.height || (!reading && r.height > 680 * scale)) return hide();
+      if (reading) {
+        // Keep native anchoring for short standalone replies. After growing
+        // into a strip, keep it until exit to avoid toggling at line breaks.
+        if (!banded && (r.height > 544 * scale || readingRuns.has(surface))) {
+          banded = dirty = true;
+          light.style.bottom = light.style.right = "auto";
+        }
+        if (banded) r = readingBox(r, scale);
+      }
       if (!workspace && (dirty || !anchored) && !position(r, scale)) return hide();
       // Keep the highlight continuous across rounded corners, even when
       // hit-testing briefly returns the transparent area outside the curve.
@@ -1139,25 +1184,64 @@
         light.part.add("illuminated");
       }
     }
-    // While the list glides under the pointer Chromium can report a new
-    // target on every frame. Do not anchor, measure and tear down a light
-    // for each passing row. No timer or animation is needed to resume.
+    // Streaming can scroll a reply without another mouse event. Recheck
+    // only a previously lit reply once scrolling stops, never every row
+    // that passes the cursor. Don't retain any detached message elements.
+    function cancelResume() {
+      if (!resume) return;
+      clearTimeout(resume);
+      resume = 0;
+      document.removeEventListener("pointerleave", cancelResume);
+      document.removeEventListener("pointerdown", cancelResume, true);
+      document.removeEventListener("keydown", cancelResume, true);
+      window.removeEventListener("blur", cancelResume);
+    }
+    function resumeReading() {
+      const wait = timelineQuietAt - now();
+      if (wait > 0) {
+        resume = setTimeout(resumeReading, Math.ceil(wait));
+        return;
+      }
+      cancelResume();
+      if (!active || surface || document.hidden) return;
+      const target = document.elementFromPoint(targetX, targetY);
+      if (target?.closest(reply) && target.matches(":hover")) {
+        move({ target, clientX: targetX, clientY: targetY });
+      }
+    }
     function scrolled(event) {
       const target = event.target;
-      if (target?.matches?.(timeline)) timelineQuietAt = now() + 120;
-      if (surface && (target === window || target === document || target?.contains?.(surface))) hide();
+      const list = target?.matches?.(timeline);
+      if (list) timelineQuietAt = now() + 120;
+      if (!surface || !(target === window || target === document || target?.contains?.(surface))) return;
+      const recheck = list && reading && light.hasAttribute("data-lit");
+      hide();
+      if (recheck) {
+        resume = setTimeout(resumeReading, 125);
+        document.addEventListener("pointerleave", cancelResume);
+        document.addEventListener("pointerdown", cancelResume, true);
+        document.addEventListener("keydown", cancelResume, true);
+        window.addEventListener("blur", cancelResume);
+      }
     }
     function move(event) {
       if (event.pointerType === "touch" || event.buttons || document.hidden ||
           document.documentElement.hasAttribute("data-dream-viewport-changing")) {
-        if (surface) hide();
+        if (surface || resume) hide();
         return;
       }
       // The workbench lives in a shadow tree. Reuse the same light there,
       // without walking composed paths for ordinary conversation events.
       const dock = event.target.hasAttribute?.("data-codex-skin-studio");
       const target = dock ? event.composedPath()[0] : event.target;
-      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) return;
+      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) {
+        if (resume) {
+          targetX = event.clientX;
+          targetY = event.clientY;
+        }
+        return;
+      }
+      if (resume) cancelResume();
       if (target !== lastTarget) {
         enter(target, dock);
         lastTarget = target;
@@ -1182,19 +1266,26 @@
       // surface. Only a rule that paints the outer glass can own the light.
       let css;
       while (next) {
-        if (next === surface && mounted()) return;
+        if (surface && (next === surface || (reading && readingRuns.has(next) &&
+            readingRuns.get(next) === readingRuns.get(surface))) && mounted()) return;
         css = window.getComputedStyle(next);
         if (css.getPropertyValue("--ds-reflective")) break;
         next = dock ? null : next.parentElement?.closest(selector);
       }
       hide();
       if (!next || next.isContentEditable ||
-          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0 ||
-          next.offsetHeight > 680) return;
+          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0) return;
+      const isReply = !dock && next.matches(reply);
+      if (!isReply && next.offsetHeight > 680) return;
       light = dock ? (dockSlot ??= makeSlot()) : pageSlotForBody();
       point = light.firstElementChild;
       light.setAttribute("data-dream-reflection", "");
       surface = next;
+      reading = isReply;
+      if (reading) {
+        light.setAttribute("data-reading", "");
+        scrollFrame = surface.closest(timeline);
+      }
       halo = next.matches(composer) ? 12 : 1;
       if (dock) {
         surface.appendChild(light);
@@ -2536,22 +2627,27 @@
     return plateIds.get(node);
   };
   const clearPlate = (node) => {
+    readingRuns.delete(node);
     node.removeAttribute?.("data-dream-plate");
     node.removeAttribute?.("data-dream-plate-from");
   };
   const joinRows = (parent) => {
     if (!parent?.isConnected) return;
-    let first, joined = false;
+    let run, joined = false;
     const open = (row) => row?.getAttribute("data-dream-reading") === "open";
     for (const row of parent.children) {
       const more = open(row) && open(row.nextElementSibling);
-      if (first || more) {
+      if (run || more) {
         joined = true;
-        setAttribute(row, "data-dream-plate", first && more ? "" : plateId(row));
-        if (!more) setAttribute(row, "data-dream-plate-from", plateId(first));
-        else row.removeAttribute("data-dream-plate-from");
+        run ??= { first: row };
+        readingRuns.set(row, run);
+        setAttribute(row, "data-dream-plate", row !== run.first && more ? "" : plateId(row));
+        if (!more) {
+          run.last = row;
+          setAttribute(row, "data-dream-plate-from", plateId(run.first));
+          run = null;
+        } else row.removeAttribute("data-dream-plate-from");
       } else if (row.hasAttribute("data-dream-plate")) clearPlate(row);
-      first = more ? first || row : null;
     }
     parent.toggleAttribute("data-dream-plates", joined);
   };

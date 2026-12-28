@@ -2079,7 +2079,10 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-[class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
+  :is([data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+    [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  [class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
   --ds-material-base: editor;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-scrub-opacity, var(--ds-wallpaper-editor-opacity))) !important;
   box-shadow: var(--ds-bevel, inset 0 1px 1px var(--ds-scrub-shine, var(--ds-glass-highlight)),
@@ -2148,16 +2151,6 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class~="bg-surfa
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class~="bg-surface-elevated-secondary"]::before {
   background-color: transparent !important;
 }
-
-/* The running status floats above scrolling text. Only its native pill
-   needs to occlude the text; keep the rest of the composer rail clear. */
-html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  :is(#root, [data-above-composer-portal]) [data-in-progress-fixed-content] .bg-surface-elevated-secondary {
-  background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 95%, var(--ds-wallpaper-accent, var(--ds-wallpaper-ink))) !important;
-  border-color: color-mix(in srgb, var(--ds-wallpaper-ink) 16%, transparent) !important;
-  color: var(--ds-wallpaper-ink);
-}
-
 
 /* begin full UI */
 /* Codex 26.930 footer paint layers. Keep the native footer/composer geometry
@@ -2774,6 +2767,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     [data-placement][data-anchor-positioning]:is([class*="--native-hover-card-width"], [style*="--chat-preview-"]),
     [data-codex-approval-surface]:not([data-codex-approval-surface] *),
     [data-codex-composer-request-navigation],
+    [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
     [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full,
     [data-composer-overlay-floating-ui="true"] :is([class*="--radius-suggestion-menu"], :has(> [data-mention-list-scroll-area])),
     [data-slot="popover-content"]:not([role])
@@ -2781,17 +2775,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   background-color: transparent !important;
 }
 
-/* The running-turn badge sits above the editor, outside its glass. Keep
-   a stable local surface under the counter when the wallpaper moves.
-   Do not add a second live backdrop or interrupt the native activity glyph. */
+/* Both generations of the native counter share the editor material below.
+   Keep the rail clear and retain the pill's native size, glyph and clipping. */
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
-  [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full {
-  background-color: rgb(from var(--ds-wallpaper-paper) r g b / .94) !important;
+  :is([data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+    [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full) {
+  position: relative;
   color: var(--ds-wallpaper-ink) !important;
-  border-color: var(--ds-wallpaper-separator) !important;
-  box-shadow: inset 0 1px 0 var(--ds-glass-highlight, transparent), 0 2px 6px rgb(0 0 0 / .09) !important;
-  backdrop-filter: none !important;
-  isolation: isolate;
+  border-color: transparent !important;
   font-variant-numeric: tabular-nums;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
@@ -3198,7 +3189,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       background-repeat: no-repeat !important;
     }
 
-    & [class*="ComposerLayoutBody"],
+    & :is([class*="ComposerLayoutBody"],
+      [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+      [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full),
     &[data-dream-studio-areas~="user"] :is([data-user-message-bubble], [class*="bg-user-message"]),
     &[data-dream-studio-areas~="user"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble,
     &[data-dream-studio-areas~="assistant"] .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id]:not(.self) :is(.message-bubble, [data-dot-request-card]:not(.message-bubble *)),
@@ -3213,7 +3206,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     }
 
     /* No extra backdrop pass. The softer bevel remains inside the plate. */
-    & [class*="ComposerLayoutBody"] {
+    & :is([class*="ComposerLayoutBody"],
+      [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+      [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full) {
       --ds-bevel:
         inset 0 1px 1px rgb(255 255 255 / calc(.36 * var(--ds-lustre))),
         inset 0 5px 9px -5px rgb(243 250 255 / calc(.45 * var(--ds-lustre))),
@@ -3230,7 +3225,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
         linear-gradient(0deg, rgb(218 235 255 / calc(.13 * var(--ds-lustre))), transparent 15%) !important;
     }
 
-    & [class*="ComposerLayoutBody"]::after,
+    & :is([class*="ComposerLayoutBody"],
+      [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+      [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full)::after,
     &[data-dream-studio-areas~="user"] :is([data-user-message-bubble], [class*="bg-user-message"])::after {
       --ds-lustre: inherit;
       content: "";
@@ -3318,8 +3315,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       position-visibility: anchors-visible;
     }
     & [data-dream-reflection][data-joined] {
-      mask: linear-gradient(to right, black, #0008 1px, transparent) left / 4px 100% no-repeat,
-        linear-gradient(to left, black, #0008 1px, transparent) right / 4px 100% no-repeat;
+      mask: linear-gradient(to right, black, #000a 1px, #0002 3px, transparent) left / 8px 100% no-repeat,
+        linear-gradient(to left, black, #000a 1px, #0002 3px, transparent) right / 8px 100% no-repeat;
     }
     /* Animating the anchor forces a geometry pass on each frame. Keep the
        contour still and fade just the beam. Set its resting opacity before
@@ -3351,6 +3348,12 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
     }
     & [data-dream-reflection] > span[data-smooth],
     & [data-codex-skin-studio]::part(glass-beam gliding) { --ds-beam-travel: var(--ds-glide, 19ms); }
+    /* Wider throw on the two quiet reading edges. Keep the bright centre
+       inside the mask and the vertical falloff independent of reply length. */
+    & [data-dream-reflection][data-reading] > span {
+      width: clamp(360px, 116%, 960px);
+      height: 398px;
+    }
     &[data-dream-shell="light"] [data-dream-reflection] > span,
     &[data-dream-shell="light"] [data-codex-skin-studio]::part(glass-beam) {
       background: radial-gradient(41.5% 41.5%, white,
@@ -3441,6 +3444,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="composer"]
+  :is([data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+    [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full),
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="composer"]
   [class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"][class*="ComposerLayoutBody"] {
   --ds-material-target: composer;
   background-color: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-area-opacity)) !important;
@@ -3469,7 +3475,8 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
   box-shadow: var(--ds-bevel, inset 0 1px 1px var(--ds-area-shine)) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas]
-  :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-local-conversation-final-assistant],
+  :is([data-dream-titlebar-pane], [class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+      [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full, [data-local-conversation-final-assistant],
       [data-message-author-role="assistant"], :is([data-user-message-bubble], [class*="bg-user-message"]), .message-bubble, [data-dot-request-card], aside.app-shell-left-panel,
       [data-app-shell-titlebar], [data-slate-sidebar-content], [data-app-shell-floating-left-panel], [data-dream-reading]),
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewport-changing][data-dream-studio-areas] [data-dream-titlebar-layer]::before,
@@ -3487,7 +3494,9 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-viewpo
     --ds-glass-highlight: transparent !important;
     --ds-glass-filter: none !important;
 
-    & :is([class*="ComposerLayoutBody"], :is([data-user-message-bubble], [class*="bg-user-message"]), [data-local-conversation-final-assistant],
+    & :is([class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary,
+        [data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full,
+        :is([data-user-message-bubble], [class*="bg-user-message"]), [data-local-conversation-final-assistant],
         [data-message-author-role="assistant"], .message-bubble, [data-dot-request-card],
         [data-dream-reading], aside.app-shell-left-panel, [data-slate-sidebar-content],
         [data-app-shell-floating-left-panel], [data-app-shell-titlebar], [data-dream-titlebar-pane]),
@@ -3567,7 +3576,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-reading] {
   --ds-process-paper: rgb(from var(--ds-wallpaper-paper) r g b / var(--ds-wallpaper-reading-opacity));
   --ds-reflective: reading;
-  --ds-lustre: calc(.62 * var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5))));
+  --ds-lustre: calc(.8 * var(--ds-light-level, var(--ds-live-light, calc(var(--ds-glass-gloss) * 5))));
   --color-text: var(--ds-wallpaper-ink);
   --color-text-secondary: var(--ds-auto-muted, var(--ds-wallpaper-ink));
   --color-text-tertiary: var(--ds-auto-muted, var(--ds-wallpaper-ink));
@@ -3579,6 +3588,23 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-readi
   padding-inline: var(--ds-transcript-gutter);
   --ds-material-base: reading;
   backdrop-filter: var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur)))));
+}
+
+/* Draw the stationary glints on the same backing as the blur. Pixel-sized
+   falloffs keep the two sides steady as lines arrive, with no texture or
+   extra filter on the rows between the top and bottom of a single reply. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
+    & [data-dream-plate-from]::before { --ds-lustre: inherit; }
+    & [data-dream-reading]:not([data-dream-plate]), & [data-dream-plate-from]::before {
+      background-image:
+        linear-gradient(90deg, rgb(255 255 255 / calc(.46 * var(--ds-lustre))), transparent 1.5px,
+          transparent calc(100% - 1.5px), rgb(235 245 255 / calc(.4 * var(--ds-lustre)))),
+        radial-gradient(ellipse 52% 14px at 14% -5px, rgb(255 255 255 / calc(.38 * var(--ds-lustre))), transparent),
+        radial-gradient(ellipse 62% 16px at 82% calc(100% + 6px),
+          color-mix(in srgb, var(--ds-glass-rim) calc(42% * var(--ds-lustre)), transparent), transparent);
+    }
+  }
 }
 
 /* A sent message or a separator breaks both adjoining reading edges. */

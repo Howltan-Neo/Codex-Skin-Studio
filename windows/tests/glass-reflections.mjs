@@ -271,6 +271,8 @@ export async function checkGlassReflections({ command, evaluate, display, ordina
     await set({ regions: { composer: { blur: 16, gloss: 85, transparency: 74 } } });
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
+    await checkComposerStatus({ evaluate, move, set, settle });
+    await checkStreamingLight({ command, evaluate, move, set, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
     await checkContinuousBackdrop({ command, evaluate, set });
     await checkMixedTranscript({ command, evaluate, move, set, settle });
@@ -336,6 +338,101 @@ async function checkPortalGeometry({ evaluate, move, settle }) {
   await evaluate(`${host}.style.height = '140px'; ${host}.style.left = '24px'`);
 }
 
+async function checkComposerStatus({ evaluate, move, set, settle }) {
+  const host = 'document.getElementById("glass-probe")';
+  await evaluate(`(() => {
+    const panel = ${host};
+    panel.innerHTML = '<div data-above-composer-portal><div data-in-progress-fixed-content>' +
+      '<div style="overflow:hidden;border-radius:20px;width:190px"><div class="bg-surface-elevated-secondary" ' +
+      'style="height:38px;border-radius:20px;border:1px solid"><span>Working</span></div></div></div></div>' +
+      '<div class="ComposerLayoutBody" style="height:62px"></div>';
+  })()`);
+  for (const options of [{}, {regions:{composer:{blur:7,gloss:42,transparency:48}}},
+    {regions:{composer:{enabled:false}}}, {enabled:false}]) {
+    await set(options);
+    const result = await evaluate(`(() => {
+      const panel = ${host}, badge = panel.querySelector('.bg-surface-elevated-secondary');
+      const material = node => {
+        const s = getComputedStyle(node), rim = getComputedStyle(node, '::after');
+        return [s.backgroundColor,s.backdropFilter,s.boxShadow,s.backgroundImage,
+          s.getPropertyValue('--ds-light-level'),rim.opacity,rim.backgroundImage];
+      };
+      const before = material(badge);
+      badge.firstChild.textContent = "Working 20:01";
+      return [before,material(badge),material(panel.lastElementChild),
+        getComputedStyle(panel.querySelector('[data-in-progress-fixed-content]')).backgroundColor];
+    })()`);
+    assert.deepEqual(result[0], result[1], "Ticking must not disturb the counter");
+    assert.deepEqual(result[0], result[2], "The floating timer and composer share all material controls");
+    assert.equal(result[3], "rgba(0, 0, 0, 0)");
+    await move(5, 5);
+    await move(74, 85);
+    await settle();
+    const lit = await evaluate(`!!${host}.querySelector('.bg-surface-elevated-secondary[data-dream-reflection-anchor]')`);
+    assert.equal(lit, options.enabled !== false && options.regions?.composer.enabled !== false);
+  }
+  await move(4, 4);
+  await set({});
+}
+
+async function checkStreamingLight({ command, evaluate, move, set, settle }) {
+  const host = 'document.getElementById("glass-probe")';
+  const original = await evaluate(`(() => {
+    const panel = ${host}, original = panel.style.cssText;
+    panel.style.cssText += ";height:248px;overflow:auto;padding:0 24px;zoom:1";
+    panel.setAttribute("data-app-action-timeline-scroll", "");
+    panel.innerHTML = '<div data-turn-transcript><div data-open="true" data-live-response-surface style="height:480px"></div></div>';
+    return original;
+  })()`);
+  const field = host + ".firstElementChild.firstElementChild";
+  await set({ regions: { assistant:{ enabled:true, gloss:92 } } });
+  await settle();
+  const clip = await evaluate(`({x:${field}.getBoundingClientRect().left,y:130,width:10,height:55,scale:1})`);
+  const actual = () => evaluate(`(() => {
+    const light = document.querySelector('body > [data-dream-reflection][data-reading][data-lit]');
+    if (!light) return null;
+    const r = light.getBoundingClientRect();
+    const { m42 } = new DOMMatrix(getComputedStyle(light.firstElementChild).transform);
+    return [r.height, Math.abs(r.top + m42 - 156), getComputedStyle(light).clipPath];
+  })()`);
+  const photo = async () => (await command("Page.captureScreenshot",{format:"png",clip})).data;
+  try {
+    await move(clip.x + 2, 156);
+    await settle();
+    for (const height of [480, 681, 2400, 12000]) {
+      await evaluate(`${field}.style.height = "${height}px"`);
+      await settle();
+      const light = await actual();
+      assert.ok(light && light[0] <= 544 && light[1] < 1 && light[2].includes("inset"), JSON.stringify({height,light}));
+    }
+    await evaluate(`${host}.scrollTop = 7234`);
+    await evaluate("new Promise(resolve => setTimeout(resolve, 270))");
+    const resumed = await actual();
+    assert.ok(resumed && resumed[0] <= 544 && resumed[1] < 1, "Resume on a tall reply under the stationary pointer");
+    const on = await photo();
+    await move(3, 3);
+    await evaluate("new Promise(resolve => setTimeout(resolve, 180))");
+    const off = await photo();
+    const peak = await evaluate(`(async () => {
+      const pixels = ${readPixels}, a = await pixels("${on}"), b = await pixels("${off}");
+      return a.reduce((max,v,i) => Math.max(max,Math.abs(v-b[i])),0);
+    })()`);
+    assert.ok(peak > 15, "Long reply edge visibly lights up: " + peak);
+    await move(clip.x + 2, 156);
+    await settle();
+    assert.ok(await actual(), "The middle of an already long reply accepts hover");
+    await set({regions:{assistant:{gloss:0}}});
+    await move(clip.x + 3, 156);
+    await settle();
+    assert.equal(await actual(), null);
+    console.log("Streaming reply, 480 to 12000 px, edge delta", peak);
+  } finally {
+    await move(3, 3);
+    await evaluate(`${host}.removeAttribute("data-app-action-timeline-scroll"); ${host}.style.cssText=${JSON.stringify(original)}`);
+    await set({});
+  }
+}
+
 async function checkActivityOwner({ evaluate, move, set, settle }) {
   const root = 'document.getElementById("glass-probe")';
   await evaluate(`(() => {
@@ -354,6 +451,20 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
   };
   await set({});
   assert.deepEqual(await owner(), [1, true, true], "Only the joined outer plate can light up");
+  const joinedContour = () => evaluate(`(() => {
+    const panel = ${root}.firstElementChild, edge = document.querySelector("body > [data-dream-reflection][data-lit]");
+    if (!edge) return false;
+    const r = edge.getBoundingClientRect();
+    return Math.abs(r.top - panel.firstElementChild.getBoundingClientRect().top) < 1 &&
+      Math.abs(r.bottom - panel.lastElementChild.getBoundingClientRect().bottom) < 1 &&
+      panel.firstElementChild.hasAttribute("data-dream-reflection-anchor");
+  })()`);
+  assert.ok(await joinedContour(), "The light extends across row boundaries");
+  await move(60, 159);
+  await settle();
+  assert.ok(await joinedContour(), "Crossing a tool row keeps the same illuminated edges");
+  await move(60, 108);
+  await settle();
   // Tool progress lives outside the final answer. Text and spinner changes
   // must leave the entire conversation alone, even during a stationary hover.
   const updates = await evaluate(`(async () => {

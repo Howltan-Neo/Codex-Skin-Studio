@@ -791,6 +791,7 @@ try {
       '<span class="bg-surface rounded-full"></span>';
     document.getElementById('root').appendChild(wrap);
     const badge = wrap.firstElementChild.firstElementChild;
+    const editor = document.getElementById("composer");
     const root = document.documentElement, theme = root.getAttribute("data-theme");
     const samples = [];
     try {
@@ -798,11 +799,13 @@ try {
         root.setAttribute("data-theme", mode);
         const sample = () => {
           const style = getComputedStyle(badge);
-          return [style.backgroundColor, style.color, style.backdropFilter, style.fontVariantNumeric];
+          return [style.backgroundColor, style.color, style.backdropFilter, style.fontVariantNumeric, style.boxShadow];
         };
         const before = sample();
         badge.lastElementChild.textContent = "30:37";
-        samples.push({ before, after:sample(), other:getComputedStyle(wrap.lastElementChild).backgroundColor });
+        const field = getComputedStyle(editor);
+        samples.push({ before, after:sample(), field:[field.backgroundColor, field.backdropFilter, field.boxShadow],
+          other:getComputedStyle(wrap.lastElementChild).backgroundColor });
       }
     } finally {
       wrap.remove();
@@ -812,8 +815,9 @@ try {
   })()`);
   for (const row of runningBadge) {
     assert.deepEqual(row.before, row.after, "Elapsed time changes must not repaint a different material");
-    assert.match(row.before[0], /[ /]0?\.94\)/, "Running status has a stable backing above the composer");
-    assert.deepEqual(row.before.slice(2), ["none", "tabular-nums"]);
+    assert.deepEqual([row.before[0], row.before[2], row.before[4]], row.field);
+    assert.match(row.before[2], /blur\(1px\)/);
+    assert.equal(row.before[3], "tabular-nums");
     assert.equal(row.other, "rgba(0, 0, 0, 0)", "Unrelated transparent surfaces are preserved");
   }
   const composerRadii = await evaluate(`(() => {
@@ -1620,12 +1624,11 @@ try {
     const plate = getComputedStyle(document.getElementById("process-next"), "::before");
     const clear = "rgba(0, 0, 0, 0)";
     const pill = style("process-pill");
-    const pixel = document.createElement("canvas").getContext("2d");
-    pixel.fillStyle = pill.backgroundColor;
-    pixel.fillRect(0, 0, 1, 1);
+    const editor = style("composer");
     return {
-      covered: [style("process-rail").backgroundColor, pixel.getImageData(0, 0, 1, 1).data[3],
-        pill.backdropFilter, pill.pointerEvents],
+      covered: [style("process-rail").backgroundColor, pill.backgroundColor !== clear &&
+        ["backgroundColor", "backdropFilter", "backgroundImage", "boxShadow"].every(key => pill[key] === editor[key]),
+        pill.pointerEvents],
       painted: ["process-live", "process-standalone", "process-reply"].every(id =>
         style(id).backgroundColor !== clear && style(id).boxShadow === "none") &&
         plate.backgroundColor !== clear && plate.boxShadow === "none" && plate.pointerEvents === "none" &&
@@ -1651,7 +1654,7 @@ try {
         Math.abs(bounds("process-reply-text").left - bounds("process-fixture").left) < 1,
       standaloneReply: style("assistant").boxShadow !== "none",
     };
-  })()`), { covered: ["rgba(0, 0, 0, 0)", 255, "none", "auto"], painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  })()`), { covered: ["rgba(0, 0, 0, 0)", true, "auto"], painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
   const conversation = await evaluate(`(() => {
     const state = ${active};
     const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
