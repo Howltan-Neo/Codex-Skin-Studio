@@ -14,7 +14,7 @@ import {
 
 import { openFixtureBrowser } from "./fixture-browser.mjs";
 import { checkVisualizationPaper } from "./visualization-paper.mjs";
-import { checkGlassReflections, checkWorkspaceReflection } from "./glass-reflections.mjs";
+import { checkGlassReflections, checkOrbitPalette, checkWorkspaceReflection } from "./glass-reflections.mjs";
 
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
@@ -2668,6 +2668,7 @@ try {
     [true, "none", "none"], [true, "none", "none"],
   ]);
   await evaluate("document.getElementById('floating-drawer').remove()");
+  await checkOrbitPalette(evaluate);
   await evaluate(`document.getElementById("page-pane").remove();
     document.getElementById("output-frame").remove();
     document.getElementById("structured-fixture").remove();

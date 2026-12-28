@@ -3413,12 +3413,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       width: var(--ds-orbit-length);
       height: 28px;
       translate: -50% -50%;
-      --ds-orbit-color: oklch(from var(--ds-glass-refraction) .75 clamp(.115, c, .17) h);
+      /* Use the resolved accent before the cool tint of the glass. Preserve
+         its hue and low chroma, including truly neutral palettes. */
+      --ds-orbit-color: oklch(from var(--ds-glass-hue) clamp(.69, l, .8) min(c, .16) h);
       background: radial-gradient(ellipse closest-side, var(--ds-orbit-color) 52%, transparent);
       animation: ds-orbit-breathe 5.8s ease-in-out infinite;
     }
     &[data-dream-shell="light"] body > [data-dream-orbit] > span {
-      --ds-orbit-color: oklch(from var(--ds-glass-refraction) .55 clamp(.11, c, .17) h);
+      --ds-orbit-color: oklch(from var(--ds-glass-hue) clamp(.45, l, .58) min(c, .16) h);
     }
     &[data-dream-viewport-changing] body > [data-dream-orbit] { opacity: 0; }
     & body > [data-dream-orbit][data-following] > span { animation-play-state: paused; }
