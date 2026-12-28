@@ -1028,7 +1028,8 @@
       return pageSlot;
     }
     function mountOutside(css) {
-      anchored = css.anchorName === "none" && window.CSS?.supports?.("position-anchor: --ds-reflection");
+      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate")) &&
+        window.CSS?.supports?.("position-anchor: --ds-reflection");
       if (anchored) {
         surface.setAttribute("data-dream-reflection-anchor", "");
         light.setAttribute("data-anchored", "");
@@ -2523,11 +2524,47 @@
   const openRow = '[data-open="true"]';
   const fragment = openRow + ", [data-transcript-key], " + answerText;
   const readingCandidates = activity + ", " + fragment + ", " + timelineReading;
-  const clearReading = (branch) => {
-    branch.removeAttribute?.("data-dream-reading");
-    for (const node of branch.querySelectorAll(timelineReading)) node.removeAttribute("data-dream-reading");
+  // An independent backdrop filter on every row mirrors the wallpaper at
+  // every boundary. Give each contiguous run one anchored backing, without
+  // wrapping or moving app-owned rows, watching sizes, or measuring on scroll.
+  const joinReadings = window.CSS?.supports?.("anchor-name: attr(data-dream-plate type(<custom-ident>))") &&
+    window.CSS.supports("top: anchor(--ds-first top)");
+  const plateIds = new WeakMap();
+  let plateSerial = 0;
+  const plateId = (node) => {
+    if (!plateIds.has(node)) plateIds.set(node, "--ds-reading-" + ++plateSerial);
+    return plateIds.get(node);
   };
-  const refreshReading = (branch) => {
+  const clearPlate = (node) => {
+    node.removeAttribute?.("data-dream-plate");
+    node.removeAttribute?.("data-dream-plate-from");
+  };
+  const joinRows = (parent) => {
+    if (!parent?.isConnected) return;
+    let first, joined = false;
+    const open = (row) => row?.getAttribute("data-dream-reading") === "open";
+    for (const row of parent.children) {
+      const more = open(row) && open(row.nextElementSibling);
+      if (first || more) {
+        joined = true;
+        setAttribute(row, "data-dream-plate", first && more ? "" : plateId(row));
+        if (!more) setAttribute(row, "data-dream-plate-from", plateId(first));
+        else row.removeAttribute("data-dream-plate-from");
+      } else if (row.hasAttribute("data-dream-plate")) clearPlate(row);
+      first = more ? first || row : null;
+    }
+    parent.toggleAttribute("data-dream-plates", joined);
+  };
+  const clearReading = (branch) => {
+    const clear = (node) => {
+      node.removeAttribute?.("data-dream-reading");
+      node.removeAttribute?.("data-dream-plates");
+      clearPlate(node);
+    };
+    clear(branch);
+    for (const node of branch.querySelectorAll(timelineReading + ", [data-dream-plates], [data-dream-plate]")) clear(node);
+  };
+  const refreshReading = (branch, parents) => {
     const split = new Set();
     const kind = (node) => {
       if (node.parentElement?.closest(timelineReading)) return;
@@ -2551,6 +2588,7 @@
       const previous = node.getAttribute("data-dream-reading");
       if (value && value !== previous) node.setAttribute("data-dream-reading", value);
       else if (!value && previous !== null) node.removeAttribute("data-dream-reading");
+      if (joinReadings && (value === "open" || previous === "open")) parents.add(node.parentElement);
     };
     // In document order an owner's marker is already current when its
     // descendants are tested. No detached message trees are retained.
@@ -2559,16 +2597,18 @@
   };
   const refreshReadings = () => {
     if (UI_MODE !== "wallpaper-only") return;
+    const parents = new Set();
     for (const host of queryAll(transcript)) {
-      if (host.querySelectorAll && !host.parentElement?.closest?.(transcript)) refreshReading(host);
+      if (host.querySelectorAll && !host.parentElement?.closest?.(transcript)) refreshReading(host, parents);
     }
+    for (const parent of parents) joinRows(parent);
   };
   // Reconcile just the changed row before paint. Replacing one row in a
   // large transcript must not scan its siblings. Never wait on navigation,
   // dialog mounts or a change outside the scrolling conversation.
   const updateReadingRows = (changes) => {
     if (UI_MODE !== "wallpaper-only") return false;
-    const dirty = new Set();
+    const dirty = new Set(), parents = new Set();
     const overlays = '[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], webview';
     let local = timelineQuietAt > now();
     for (const change of changes) {
@@ -2588,6 +2628,7 @@
         if (change.attributeName === "role") local = false;
         continue;
       }
+      if (joinReadings && (target === host || target.hasAttribute?.("data-dream-plates"))) parents.add(target);
       for (const node of change.removedNodes) {
         if (node.nodeType !== 1) continue;
         if (!node.isConnected) clearReading(node);
@@ -2602,7 +2643,8 @@
         if (local && (node.matches(overlays) || node.querySelector(overlays))) local = false;
       }
     }
-    for (const branch of dirty) if (branch.isConnected) refreshReading(branch);
+    for (const branch of dirty) if (branch.isConnected) refreshReading(branch, parents);
+    for (const parent of parents) joinRows(parent);
     return local;
   };
 

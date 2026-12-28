@@ -1526,6 +1526,15 @@ try {
     }),
     ["#pet-user [data-markdown-text-tone]", "#pet-user"], ["#pet-time", "#pet-time"]];
   const processFixture = `
+    <div data-above-composer-portal>
+      <div id="process-rail" data-in-progress-fixed-content data-occupies-composer-rail>
+        <div style="width:fit-content;max-width:100%;overflow:hidden;border-radius:20px">
+          <div class="flex w-max rounded-3xl border bg-surface-elevated-secondary text-default" id="process-pill">
+            <div id="process-time" class="whitespace-nowrap select-none">处理中 · 24 秒</div>
+          </div>
+        </div>
+      </div>
+    </div>
     <div id="process-fixture" data-turn-transcript>
       <div id="process-window" data-turn-activity-window data-open="true">
         <section id="process-history" data-history-section data-open="true">
@@ -1559,10 +1568,12 @@ try {
     </div>`;
   await evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(processFixture)})`);
   await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
-  const processChecks = [["#bridge-copy", "#process-bridge"], ["#process-comment", "#process-window"], ["#process-command", "#process-window"],
-    ["#process-history-note", "#process-window"], ["#process-status", "#process-live"],
-    ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]];
-  assert.match(await evaluate("getComputedStyle(document.getElementById('process-window')).backdropFilter"), /blur/);
+  const processChecks = ["#bridge-copy", "#process-comment", "#process-command", "#process-history-note"]
+    .map(id => [id, "#process-next", null, "::before"]);
+  processChecks.push(["#process-status", "#process-live"],
+    ["#process-time", "#process-pill"],
+    ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]);
+  assert.match(await evaluate("getComputedStyle(document.getElementById('process-next'), '::before').backdropFilter"), /blur/);
   assert.equal(await evaluate("getComputedStyle(document.querySelector('#process-live > div')).backdropFilter"), "none");
   assert.deepEqual(await evaluate(`(() => {
     const style = id => getComputedStyle(document.getElementById(id));
@@ -1570,9 +1581,22 @@ try {
     const activity = style("process-window");
     const tail = style("process-tail");
     const frame = bounds("process-window");
+    const plate = getComputedStyle(document.getElementById("process-next"), "::before");
+    const clear = "rgba(0, 0, 0, 0)";
+    const pill = style("process-pill");
+    const pixel = document.createElement("canvas").getContext("2d");
+    pixel.fillStyle = pill.backgroundColor;
+    pixel.fillRect(0, 0, 1, 1);
     return {
-      painted: ["process-window", "process-tail", "process-bridge", "process-next", "process-live", "process-standalone", "process-reply"].every(id =>
-        style(id).backgroundColor !== "rgba(0, 0, 0, 0)" && style(id).boxShadow === "none"),
+      covered: [style("process-rail").backgroundColor, pixel.getImageData(0, 0, 1, 1).data[3],
+        pill.backdropFilter, pill.pointerEvents],
+      painted: ["process-live", "process-standalone", "process-reply"].every(id =>
+        style(id).backgroundColor !== clear && style(id).boxShadow === "none") &&
+        plate.backgroundColor !== clear && plate.boxShadow === "none" && plate.pointerEvents === "none" &&
+        Math.abs(parseFloat(plate.height) - (bounds("process-next").bottom - frame.top)) < 1 &&
+        Math.abs(parseFloat(plate.width) - frame.width) < 1 &&
+        ["process-window", "process-tail", "process-bridge", "process-next"].every(id =>
+          style(id).backgroundColor === clear && style(id).boxShadow === "none" && style(id).backdropFilter === "none"),
       nested: ["process-history", "process-history-note", "sent-region", "bridge-copy"].every(id => style(id).backgroundColor === "rgba(0, 0, 0, 0)"),
       joined: activity.borderBottomLeftRadius === "0px" && tail.borderTopLeftRadius === "0px" &&
         activity.borderTopLeftRadius !== "0px" && tail.borderBottomLeftRadius === "0px" &&
@@ -1591,14 +1615,15 @@ try {
         Math.abs(bounds("process-reply-text").left - bounds("process-fixture").left) < 1,
       standaloneReply: style("assistant").boxShadow !== "none",
     };
-  })()`), { painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  })()`), { covered: ["rgba(0, 0, 0, 0)", 255, "none", "auto"], painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
   const conversation = await evaluate(`(() => {
     const state = ${active};
     const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
     const ids = ['process-window','process-tail','process-bridge','process-live','process-standalone','process-reply'];
     const layers = () => ids.map(id => {
       const node = document.getElementById(id);
-      const css = getComputedStyle(node);
+      const joined = node.hasAttribute("data-dream-plate");
+      const css = joined ? getComputedStyle(document.getElementById("process-next"), "::before") : getComputedStyle(node);
       return [css.backdropFilter, css.backgroundColor, node.offsetHeight];
     });
     const initial = layers();

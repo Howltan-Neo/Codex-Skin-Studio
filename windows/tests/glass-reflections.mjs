@@ -239,6 +239,7 @@ export async function checkGlassReflections({ command, evaluate }) {
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
+    await checkContinuousBackdrop({ command, evaluate, set });
     await checkMixedTranscript({ command, evaluate, move, set, settle });
     await checkBackdropSampling({ command, evaluate, set });
     console.log("Glass perimeter pixel checks", checks);
@@ -393,6 +394,54 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
   await move(2, 2);
 }
 
+// Compare actual joins to a single uninterrupted filter, including fractional
+// edges. Equal CSS colours and matching DOM rectangles do not prevent seams.
+async function checkContinuousBackdrop({ command, evaluate, set }) {
+  const host = 'document.getElementById("glass-probe")';
+  const build = (single) => evaluate(`(() => {
+    const panel = ${host};
+    panel.style.cssText += ";height:286px;padding:12px 22px;background:repeating-linear-gradient(18deg,#101733 0 23px,#fff 23px 36px,#2157ba 36px 48px,#e3effe 48px 71px)";
+    const row = (height, i) => '<div data-open="true" ' + (i % 2 ? 'data-history-section' : 'data-turn-activity-window') +
+      ' style="height:'+height+'px"></div>';
+    const group = heights => ${single} ? row(heights.reduce((a,b) => a+b),0) : heights.map(row).join("");
+    panel.innerHTML = '<div data-turn-transcript>' + group([37.25,31.5,33.75,30.5,32]) +
+      '<div data-local-conversation-user-anchor style="height:32px"><div data-user-message-bubble style="height:32px;margin-left:auto;width:42%"></div></div>' +
+      group([22.5,28.5]) + '</div>';
+  })()`);
+  const sample = async () => {
+    const clip = await evaluate(`(() => {
+      const r = ${host}.firstElementChild.getBoundingClientRect();
+      return { x:r.x+15, y:r.y+5, width:130, height:Math.floor(r.height)-10, scale:1 };
+    })()`);
+    return (await command("Page.captureScreenshot", { format:"png", clip })).data;
+  };
+  for (const [scheme, zoom] of [["light", 1.25], ["dark", 1]]) {
+    await evaluate(`document.documentElement.setAttribute("data-theme", "${scheme}"); ${host}.style.zoom = "${zoom}"`);
+    await set({ regions: { assistant: { enabled:true, blur:12, transparency:38, gloss:57 } } });
+    await build(false);
+    const geometry = await evaluate(`(() => {
+      const parent = ${host}.firstElementChild;
+      const spans = [...parent.querySelectorAll("[data-dream-plate-from]")];
+      return spans.map(end => {
+        const plate = getComputedStyle(end, "::before");
+        return [parseFloat(plate.top), parseFloat(plate.height), plate.backdropFilter, plate.pointerEvents];
+      });
+    })()`);
+    assert.deepEqual(geometry, [[0,165,"blur(12px) saturate(1.12)","none"],[197,51,"blur(12px) saturate(1.12)","none"]]);
+    const joined = await sample();
+    await build(true);
+    const reference = await sample();
+    const delta = await evaluate(`(async () => {
+      const pixels = ${readPixels};
+      const a = await pixels("${joined}"), b = await pixels("${reference}");
+      if (a.length !== b.length || !a.length) return -1;
+      return a.reduce((max, value, index) => Math.max(max, Math.abs(value-b[index])), 0);
+    })()`);
+    assert.ok(delta >= 0 && delta <= 1, "Continuous glass must match the unsplit reference, max channel delta " + delta);
+  }
+  await evaluate(`${host}.style.zoom = "1"`);
+}
+
 // A sent turn sometimes shares an activity/history wrapper with both the
 // previous and the next answer. The left side must show the same pixels as
 // the unpainted wallpaper, including after recycling a virtualized row.
@@ -479,7 +528,11 @@ async function checkMixedTranscript({ command, evaluate, move, set, settle }) {
     const panel = ${root}, state = window.__CODEX_DREAM_SKIN_STATE__;
     const turn = panel.firstElementChild, shell = turn.querySelector("#mixed");
     const sent = shell.firstElementChild;
-    const painted = node => getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)";
+    const painted = node => {
+      const shared = node.hasAttribute("data-dream-plate-from");
+      const s = getComputedStyle(node, shared ? "::before" : null);
+      return s.backgroundColor !== "rgba(0, 0, 0, 0)" && (!shared || parseFloat(s.height) >= node.offsetHeight);
+    };
     const out = [];
     sent.remove();
     await Promise.resolve();
@@ -525,7 +578,8 @@ async function checkMixedTranscript({ command, evaluate, move, set, settle }) {
       const former = panel.firstElementChild;
       panel.innerHTML = ${JSON.stringify(mixed)};
       await Promise.resolve();
-      released &&= !former.querySelector("[data-dream-reading]");
+      released &&= !former.matches("[data-dream-plates]") &&
+        !former.querySelector("[data-dream-reading],[data-dream-plate],[data-dream-plate-from],[data-dream-plates]");
       const group = panel.querySelector("#mixed");
       clear &&= !painted(group) && painted(group.lastElementChild);
       group.lastElementChild.dispatchEvent(new PointerEvent("pointermove",

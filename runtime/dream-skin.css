@@ -2149,6 +2149,15 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [class~="bg-surfa
   background-color: transparent !important;
 }
 
+/* The running status floats above scrolling text. Only its native pill
+   needs to occlude the text; keep the rest of the composer rail clear. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
+  :is(#root, [data-above-composer-portal]) [data-in-progress-fixed-content] .bg-surface-elevated-secondary {
+  background-color: color-mix(in srgb, var(--ds-wallpaper-paper) 95%, var(--ds-wallpaper-accent, var(--ds-wallpaper-ink))) !important;
+  border-color: color-mix(in srgb, var(--ds-wallpaper-ink) 16%, transparent) !important;
+  color: var(--ds-wallpaper-ink);
+}
+
 
 /* begin full UI */
 /* Codex 26.930 footer paint layers. Keep the native footer/composer geometry
@@ -3440,7 +3449,7 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio
     0 6px 22px rgb(0 0 0 / .17)) !important;
 }
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-areas~="user"]
-  :is(:is([data-user-message-bubble], [class*="bg-user-message"]), .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
+  :is([data-user-message-bubble], [class*="bg-user-message"], .messaging-root.messaging-embedded:not([data-floating]) .message-row[data-message-id].self .message-bubble) {
   --ds-material-target: user;
   --ds-user-bubble: color-mix(in srgb, var(--ds-wallpaper-paper) 90%, var(--ds-wallpaper-accent));
   background-color: rgb(from var(--ds-user-bubble) r g b / var(--ds-area-opacity)) !important;
@@ -3585,6 +3594,45 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transc
   --ds-joined-reading: yes;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
+}
+
+/* Sample the wallpaper once between the two outside edges. Independent
+   backdrop filters mirror their input at fractional row boundaries. The
+   anchors follow disclosure, font, and column size changes in layout. */
+html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-dream-plates] {
+  position: relative;
+  isolation: isolate;
+
+  & > [data-dream-reading][data-dream-plate] {
+    background-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+  & > [data-dream-plate]:not([data-dream-plate=""]) {
+    --ds-reading-edge: attr(data-dream-plate type(<custom-ident>));
+    anchor-name: var(--ds-reading-edge);
+    &[data-dream-reflection-anchor] { anchor-name: var(--ds-reading-edge), --ds-reflection; }
+  }
+  & > [data-dream-plate-from] {
+    --ds-reading-start: attr(data-dream-plate-from type(<custom-ident>));
+  }
+  & > [data-dream-plate-from]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: anchor(var(--ds-reading-start) top) anchor(var(--ds-reading-start) right)
+      anchor(var(--ds-reading-edge) bottom) anchor(var(--ds-reading-start) left);
+    border-radius: .65rem;
+    --ds-area-opacity: inherit;
+    --ds-area-filter: inherit;
+    --ds-area-shine: inherit;
+    --ds-scrub-filter: inherit;
+    background-color: rgb(from var(--ds-wallpaper-paper) r g b /
+      var(--ds-area-opacity, var(--ds-wallpaper-reading-opacity)));
+    backdrop-filter: var(--ds-area-filter, var(--ds-scrub-filter, var(--ds-glass-filter, blur(min(8px, var(--ds-glass-blur))))));
+    box-shadow: inset 0 1px 1px var(--ds-area-shine);
+  }
 }
 
 html[data-dream-skin="active"][data-dream-ui="wallpaper-only"] [data-turn-transcript]
