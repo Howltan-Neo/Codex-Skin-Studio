@@ -20,6 +20,26 @@ const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
 
 const { profile, socket, command, evaluate, close } = await openFixtureBrowser();
+// CDP replaces the complete feature list. An omitted feature follows the host,
+// which is different from explicitly requesting the ordinary fixture state.
+const ordinary = {
+  "prefers-color-scheme": "dark",
+  "prefers-reduced-motion": "no-preference",
+  "prefers-reduced-transparency": "no-preference",
+  "forced-colors": "none",
+};
+const display = {
+  read: () => evaluate(`({
+    "prefers-color-scheme": matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    "prefers-reduced-motion": matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+    "prefers-reduced-transparency": matchMedia("(prefers-reduced-transparency: reduce)").matches ? "reduce" : "no-preference",
+    "forced-colors": matchMedia("(forced-colors: active)").matches ? "active" : "none"
+  })`),
+  apply: preferences => command("Emulation.setEmulatedMedia", {
+    features: Object.entries(preferences).map(([name, value]) => ({ name, value })),
+  }),
+  reset: () => command("Emulation.setEmulatedMedia", { features: [] }),
+};
 let fixtureServer;
 try {
   async function screenshot(name) {
@@ -31,15 +51,11 @@ try {
     assert.ok(nodes.some(node => node.role?.value === "group" && node.name?.value === name), name);
     assert.ok(nodes.some(node => node.role?.value === "heading" && node.name?.value === name), name);
   }
-  function setDisplayPreferences(scheme, motion = "no-preference") {
-    return command("Emulation.setEmulatedMedia", { features: [
-      { name: "prefers-color-scheme", value: scheme },
-      { name: "prefers-reduced-motion", value: motion },
-    ] });
-  }
   await command("Page.enable");
+  const systemDisplay = await display.read();
+  const light = { ...ordinary, "prefers-color-scheme": "light" };
   await command("Emulation.setDeviceMetricsOverride", { width: 1100, height: 740, deviceScaleFactor: 1, mobile: false });
-  await setDisplayPreferences("light");
+  await display.apply(light);
   await command("Page.navigate", { url: pathToFileURL(resolve("windows/tests/fixtures/studio-appearance.html")).href });
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -72,10 +88,10 @@ try {
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.11s");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionProperty`), "opacity");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).objectFit`), "contain");
-  await setDisplayPreferences("light", "reduce");
+  await display.apply({ ...light, "prefers-reduced-motion": "reduce" });
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0s");
   await evaluate(`${root}.querySelector('.studio-tile').remove()`);
-  await setDisplayPreferences("light");
+  await display.apply(light);
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
   assert.equal(await evaluate(`${root}.querySelector('.trigger').getAttribute('aria-expanded')`), "true");
@@ -88,7 +104,7 @@ try {
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
   assert.equal(await evaluate(`${root}.activeElement === ${root}.querySelector('.trigger')`), true);
-  await setDisplayPreferences("dark");
+  await display.apply(ordinary);
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[aria-label="外观菜单"]')).backgroundColor`), "rgb(36, 36, 36)");
   await screenshot("dark-menu.png");
@@ -442,7 +458,11 @@ try {
         { codec: "vp8", width: 64, height: 36, description: "" }, replay);
       await new Promise(resolve => setTimeout(resolve, 30));
     }
-    for (let i = 0; i < 70 && !state.getStudioSceneStats()?.worker; i++) {
+    // The first worker report can still describe batch 2. Start the stall
+    // only when the worker has reported the last packet and its frame queue.
+    for (let i = 0; i < 70; i++) {
+      const ready = state.getStudioSceneStats();
+      if (ready?.worker && ready.batch === 4 && ready.buffered >= 12) break;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     const beforeBlock = state.getStudioSceneStats();
@@ -452,7 +472,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 80));
     const afterBlock = state.getStudioSceneStats();
     const duringBlock = afterBlock?.presented?.filter(time => time >= performance.timeOrigin + blockStart && time <= performance.timeOrigin + waitUntil) ?? [];
-    const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.buffered >= 12 &&
+    const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.batch === 4 && beforeBlock.buffered >= 12 &&
       afterBlock?.batch === 4 && afterBlock.rendered >= beforeBlock.rendered + 3 && afterBlock.maxFrameGap < 110);
     // Switching performance modes keeps the same ticket and canvas. Exercise
     // both directions with actual VP8 streams, not just fabricated metadata.
@@ -512,7 +532,13 @@ try {
     }
     throw new Error("The static wallpaper did not return after removing the scene");
   })()`);
-  const fullPixel = await screenPixel();
+  // Computed opacity can lead the compositor when the worker canvas is
+  // detached. Allow a paint on each side of the backing change.
+  const paintedPixel = async () => {
+    await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+    return screenPixel();
+  };
+  const fullPixel = await paintedPixel();
   // On 26.1218 the shell paints above the wallpaper even when the scene
   // decoder is running. Check the compositor, not just the canvas contents.
   const backingSelector = '[data-app-shell-workspace-row] [data-app-shell-surface-backing]';
@@ -522,7 +548,7 @@ try {
     backing.style.cssText = 'position:fixed;inset:70px 0 0 290px;isolation:isolate;pointer-events:none';
     return original;
   })()`);
-  assert.deepEqual(await screenPixel(), fullPixel, "The full-height workspace backing must not cover the image");
+  assert.deepEqual(await paintedPixel(), fullPixel, "The full-height workspace backing must not cover the image");
   assert.equal(await evaluate(`(async () => {
     const tile = document.createElement("canvas");
     const ctx = tile.getContext("2d");
@@ -745,7 +771,8 @@ try {
     assert.equal(row.zero[1], "none");
     assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
   }
-  await checkGlassReflections({ command, evaluate });
+  await checkGlassReflections({ command, evaluate, display, ordinary, systemDisplay });
+  assert.deepEqual(await display.read(), ordinary, "Reflection tests restore the caller's display preferences");
   const runningBadge = await evaluate(`(() => {
     const wrap = document.createElement('div');
     wrap.dataset.codexComposerRoot = "";
@@ -3357,19 +3384,14 @@ try {
   assert.match(material.filter, /blur\(/);
   await screenshot("workspace-playback-glass.png");
   await checkWorkspaceReflection({ command, evaluate, root });
-  const schemeBeforeReduction = await evaluate("matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'");
-  const motionBeforeReduction = await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduce' : 'no-preference'");
+  const beforeReduction = await display.read();
   try {
-    await command("Emulation.setEmulatedMedia", { features: [
-      { name: "prefers-color-scheme", value: schemeBeforeReduction },
-      { name: "prefers-reduced-motion", value: motionBeforeReduction },
-      { name: "prefers-reduced-transparency", value: "reduce" },
-    ] });
+    await display.apply({ ...beforeReduction, "prefers-reduced-transparency": "reduce" });
     assert.deepEqual(await evaluate(measureWorkspaceGlass), {
       layered: false, opaque: true, filter: "none", readingSurface: true,
     }, "The controls remain readable without translucent materials");
   } finally {
-    await setDisplayPreferences(schemeBeforeReduction, motionBeforeReduction);
+    await display.apply(beforeReduction);
   }
   assert.deepEqual(await evaluate(measureWorkspaceGlass), material);
   const dragPreview = await evaluate(`(async () => {
@@ -4731,5 +4753,6 @@ try {
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
   fixtureServer?.close();
-  await close();
+  try { await display.reset(); }
+  finally { await close(); }
 }

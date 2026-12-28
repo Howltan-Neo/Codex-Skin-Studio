@@ -14,7 +14,7 @@ async function readPixels(data) {
 
 // Inspect pixels from Chromium's compositor. A translated, correctly sized
 // light can still be invisible if the paint clip excludes the border box.
-export async function checkGlassReflections({ command, evaluate }) {
+export async function checkGlassReflections({ command, evaluate, display, ordinary, systemDisplay }) {
   const state = "window.__CODEX_DREAM_SKIN_STATE__";
   const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
   const set = changes => evaluate(`${state}.setStudioGlass(${JSON.stringify({ ...base, ...changes })})`);
@@ -23,9 +23,8 @@ export async function checkGlassReflections({ command, evaluate }) {
   const lit = `document.querySelector("body > [data-dream-reflection][data-lit]")`;
   const settle = () => evaluate("new Promise(resolve => setTimeout(resolve, 125))");
   const hasLight = () => evaluate(`Boolean(${lit})`);
-  const media = (overrides = []) => command("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-color-scheme", value: "dark" }, ...overrides],
-  });
+  const previous = await display.read();
+  assert.deepEqual(previous, ordinary, "Start the reflection fixture with ordinary display preferences");
   const saved = await evaluate(`(() => {
     const outer = document.createElement("div");
     outer.id = "glass-probe";
@@ -134,18 +133,52 @@ export async function checkGlassReflections({ command, evaluate }) {
     await set({ regions: { composer: { blur: 16, gloss: 85, transparency: 74 } } });
     const coating = () => evaluate(`(() => {
       const style = getComputedStyle(${root}.firstElementChild);
-      return [style.backdropFilter, style.getPropertyValue('--ds-area-opacity').trim()];
+      return [style.backdropFilter, style.getPropertyValue('--ds-area-opacity').trim(),
+        Number(style.getPropertyValue('--ds-light-level'))];
     })()`);
     const initialCoating = await coating();
     assert.ok(initialCoating[0].includes("16px") && +initialCoating[1] === .26);
+    assert.equal(initialCoating[2], .85, "Use the composer's regional gloss");
+    const rim = async () => (await command("Page.captureScreenshot", {
+      format: "png", clip: { x: x - 10, y: y - 3, width: 20, height: 10, scale: 1 },
+    })).data;
+    async function checkPreference(expected, label) {
+      const opaque = expected["prefers-reduced-transparency"] === "reduce" || expected["forced-colors"] === "active";
+      const enabled = !opaque && expected["prefers-reduced-motion"] !== "reduce";
+      const material = opaque ? ["none", "1", initialCoating[2]] : initialCoating;
+      await settle();
+      assert.deepEqual(await display.read(), expected, `${label} before pointer movement`);
+      assert.equal(await hasLight(), false, `${label} must not leave a stale light`);
+      assert.deepEqual(await coating(), material, label);
+      const before = await rim();
+      assert.equal(await stroke(), enabled, label);
+      assert.deepEqual(await display.read(), expected, `${label} after pointer movement`);
+      assert.deepEqual(await coating(), material, label);
+      const after = await rim();
+      const peak = await evaluate(`(async () => {
+        const read = ${readPixels};
+        const a = await read("${before}"), b = await read("${after}");
+        return a.reduce((max, v, i) => Math.max(max, Math.abs(v - b[i])), 0);
+      })()`);
+      assert.ok(enabled ? peak > 33 : peak < 8, `${label} visible rim delta: ${peak}`);
+      console.log(`${label}: reflection ${enabled ? "on" : "off"}, rim delta ${peak}`);
+    }
     for (const [name, value] of [["prefers-reduced-motion", "reduce"], ["prefers-reduced-transparency", "reduce"],
       ["forced-colors", "active"]]) {
-      await media([{ name, value }]);
-      await settle();
-      assert.equal(await stroke(), false, name);
-      assert.deepEqual(await coating(), name === "prefers-reduced-motion" ? initialCoating : ["none", "1"], name);
+      const reduced = { ...ordinary, [name]: value };
+      await display.apply(reduced);
+      await checkPreference(reduced, name);
+      await move(5, 5);
+      await display.apply(ordinary);
+      await checkPreference(ordinary, `Recovered the saved regional values after ${name}`);
     }
-    await media();
+    // Removing emulation must respect the browser's original accessibility
+    // settings, even when the following cadence checks require motion.
+    await move(5, 5);
+    await display.reset();
+    await checkPreference(systemDisplay, "Host display preferences");
+    console.log("Restored host display preferences", systemDisplay);
+    await display.apply(ordinary);
     await settle();
     assert.deepEqual(await coating(), initialCoating, "Recovered the saved regional values");
     assert.ok(await stroke(), "Resume after a display preference change");
@@ -244,7 +277,7 @@ export async function checkGlassReflections({ command, evaluate }) {
     await checkBackdropSampling({ command, evaluate, set });
     console.log("Glass perimeter pixel checks", checks);
   } finally {
-    await media();
+    await display.apply(previous);
     await evaluate(`(() => {
       ${root}.observer.disconnect();
       ${root}.remove();
