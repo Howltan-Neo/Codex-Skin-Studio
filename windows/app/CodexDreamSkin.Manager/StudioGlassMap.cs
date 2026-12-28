@@ -11,7 +11,15 @@ internal sealed class StudioGlassMap : Control
   private static readonly string[][] RegionFields = RegionKeys
     .Select(key => new[] { "enabled", "blur", "gloss", "transparency" }.Select(field => $"region-{key}-{field}").ToArray())
     .ToArray();
-  private int _selected = 1, _hover = -1, _customized;
+  private int _selected = 1, _hover = -1, _customized, _previewGloss;
+
+  internal void PreviewGloss(int value)
+  {
+    value = Math.Clamp(value, 0, 100);
+    if (value == _previewGloss) return;
+    _previewGloss = value;
+    Invalidate(Rectangle.Inflate(RegionBounds(_selected), Px(2), Px(2)));
+  }
 
   internal void RefreshOverrides(IReadOnlyDictionary<string, int> values)
   {
@@ -104,6 +112,22 @@ internal sealed class StudioGlassMap : Control
       using var edge = new Pen(edgeColor, active ? Math.Max(1f, DeviceDpi / 96f * 1.5f) : 1f);
       g.FillPath(fill, path);
       g.DrawPath(edge, path);
+      if (active && _previewGloss > 0 && !SystemInformation.HighContrast)
+      {
+        // Show the two grazing edges at the selected intensity. The fill and
+        // label stay on their original accessible accent colour.
+        Color Light(float gain) => Color.FromArgb((int)(_previewGloss * gain), Color.White);
+        using var shine = new LinearGradientBrush(rect, Color.White, Color.White, 24f)
+        {
+          InterpolationColors = new ColorBlend
+          {
+            Colors = [Light(2.3f), Light(.8f), Light(0), Light(0), Light(1.45f)],
+            Positions = [0f, .19f, .4f, .65f, 1f],
+          },
+        };
+        using var rim = new Pen(shine, Math.Max(1.5f, DeviceDpi / 96f * 1.7f)) { Alignment = PenAlignment.Inset };
+        g.DrawPath(rim, path);
+      }
       if (!SystemInformation.HighContrast && i == 1)
       {
         using var line = new Pen(StudioTheme.Mix(fillColor, ink, .24f), Math.Max(1, Px(1)));

@@ -94,9 +94,15 @@
   const scopedFade = !cssText.replaceAll(fadeOwner + ":not(:has(*))", "").includes(":has(*)");
   // Shortcut hints mount only while Alt is held. Keep these bounded child
   // selectors native so the rail and its ink change before the first paint.
-  const liveShortcutSelectors = new Set([":has(> kbd)", ":has(> div > .text-codex-description > kbd)"]);
-  const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-dream-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]))","attribute":"data-dream-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-dream-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-dream-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-dream-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-dream-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-ds-part=\"main\"])","attribute":"data-dream-has-5","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-5]), :is(* [data-ds-part=\"main\"]):not(*))"},{"selector":":has([data-ds-part=\"main\"], [data-ds-part=\"home\"])","attribute":"data-dream-has-6","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-6]), :is(* [data-ds-part=\"main\"], * [data-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-dream-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-dream-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-dream-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-dream-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-dream-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-dream-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-dream-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-dream-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(#codex-dream-skin-media)","attribute":"data-dream-has-13","branches":[{"selector":"#codex-dream-skin-media","relation":"descendant"}],"replacement":":is(:where([data-dream-has-13]), :is(* #codex-dream-skin-media):not(*))"},{"selector":":has(> .bg-background-mode-toggle-track)","attribute":"data-dream-has-14","branches":[{"selector":".bg-background-mode-toggle-track","relation":"child"}],"replacement":":is(:where([data-dream-has-14]), :is(* > .bg-background-mode-toggle-track):not(*))"},{"selector":":has(> .\\@container\\/settings-row progress)","attribute":"data-dream-has-15","branches":[{"selector":".\\@container\\/settings-row progress","relation":"child"}],"replacement":":is(:where([data-dream-has-15]), :is(* > .\\@container\\/settings-row progress):not(*))"},{"selector":":has(#codex-skin-studio-scene[data-ready])","attribute":"data-dream-has-16","branches":[{"selector":"#codex-skin-studio-scene[data-ready]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-16]), :is(* #codex-skin-studio-scene[data-ready]):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-dream-has-17","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-dream-has-17]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-18","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-dream-has-18]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-19","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-19]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-dream-has-20","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-20]), :is(* table):not(*))"},{"selector":":has(> [data-thread-user-message-navigation-tooltip-preview])","attribute":"data-dream-has-21","branches":[{"selector":"[data-thread-user-message-navigation-tooltip-preview]","relation":"child"}],"replacement":":is(:where([data-dream-has-21]), :is(* > [data-thread-user-message-navigation-tooltip-preview]):not(*))"},{"selector":":has(> div > [data-codex-escape-boundary])","attribute":"data-dream-has-22","branches":[{"selector":"div > [data-codex-escape-boundary]","relation":"child"}],"replacement":":is(:where([data-dream-has-22]), :is(* > div > [data-codex-escape-boundary]):not(*))"},{"selector":":has(> [role=\"menubar\"][data-orientation=\"horizontal\"])","attribute":"data-dream-has-23","branches":[{"selector":"[role=\"menubar\"][data-orientation=\"horizontal\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-23]), :is(* > [role=\"menubar\"][data-orientation=\"horizontal\"]):not(*))"},{"selector":":has(> [data-app-shell-workspace-row])","attribute":"data-dream-has-24","branches":[{"selector":"[data-app-shell-workspace-row]","relation":"child"}],"replacement":":is(:where([data-dream-has-24]), :is(* > [data-app-shell-workspace-row]):not(*))"},{"selector":":has(> header[data-viewer-placement])","attribute":"data-dream-has-25","branches":[{"selector":"header[data-viewer-placement]","relation":"child"}],"replacement":":is(:where([data-dream-has-25]), :is(* > header[data-viewer-placement]):not(*))"},{"selector":":has(\n      [data-writing-block-table-controls-container=\"true\"],\n      [data-markdown-copy-content=\"true\"] .writing-block-editor,\n      [class*=\"MarkdownRoot-\"]\n    )","attribute":"data-dream-has-26","branches":[{"selector":"[data-writing-block-table-controls-container=\"true\"]","relation":"descendant"},{"selector":"[data-markdown-copy-content=\"true\"] .writing-block-editor","relation":"descendant"},{"selector":"[class*=\"MarkdownRoot-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-26]), :is(* [data-writing-block-table-controls-container=\"true\"], * [data-markdown-copy-content=\"true\"] .writing-block-editor, * [class*=\"MarkdownRoot-\"]):not(*))"},{"selector":":has([data-page-document-canvas=\"true\"])","attribute":"data-dream-has-27","branches":[{"selector":"[data-page-document-canvas=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-27]), :is(* [data-page-document-canvas=\"true\"]):not(*))"},{"selector":":has([data-app-shell-inline-page-header=\"true\"])","attribute":"data-dream-has-28","branches":[{"selector":"[data-app-shell-inline-page-header=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-28]), :is(* [data-app-shell-inline-page-header=\"true\"]):not(*))"},{"selector":":has([data-sidebar-destination=\"builtin:automations\"][data-selected])","attribute":"data-dream-has-29","branches":[{"selector":"[data-sidebar-destination=\"builtin:automations\"][data-selected]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-29]), :is(* [data-sidebar-destination=\"builtin:automations\"][data-selected]):not(*))"},{"selector":":has([data-sidebar-navigation-root] [data-slate-sidebar-content])","attribute":"data-dream-has-30","branches":[{"selector":"[data-sidebar-navigation-root] [data-slate-sidebar-content]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-30]), :is(* [data-sidebar-navigation-root] [data-slate-sidebar-content]):not(*))"},{"selector":":has([data-thread-title-trigger])","attribute":"data-dream-has-31","branches":[{"selector":"[data-thread-title-trigger]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-31]), :is(* [data-thread-title-trigger]):not(*))"},{"selector":":has(> [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-32","branches":[{"selector":"[data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-32]), :is(* > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has([data-local-conversation-final-assistant])","attribute":"data-dream-has-33","branches":[{"selector":"[data-local-conversation-final-assistant]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-33]), :is(* [data-local-conversation-final-assistant]):not(*))"},{"selector":":has([class*=\"ComposerDropdownLabelValueContent-\"])","attribute":"data-dream-has-34","branches":[{"selector":"[class*=\"ComposerDropdownLabelValueContent-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-34]), :is(* [class*=\"ComposerDropdownLabelValueContent-\"]):not(*))"},{"selector":":has(.text-warning)","attribute":"data-dream-has-35","branches":[{"selector":".text-warning","relation":"descendant"}],"replacement":":is(:where([data-dream-has-35]), :is(* .text-warning):not(*))"},{"selector":":has([data-browser-sidebar-address-input])","attribute":"data-dream-has-36","branches":[{"selector":"[data-browser-sidebar-address-input]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-36]), :is(* [data-browser-sidebar-address-input]):not(*))"},{"selector":":has(+ :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"])","attribute":"data-dream-has-37","branches":[{"selector":":is([data-turn-activity-window], [data-history-section])[data-open=\"true\"]","relation":"adjacent"},{"selector":"[data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]","relation":"adjacent"}],"replacement":":is(:where([data-dream-has-37]), :is(* + :is([data-turn-activity-window], [data-history-section])[data-open=\"true\"], * + [data-open=\"true\"] > [data-transcript-key^=\"message-\"] [data-markdown-text-style=\"assistant-message\"]):not(*))"},{"selector":":has(webview[partition^=\"codex-mcp-app-sandbox:visualization-\"])","attribute":"data-dream-has-38","branches":[{"selector":"webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-38]), :is(* webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]):not(*))"},{"selector":":has(> kbd)","attribute":"data-dream-has-39","branches":[{"selector":"kbd","relation":"child"}],"replacement":":is(:where([data-dream-has-39]), :is(* > kbd):not(*))"},{"selector":":has(> div > .text-codex-description > kbd)","attribute":"data-dream-has-40","branches":[{"selector":"div > .text-codex-description > kbd","relation":"child"}],"replacement":":is(:where([data-dream-has-40]), :is(* > div > .text-codex-description > kbd):not(*))"},{"selector":":has(> [data-d-table-viewport])","attribute":"data-dream-has-41","branches":[{"selector":"[data-d-table-viewport]","relation":"child"}],"replacement":":is(:where([data-dream-has-41]), :is(* > [data-d-table-viewport]):not(*))"},{"selector":":has(> img[data-d-component=\"svg\"])","attribute":"data-dream-has-42","branches":[{"selector":"img[data-d-component=\"svg\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-42]), :is(* > img[data-d-component=\"svg\"]):not(*))"},{"selector":":has([data-d-component=\"radio-group\"])","attribute":"data-dream-has-43","branches":[{"selector":"[data-d-component=\"radio-group\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-43]), :is(* [data-d-component=\"radio-group\"]):not(*))"}]
-    .filter((item) => cssText.includes(item.selector) && !liveShortcutSelectors.has(item.selector));
+  const liveSelectors = new Set([":has(> kbd)", ":has(> div > .text-codex-description > kbd)",
+    // A recycled reply can become a mixed turn before the next deferred
+    // scan. This guard applies only to explicit assistant containers.
+    ':has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role="user"], [class~="bg-user-message"])',
+    // A single adjacent marker is cheaper than searching every previous
+    // sibling for a descendant when a virtualized transcript page changes.
+    ':has(+ [data-dream-reading="open"])']);
+  const CSS_PREDICATES = [{"selector":":has([role=\"main\"])","attribute":"data-dream-has-0","branches":[{"selector":"[role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-0]), :is(* [role=\"main\"]):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]))","attribute":"data-dream-has-1","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-1]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"])):not(*))"},{"selector":":has(main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"])","attribute":"data-dream-has-2","branches":[{"selector":"main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-2]), :is(* main:is(.main-surface, [data-app-shell-main-surface], [class*=\"MainContentSurface\"]):not([data-app-shell-active-page=\"false\"], [data-app-shell-active-page=\"false\"] *) [role=\"main\"]):not(*))"},{"selector":":has([data-testid=\"home-icon\"])","attribute":"data-dream-has-3","branches":[{"selector":"[data-testid=\"home-icon\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-3]), :is(* [data-testid=\"home-icon\"]):not(*))"},{"selector":":has(> .home-banners)","attribute":"data-dream-has-4","branches":[{"selector":".home-banners","relation":"child"}],"replacement":":is(:where([data-dream-has-4]), :is(* > .home-banners):not(*))"},{"selector":":has([data-ds-part=\"main\"])","attribute":"data-dream-has-5","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-5]), :is(* [data-ds-part=\"main\"]):not(*))"},{"selector":":has([data-ds-part=\"main\"], [data-ds-part=\"home\"])","attribute":"data-dream-has-6","branches":[{"selector":"[data-ds-part=\"main\"]","relation":"descendant"},{"selector":"[data-ds-part=\"home\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-6]), :is(* [data-ds-part=\"main\"], * [data-ds-part=\"home\"]):not(*))"},{"selector":":has(:is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"]))","attribute":"data-dream-has-7","branches":[{"selector":":is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])","relation":"descendant"}],"replacement":":is(:where([data-dream-has-7]), :is(* :is([class*=\"_homeUtilityBar_\"], [class*=\"_ComposerHomeUtilityBar_\"])):not(*))"},{"selector":":has(input[type=\"text\"])","attribute":"data-dream-has-8","branches":[{"selector":"input[type=\"text\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-8]), :is(* input[type=\"text\"]):not(*))"},{"selector":":has(> input[type=\"text\"])","attribute":"data-dream-has-9","branches":[{"selector":"input[type=\"text\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-9]), :is(* > input[type=\"text\"]):not(*))"},{"selector":":has([data-codex-composer-root])","attribute":"data-dream-has-10","branches":[{"selector":"[data-codex-composer-root]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-10]), :is(* [data-codex-composer-root]):not(*))"},{"selector":":has(*)","attribute":"data-dream-has-11","branches":[{"selector":"*","relation":"descendant"}],"replacement":":is(:where([data-dream-has-11]), :is(* *):not(*))"},{"selector":":has(> .horizontal-scroll-fade-mask .group\\/project-selector)","attribute":"data-dream-has-12","branches":[{"selector":".horizontal-scroll-fade-mask .group\\/project-selector","relation":"child"}],"replacement":":is(:where([data-dream-has-12]), :is(* > .horizontal-scroll-fade-mask .group\\/project-selector):not(*))"},{"selector":":has(#codex-dream-skin-media)","attribute":"data-dream-has-13","branches":[{"selector":"#codex-dream-skin-media","relation":"descendant"}],"replacement":":is(:where([data-dream-has-13]), :is(* #codex-dream-skin-media):not(*))"},{"selector":":has(> .bg-background-mode-toggle-track)","attribute":"data-dream-has-14","branches":[{"selector":".bg-background-mode-toggle-track","relation":"child"}],"replacement":":is(:where([data-dream-has-14]), :is(* > .bg-background-mode-toggle-track):not(*))"},{"selector":":has(> .\\@container\\/settings-row progress)","attribute":"data-dream-has-15","branches":[{"selector":".\\@container\\/settings-row progress","relation":"child"}],"replacement":":is(:where([data-dream-has-15]), :is(* > .\\@container\\/settings-row progress):not(*))"},{"selector":":has(#codex-skin-studio-scene[data-ready])","attribute":"data-dream-has-16","branches":[{"selector":"#codex-skin-studio-scene[data-ready]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-16]), :is(* #codex-skin-studio-scene[data-ready]):not(*))"},{"selector":":has(> [data-mention-list-scroll-area])","attribute":"data-dream-has-17","branches":[{"selector":"[data-mention-list-scroll-area]","relation":"child"}],"replacement":":is(:where([data-dream-has-17]), :is(* > [data-mention-list-scroll-area]):not(*))"},{"selector":":has(~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-18","branches":[{"selector":"[role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table","relation":"sibling"}],"replacement":":is(:where([data-dream-has-18]), :is(* ~ [role=\"dialog\"] [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has([data-testid=\"image-preview-dismiss-area\"] table)","attribute":"data-dream-has-19","branches":[{"selector":"[data-testid=\"image-preview-dismiss-area\"] table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-19]), :is(* [data-testid=\"image-preview-dismiss-area\"] table):not(*))"},{"selector":":has(table)","attribute":"data-dream-has-20","branches":[{"selector":"table","relation":"descendant"}],"replacement":":is(:where([data-dream-has-20]), :is(* table):not(*))"},{"selector":":has(> [data-thread-user-message-navigation-tooltip-preview])","attribute":"data-dream-has-21","branches":[{"selector":"[data-thread-user-message-navigation-tooltip-preview]","relation":"child"}],"replacement":":is(:where([data-dream-has-21]), :is(* > [data-thread-user-message-navigation-tooltip-preview]):not(*))"},{"selector":":has(> div > [data-codex-escape-boundary])","attribute":"data-dream-has-22","branches":[{"selector":"div > [data-codex-escape-boundary]","relation":"child"}],"replacement":":is(:where([data-dream-has-22]), :is(* > div > [data-codex-escape-boundary]):not(*))"},{"selector":":has(> [role=\"menubar\"][data-orientation=\"horizontal\"])","attribute":"data-dream-has-23","branches":[{"selector":"[role=\"menubar\"][data-orientation=\"horizontal\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-23]), :is(* > [role=\"menubar\"][data-orientation=\"horizontal\"]):not(*))"},{"selector":":has(> [data-app-shell-workspace-row])","attribute":"data-dream-has-24","branches":[{"selector":"[data-app-shell-workspace-row]","relation":"child"}],"replacement":":is(:where([data-dream-has-24]), :is(* > [data-app-shell-workspace-row]):not(*))"},{"selector":":has(> header[data-viewer-placement])","attribute":"data-dream-has-25","branches":[{"selector":"header[data-viewer-placement]","relation":"child"}],"replacement":":is(:where([data-dream-has-25]), :is(* > header[data-viewer-placement]):not(*))"},{"selector":":has(\n      [data-writing-block-table-controls-container=\"true\"],\n      [data-markdown-copy-content=\"true\"] .writing-block-editor,\n      [class*=\"MarkdownRoot-\"]\n    )","attribute":"data-dream-has-26","branches":[{"selector":"[data-writing-block-table-controls-container=\"true\"]","relation":"descendant"},{"selector":"[data-markdown-copy-content=\"true\"] .writing-block-editor","relation":"descendant"},{"selector":"[class*=\"MarkdownRoot-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-26]), :is(* [data-writing-block-table-controls-container=\"true\"], * [data-markdown-copy-content=\"true\"] .writing-block-editor, * [class*=\"MarkdownRoot-\"]):not(*))"},{"selector":":has([data-page-document-canvas=\"true\"])","attribute":"data-dream-has-27","branches":[{"selector":"[data-page-document-canvas=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-27]), :is(* [data-page-document-canvas=\"true\"]):not(*))"},{"selector":":has([data-app-shell-inline-page-header=\"true\"])","attribute":"data-dream-has-28","branches":[{"selector":"[data-app-shell-inline-page-header=\"true\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-28]), :is(* [data-app-shell-inline-page-header=\"true\"]):not(*))"},{"selector":":has([data-sidebar-destination=\"builtin:automations\"][data-selected])","attribute":"data-dream-has-29","branches":[{"selector":"[data-sidebar-destination=\"builtin:automations\"][data-selected]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-29]), :is(* [data-sidebar-destination=\"builtin:automations\"][data-selected]):not(*))"},{"selector":":has([data-sidebar-navigation-root] [data-slate-sidebar-content])","attribute":"data-dream-has-30","branches":[{"selector":"[data-sidebar-navigation-root] [data-slate-sidebar-content]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-30]), :is(* [data-sidebar-navigation-root] [data-slate-sidebar-content]):not(*))"},{"selector":":has([data-thread-title-trigger])","attribute":"data-dream-has-31","branches":[{"selector":"[data-thread-title-trigger]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-31]), :is(* [data-thread-title-trigger]):not(*))"},{"selector":":has([data-local-conversation-final-assistant], [data-user-message-bubble], [data-local-conversation-user-anchor], [data-message-author-role=\"user\"], [class~=\"bg-user-message\"])","attribute":"data-dream-has-32","branches":[{"selector":"[data-local-conversation-final-assistant]","relation":"descendant"},{"selector":"[data-user-message-bubble]","relation":"descendant"},{"selector":"[data-local-conversation-user-anchor]","relation":"descendant"},{"selector":"[data-message-author-role=\"user\"]","relation":"descendant"},{"selector":"[class~=\"bg-user-message\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-32]), :is(* [data-local-conversation-final-assistant], * [data-user-message-bubble], * [data-local-conversation-user-anchor], * [data-message-author-role=\"user\"], * [class~=\"bg-user-message\"]):not(*))"},{"selector":":has([class*=\"ComposerDropdownLabelValueContent-\"])","attribute":"data-dream-has-33","branches":[{"selector":"[class*=\"ComposerDropdownLabelValueContent-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-33]), :is(* [class*=\"ComposerDropdownLabelValueContent-\"]):not(*))"},{"selector":":has(.text-warning)","attribute":"data-dream-has-34","branches":[{"selector":".text-warning","relation":"descendant"}],"replacement":":is(:where([data-dream-has-34]), :is(* .text-warning):not(*))"},{"selector":":has([data-browser-sidebar-address-input])","attribute":"data-dream-has-35","branches":[{"selector":"[data-browser-sidebar-address-input]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-35]), :is(* [data-browser-sidebar-address-input]):not(*))"},{"selector":":has(+ [data-dream-reading=\"open\"])","attribute":"data-dream-has-36","branches":[{"selector":"[data-dream-reading=\"open\"]","relation":"adjacent"}],"replacement":":is(:where([data-dream-has-36]), :is(* + [data-dream-reading=\"open\"]):not(*))"},{"selector":":has(webview[partition^=\"codex-mcp-app-sandbox:visualization-\"])","attribute":"data-dream-has-37","branches":[{"selector":"webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-37]), :is(* webview[partition^=\"codex-mcp-app-sandbox:visualization-\"]):not(*))"},{"selector":":has(> kbd)","attribute":"data-dream-has-38","branches":[{"selector":"kbd","relation":"child"}],"replacement":":is(:where([data-dream-has-38]), :is(* > kbd):not(*))"},{"selector":":has(> div > .text-codex-description > kbd)","attribute":"data-dream-has-39","branches":[{"selector":"div > .text-codex-description > kbd","relation":"child"}],"replacement":":is(:where([data-dream-has-39]), :is(* > div > .text-codex-description > kbd):not(*))"},{"selector":":has(> [data-d-table-viewport])","attribute":"data-dream-has-40","branches":[{"selector":"[data-d-table-viewport]","relation":"child"}],"replacement":":is(:where([data-dream-has-40]), :is(* > [data-d-table-viewport]):not(*))"},{"selector":":has(> img[data-d-component=\"svg\"])","attribute":"data-dream-has-41","branches":[{"selector":"img[data-d-component=\"svg\"]","relation":"child"}],"replacement":":is(:where([data-dream-has-41]), :is(* > img[data-d-component=\"svg\"]):not(*))"},{"selector":":has([data-d-component=\"radio-group\"])","attribute":"data-dream-has-42","branches":[{"selector":"[data-d-component=\"radio-group\"]","relation":"descendant"}],"replacement":":is(:where([data-dream-has-42]), :is(* [data-d-component=\"radio-group\"]):not(*))"}]
+    .filter((item) => cssText.includes(item.selector) && !liveSelectors.has(item.selector));
   for (const { selector, replacement } of CSS_PREDICATES) {
     cssText = cssText.replaceAll(selector, replacement);
   }
@@ -947,6 +953,298 @@
   };
 
   const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
+  const timeline = "[data-app-action-timeline-scroll], .thread-scroll-container";
+  let timelineQuietAt = 0;
+  // One light across the whole outline, including both arcs at a corner. Move
+  // a small texture under stationary masks. Never repaint the wallpaper, write
+  // coordinates on the root or measure the transcript for every mouse event.
+  const reflections = (() => {
+    const composer = '[class*="ComposerLayoutBody"]';
+    const selector = [composer, '[data-user-message-bubble]', '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
+      '[data-message-author-role="assistant"]', '[data-dream-reading]',
+      '.message-bubble', '[data-dot-request-card]'].join(",");
+    const blocked = '[role="menu"],[role="dialog"],[aria-modal="true"],[popover],[data-menu-overlay-surface],[data-codex-skin-studio]';
+    let surface, light, point, frame, removal, motion, lastTarget, workspace, active = false;
+    let pageSlot, dockSlot;
+    let x, y, targetX, targetY, previous = 0, halo = 0;
+    let cadence = 0, glide = 19;
+    // Adding even a hidden child inside a native composer can force style
+    // resolution over the entire conversation. Anchor outside that tree.
+    // The Studio popover has its own shadow root and top-layer stacking.
+    let clipping, resizing, anchored, dirty;
+    const mounted = () => surface?.isConnected && light.parentNode === (workspace ? surface : document.body);
+    const invalidate = () => {
+      if (!surface || removal) return;
+      dirty = true;
+      if (!frame) frame = window.requestAnimationFrame(paint);
+    };
+    function position(r, scale) {
+      const css = window.getComputedStyle(surface);
+      const level = css.getPropertyValue("--ds-lustre");
+      if (!level || !css.getPropertyValue("--ds-reflective")) return false;
+      const zoom = scale / (document.body.currentCSSZoom || 1);
+      if (anchored) {
+        const box = light.getBoundingClientRect();
+        // An intervening anchor scope or an animated native transform may
+        // isolate the target. Do not replace the application's own anchor.
+        if (["x", "y", "width", "height"].some(k => Math.abs(box[k] - r[k]) > 1)) {
+          surface.removeAttribute("data-dream-reflection-anchor");
+          light.removeAttribute("data-anchored");
+          anchored = false;
+        }
+      }
+      if (!anchored) {
+        light.style.left = r.left / scale + "px";
+        light.style.top = r.top / scale + "px";
+        light.style.width = r.width / scale + "px";
+        light.style.height = r.height / scale + "px";
+      }
+      light.style.zoom = String(zoom);
+      light.style.borderRadius = css.borderRadius;
+      light.style.setProperty("--ds-lustre", level);
+      light.toggleAttribute("data-joined", css.getPropertyValue("--ds-joined-reading").trim() === "yes");
+      dirty = false;
+      return true;
+    }
+    function makeSlot() {
+      const slot = document.createElement("span");
+      slot.inert = true;
+      slot.setAttribute("aria-hidden", "true");
+      slot.part.add("glass-contour");
+      const beam = document.createElement("span");
+      beam.part.add("glass-beam");
+      slot.appendChild(beam);
+      return slot;
+    }
+    // Mount one empty slot with the skin. Adding a rendered body child on
+    // every hover (even toggling display:none) stalls the desktop host.
+    // The popover uses its own shadow tree and must not reparent this slot.
+    function pageSlotForBody() {
+      if (!pageSlot) {
+        pageSlot = makeSlot();
+        pageSlot.setAttribute("data-dream-reflection-slot", "");
+      }
+      if (pageSlot.parentNode !== document.body) document.body.appendChild(pageSlot);
+      return pageSlot;
+    }
+    function mountOutside(css) {
+      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate")) &&
+        window.CSS?.supports?.("position-anchor: --ds-reflection");
+      if (anchored) {
+        surface.setAttribute("data-dream-reflection-anchor", "");
+        light.setAttribute("data-anchored", "");
+      }
+      dirty = true;
+      if (typeof IntersectionObserver === "function") {
+        clipping = new IntersectionObserver((entries, observer) => {
+          const { target, boundingClientRect: box, intersectionRect: view, isIntersecting } = entries.at(-1);
+          if (observer !== clipping || target !== surface || workspace) return;
+          if (!isIntersecting) return hide();
+          const scale = target.currentCSSZoom || 1;
+          const cut = [view.top - box.top, box.right - view.right, box.bottom - view.bottom, view.left - box.left];
+          light.style.clipPath = cut.some(d => d > .5)
+            ? "inset(" + cut.map(d => Math.max(0, d / scale) + "px").join(" ") + ")" : "";
+        }, { threshold: [0, 1] });
+        clipping.observe(surface);
+      }
+      if (typeof ResizeObserver === "function") {
+        resizing = new ResizeObserver(invalidate);
+        resizing.observe(surface);
+      }
+    }
+    const hide = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = previous = 0;
+      if (surface) {
+        document.removeEventListener("pointerleave", leave);
+        document.removeEventListener("keydown", leave, true);
+        document.removeEventListener("pointerdown", leave, true);
+        surface.removeEventListener("pointercancel", hide);
+        window.removeEventListener("blur", hide);
+        workspace?.removeEventListener("scroll", hide, true);
+        workspace?.removeEventListener("beforetoggle", hide, true);
+        clipping?.disconnect();
+        resizing?.disconnect();
+        clipping = resizing = null;
+        if (anchored) surface.removeAttribute("data-dream-reflection-anchor");
+        anchored = dirty = false;
+        workspace = surface = null;
+      }
+      lastTarget = null;
+      clearTimeout(removal);
+      removal = 0;
+      if (!light) return;
+      if (light === dockSlot) light.remove();
+      light.removeAttribute("data-lit");
+      light.part.remove("illuminated");
+      light.removeAttribute("style");
+      light.removeAttribute("data-anchored");
+      light.removeAttribute("data-joined");
+      light.removeAttribute("data-dream-reflection");
+      point.removeAttribute("style");
+      point.removeAttribute("data-smooth");
+      point.part.remove("gliding");
+      glide = 19;
+      light = point = null;
+    };
+    function leave() {
+      if (!surface || removal) return;
+      light.removeAttribute("data-lit");
+      light.part.remove("illuminated");
+      lastTarget = null;
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      removal = setTimeout(hide, 145);
+    }
+    function paint(time) {
+      frame = 0;
+      if (!mounted() || document.hidden) return hide();
+      const r = surface.getBoundingClientRect();
+      const scale = surface.currentCSSZoom || 1;
+      if (!r.width || !r.height || r.height > 680 * scale) return hide();
+      if (!workspace && (dirty || !anchored) && !position(r, scale)) return hide();
+      // Keep the highlight continuous across rounded corners, even when
+      // hit-testing briefly returns the transparent area outside the curve.
+      const dx = (targetX - r.left) / scale, dy = (targetY - r.top) / scale;
+      const px = Math.max(0, Math.min(dx, r.width / scale));
+      const py = Math.max(0, Math.min(dy, r.height / scale));
+      if (Math.hypot(dx - px, dy - py) > halo) return leave();
+      // Retarget one composited transition. A jump across the field should
+      // appear under the pointer immediately, never travel through the text.
+      if (previous && px === x && py === y && light.hasAttribute("data-lit")) return;
+      const interval = time - previous;
+      const smooth = previous > 0 && interval < 76 && Math.hypot(px - x, py - y) <= 48;
+      // Follow the actual interval between delivered positions. Separate
+      // entry and exit thresholds keep noisy input from switching every frame.
+      if (smooth) {
+        cadence = cadence ? cadence + (Math.min(interval, 24) - cadence) * .26 : interval;
+        const fast = cadence < (glide === 10 ? 10.5 : 9.1);
+        const slow = cadence >= (glide === 19 ? 13.8 : 15);
+        const ms = fast ? 10 : slow ? 19 : 14;
+        if (ms !== glide) {
+          glide = ms;
+          point.style.setProperty("--ds-glide", ms + "ms");
+        }
+      } else cadence = 0;
+      if (point.hasAttribute("data-smooth") !== smooth) {
+        point.toggleAttribute("data-smooth", smooth);
+        point.part.toggle("gliding", smooth);
+      }
+      previous = time;
+      x = px;
+      y = py;
+      point.style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0)";
+      if (!light.hasAttribute("data-lit")) {
+        light.setAttribute("data-lit", "");
+        light.part.add("illuminated");
+      }
+    }
+    // While the list glides under the pointer Chromium can report a new
+    // target on every frame. Do not anchor, measure and tear down a light
+    // for each passing row. No timer or animation is needed to resume.
+    function scrolled(event) {
+      const target = event.target;
+      if (target?.matches?.(timeline)) timelineQuietAt = now() + 120;
+      if (surface && (target === window || target === document || target?.contains?.(surface))) hide();
+    }
+    function move(event) {
+      if (event.pointerType === "touch" || event.buttons || document.hidden ||
+          document.documentElement.hasAttribute("data-dream-viewport-changing")) {
+        if (surface) hide();
+        return;
+      }
+      // The workbench lives in a shadow tree. Reuse the same light there,
+      // without walking composed paths for ordinary conversation events.
+      const dock = event.target.hasAttribute?.("data-codex-skin-studio");
+      const target = dock ? event.composedPath()[0] : event.target;
+      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) return;
+      if (target !== lastTarget) {
+        enter(target, dock);
+        lastTarget = target;
+      }
+      if (!surface || removal) return;
+      targetX = event.clientX;
+      targetY = event.clientY;
+      if (!frame) frame = window.requestAnimationFrame(paint);
+    }
+    function enter(target, dock) {
+      let next = target.closest?.(dock ? ".studio-bar, .studio-controls-group" : selector);
+      if (!next && !surface) return;
+      if (!dock && target.closest?.(blocked)) return hide();
+      if ((dock && !next) || next?.isContentEditable) return leave();
+      if (!next) {
+        if (!halo) leave();
+        return;
+      }
+      clearTimeout(removal);
+      removal = 0;
+      // Some versions nest a message role inside the actual reading
+      // surface. Only a rule that paints the outer glass can own the light.
+      let css;
+      while (next) {
+        if (next === surface && mounted()) return;
+        css = window.getComputedStyle(next);
+        if (css.getPropertyValue("--ds-reflective")) break;
+        next = dock ? null : next.parentElement?.closest(selector);
+      }
+      hide();
+      if (!next || next.isContentEditable ||
+          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0 ||
+          next.offsetHeight > 680) return;
+      light = dock ? (dockSlot ??= makeSlot()) : pageSlotForBody();
+      point = light.firstElementChild;
+      light.setAttribute("data-dream-reflection", "");
+      surface = next;
+      halo = next.matches(composer) ? 12 : 1;
+      if (dock) {
+        surface.appendChild(light);
+        workspace = surface.getRootNode();
+        workspace.addEventListener("scroll", hide, { capture: true, passive: true });
+        workspace.addEventListener("beforetoggle", hide, { capture: true, passive: true });
+      } else {
+        mountOutside(css);
+      }
+      document.addEventListener("pointerleave", leave, { passive: true });
+      document.addEventListener("keydown", leave, { passive: true, capture: true });
+      document.addEventListener("pointerdown", leave, { passive: true, capture: true });
+      surface.addEventListener("pointercancel", hide, { passive: true });
+      window.addEventListener("blur", hide);
+    }
+    function sync() {
+      const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
+        !studioFocused && !document.hidden && !motion?.matches && typeof window.requestAnimationFrame === "function" &&
+        (studioGlass.gloss > 0 || ["composer", "assistant", "user"].some(area => studioGlass.regions[area]?.gloss > 0));
+      if (!enabled) {
+        hide();
+        pageSlot?.remove();
+      } else if (document.body) pageSlotForBody();
+      if (active === enabled) return;
+      active = enabled;
+      if (active) document.addEventListener("pointermove", move, { passive: true, capture: true });
+      else document.removeEventListener?.("pointermove", move, true);
+    }
+    function start() {
+      if (typeof window.requestAnimationFrame !== "function") return;
+      window.addEventListener?.("scroll", scrolled, { passive: true, capture: true });
+      motion = window.matchMedia?.("(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active)");
+      motion?.addEventListener?.("change", sync);
+      sync();
+    }
+    function dispose() {
+      hide();
+      motion?.removeEventListener?.("change", sync);
+      document.removeEventListener?.("pointermove", move, true);
+      window.removeEventListener?.("scroll", scrolled, true);
+      pageSlot?.remove();
+      pageSlot = dockSlot = null;
+    }
+    function prune() {
+      if (lastTarget && !lastTarget.isConnected) lastTarget = null;
+      if (surface && !mounted()) hide();
+    }
+    return { start, sync, hide, dispose, prune, invalidate, owns: node => node === pageSlot };
+  })();
+
   const readGlassAreas = (source) => {
     const rows = {};
     if (source === undefined) return rows;
@@ -1031,6 +1329,7 @@
         ? base : String((100 - row.transparency) / 100);
       const filter = blur ? `blur(${blur}px) saturate(1.12)` : "none";
       for (const style of glassRules().get(area) ?? []) {
+        setStylePropertyIfChanged(style, "--ds-light-level", String(gloss / 100));
         setStylePropertyIfChanged(style, "--ds-area-opacity", opacity);
         setStylePropertyIfChanged(style, "--ds-area-filter", filter);
         if (top || area === "sidebar") setStylePropertyIfChanged(style, "--ds-area-hint", blur ? "backdrop-filter" : "auto");
@@ -1073,6 +1372,9 @@
     for (const { style, base, filter, shine, opacity } of previewRules) {
       if (opacity) write(style, "--ds-scrub-opacity", sample[base]);
       if (shine) write(style, "--ds-scrub-shine", highlight);
+      if (base === "chrome" || base === "reflection" || base === "reading") {
+        write(style, base === "chrome" ? "--ds-light-level" : "--ds-live-light", gloss === undefined ? null : String(gloss / 100));
+      }
       if (filter) {
         const limit = base === "reading" ? 8 : base === "editing" ? 12 : 24;
         const tint = base === "editor" ? " saturate(1.18)" :
@@ -1091,6 +1393,7 @@
   const paintStudioGlass = (root) => {
     if (!studioGlass) return;
     const { enabled, blur, gloss, sidebar, titlebar } = studioGlass;
+    reflections.sync();
     setAttribute(root, "data-dream-studio-glass", enabled ? "on" : "off");
     if (studioGlass.topFade) root.removeAttribute("data-dream-studio-top-fade");
     else setAttribute(root, "data-dream-studio-top-fade", "off");
@@ -1141,6 +1444,7 @@
   }
 
   const onViewportResize = () => {
+    reflections.hide();
     onDisplayScaleChange();
     // A monitor handoff already invalidates the device-scale raster. Keep
     // the glass layers stable instead of disabling and recreating them.
@@ -2196,13 +2500,154 @@
     }
   };
   const resolvedMessageNodes = () => selectorNodes("message").map((node) => {
-    if (!node?.hasAttribute?.("data-local-conversation-user-anchor")) return node;
+    if (!node?.hasAttribute?.("data-local-conversation-user-anchor") &&
+        node?.getAttribute?.("data-message-author-role") !== "user") return node;
     // Current Codex user anchors span the conversation column. Prefer the
     // adaptive native bubble, while retaining the older anchor as a fallback.
-    return node.querySelector?.(
+    return node.querySelector?.('[data-user-message-bubble], [class~="bg-user-message"]') ?? node.querySelector?.(
       '[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]',
     ) ?? node;
   });
+  // A native activity window may contain interrupted answers and user
+  // turns. Keep intact activity runs together. Split mixed windows only at
+  // message boundaries, never across a sent bubble or its action controls.
+  const transcript = "[data-turn-transcript]";
+  const timelineReading = "[data-dream-reading]";
+  const activity = '[data-turn-activity-window][data-open="true"], [data-history-section]:not([data-open="false"]), ' +
+    '[data-live-response-surface], [class~="group/activity-header"]';
+  const sentMessage = '[data-user-message-bubble], [data-local-conversation-user-anchor], ' +
+    '[data-conversation-bubble]:not([data-conversation-bubble="assistant"], [data-conversation-bubble="false"]), ' +
+    '[data-message-author-role="user"], [data-markdown-text-style="user-message"], ' +
+    '[data-transcript-key^="user-item-"], [class~="group/user-message"], [class*="bg-user-message"]';
+  const answerText = '[data-markdown-text-style="assistant-message"]';
+  const answerRow = ':scope > [data-transcript-key^="message-"] ' + answerText;
+  const openRow = '[data-open="true"]';
+  const fragment = openRow + ", [data-transcript-key], " + answerText;
+  const readingCandidates = activity + ", " + fragment + ", " + timelineReading;
+  // An independent backdrop filter on every row mirrors the wallpaper at
+  // every boundary. Give each contiguous run one anchored backing, without
+  // wrapping or moving app-owned rows, watching sizes, or measuring on scroll.
+  const joinReadings = window.CSS?.supports?.("anchor-name: attr(data-dream-plate type(<custom-ident>))") &&
+    window.CSS.supports("top: anchor(--ds-first top)");
+  const plateIds = new WeakMap();
+  let plateSerial = 0;
+  const plateId = (node) => {
+    if (!plateIds.has(node)) plateIds.set(node, "--ds-reading-" + ++plateSerial);
+    return plateIds.get(node);
+  };
+  const clearPlate = (node) => {
+    node.removeAttribute?.("data-dream-plate");
+    node.removeAttribute?.("data-dream-plate-from");
+  };
+  const joinRows = (parent) => {
+    if (!parent?.isConnected) return;
+    let first, joined = false;
+    const open = (row) => row?.getAttribute("data-dream-reading") === "open";
+    for (const row of parent.children) {
+      const more = open(row) && open(row.nextElementSibling);
+      if (first || more) {
+        joined = true;
+        setAttribute(row, "data-dream-plate", first && more ? "" : plateId(row));
+        if (!more) setAttribute(row, "data-dream-plate-from", plateId(first));
+        else row.removeAttribute("data-dream-plate-from");
+      } else if (row.hasAttribute("data-dream-plate")) clearPlate(row);
+      first = more ? first || row : null;
+    }
+    parent.toggleAttribute("data-dream-plates", joined);
+  };
+  const clearReading = (branch) => {
+    const clear = (node) => {
+      node.removeAttribute?.("data-dream-reading");
+      node.removeAttribute?.("data-dream-plates");
+      clearPlate(node);
+    };
+    clear(branch);
+    for (const node of branch.querySelectorAll(timelineReading + ", [data-dream-plates], [data-dream-plate]")) clear(node);
+  };
+  const refreshReading = (branch, parents) => {
+    const split = new Set();
+    const kind = (node) => {
+      if (node.parentElement?.closest(timelineReading)) return;
+      const host = node.closest(transcript);
+      if (!host || node.closest(sentMessage) || host.closest('[data-app-shell-active-page="false"]')) return;
+      const open = node.matches(openRow);
+      if (!node.matches(activity) && !(open && node.parentElement === host && node.querySelector(answerRow))) {
+        if (!split.size || !node.matches(fragment)) return;
+        let parent = node.parentElement;
+        while (parent && parent !== host && !split.has(parent)) parent = parent.parentElement;
+        if (!parent || parent === host) return;
+      }
+      if (node.querySelector(sentMessage + ", " + transcript)) {
+        split.add(node);
+        return;
+      }
+      return open ? "open" : "single";
+    };
+    const reconcile = (node) => {
+      const value = kind(node);
+      const previous = node.getAttribute("data-dream-reading");
+      if (value && value !== previous) node.setAttribute("data-dream-reading", value);
+      else if (!value && previous !== null) node.removeAttribute("data-dream-reading");
+      if (joinReadings && (value === "open" || previous === "open")) parents.add(node.parentElement);
+    };
+    // In document order an owner's marker is already current when its
+    // descendants are tested. No detached message trees are retained.
+    if (branch.matches?.(readingCandidates)) reconcile(branch);
+    for (const node of branch.querySelectorAll(readingCandidates)) reconcile(node);
+  };
+  const refreshReadings = () => {
+    if (UI_MODE !== "wallpaper-only") return;
+    const parents = new Set();
+    for (const host of queryAll(transcript)) {
+      if (host.querySelectorAll && !host.parentElement?.closest?.(transcript)) refreshReading(host, parents);
+    }
+    for (const parent of parents) joinRows(parent);
+  };
+  // Reconcile just the changed row before paint. Replacing one row in a
+  // large transcript must not scan its siblings. Never wait on navigation,
+  // dialog mounts or a change outside the scrolling conversation.
+  const updateReadingRows = (changes) => {
+    if (UI_MODE !== "wallpaper-only") return false;
+    const dirty = new Set(), parents = new Set();
+    const overlays = '[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], webview';
+    let local = timelineQuietAt > now();
+    for (const change of changes) {
+      const target = change.target;
+      if (local && !target.closest?.(timeline)) local = false;
+      const host = target.closest?.(transcript);
+      if (host && host !== target) {
+        let branch = target;
+        while (branch.parentElement !== host) branch = branch.parentElement;
+        dirty.add(branch);
+      }
+      if (change.type === "attributes") {
+        if (change.attributeName === "data-turn-transcript" || change.attributeName === "data-app-shell-active-page") {
+          dirty.add(target);
+          local = false;
+        }
+        if (change.attributeName === "role") local = false;
+        continue;
+      }
+      if (joinReadings && (target === host || target.hasAttribute?.("data-dream-plates"))) parents.add(target);
+      for (const node of change.removedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (!node.isConnected) clearReading(node);
+        if (local && (node.matches(overlays) || node.querySelector(overlays))) local = false;
+      }
+      for (const node of change.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (!host || host === target) {
+          if (host || node.matches(transcript + ", " + timelineReading) ||
+            node.querySelector(transcript + ", " + timelineReading)) dirty.add(node);
+        }
+        if (local && (node.matches(overlays) || node.querySelector(overlays))) local = false;
+      }
+    }
+    for (const branch of dirty) if (branch.isConnected) refreshReading(branch, parents);
+    for (const parent of parents) joinRows(parent);
+    return local;
+  };
+
   const refreshParts = () => {
     metrics.partPasses += 1;
     const desired = new Map();
@@ -2241,6 +2686,7 @@
       partNodes.add(node);
     }
     refreshComposerBorders(composerNodes);
+    if (!partObserver) refreshReadings();
   };
 
   const predicateNodes = CSS_PREDICATES.map(() => new Set());
@@ -2317,6 +2763,7 @@
   };
 
   const removeParts = () => {
+    clearReading(document);
     for (const node of [...composerBorderRestores.keys()]) restoreComposerBorders(node);
     for (const node of partNodes) node.removeAttribute?.(PART_ATTR);
     partNodes.clear();
@@ -2500,6 +2947,8 @@
       if (partPass) {
         refreshParts();
         refreshPredicates();
+        // Joined reading edges depend on the freshly resolved markers.
+        reflections.invalidate();
         syncTitlebarGlass();
         syncVisualizationViews();
       }
@@ -2951,6 +3400,7 @@
     clearTimeout(displaySettle);
     displayQuery?.removeEventListener?.("change", onDisplayScaleChange);
     window.removeEventListener?.("resize", onViewportResize);
+    reflections.dispose();
     clearTitlebarGlass();
     clearVisualizationViews();
     previewStudioGlass(null);
@@ -3009,14 +3459,16 @@
     return true;
   };
 
-  const scheduler = { timeout: null, root: false, scope: false, parts: false };
+  const scheduler = { timeout: null, root: false, scope: false, parts: false, timelineLimit: 0 };
   const flushScheduledEnsure = () => {
     if (scheduler.timeout) clearTimeout(scheduler.timeout);
     scheduler.timeout = null;
     // Streaming can request a full transcript scan on every move. Keep
     // geometry and root preferences live, then process the latest DOM once.
-    const remaining = scheduler.parts && titlebarGlass ? titlebarGlass.sidebarQuietAt - now() : 0;
-    if (remaining > 0 && titlebarGlass.sidebar?.isConnected && titlebarGlass.headers.some(node => node.isConnected)) {
+    const sidebarWait = scheduler.parts && titlebarGlass ? titlebarGlass.sidebarQuietAt - now() : 0;
+    const remaining = Math.max(Math.min(scheduler.timelineLimit, timelineQuietAt) - now(),
+      sidebarWait > 0 && titlebarGlass.sidebar?.isConnected && titlebarGlass.headers.some(node => node.isConnected) ? sidebarWait : 0);
+    if (remaining > 0) {
       scheduler.timeout = setTimeout(flushScheduledEnsure, Math.ceil(remaining));
       if (scheduler.root) {
         scheduler.root = false;
@@ -3028,9 +3480,14 @@
     scheduler.root = false;
     scheduler.scope = false;
     scheduler.parts = false;
+    scheduler.timelineLimit = 0;
     ensure(pending);
   };
-  const scheduleEnsure = ({ root = false, scope = false, parts = false } = {}, delay = 64) => {
+  const scheduleEnsure = ({ root = false, scope = false, parts = false, timelineOnly = false } = {}, delay = 64) => {
+    if (scope || parts) {
+      if (!timelineOnly) scheduler.timelineLimit = 0;
+      else if (!scheduler.parts && !scheduler.scope) scheduler.timelineLimit = now() + 1600;
+    }
     scheduler.root ||= root;
     scheduler.scope ||= scope;
     scheduler.parts ||= parts;
@@ -3041,6 +3498,7 @@
   // message. Re-scanning every shell, route and :has() selector for each token
   // competes with the wallpaper decoder and the app's own rendering.
   const messageMutationSelector = [
+    sentMessage, activity, answerText,
     ...SELECTOR_CONTRACT.selectors.map(({ selector }) => selector),
     ...CSS_PREDICATES.flatMap(({ branches }) => branches.map(({ selector }) => selector))
       .filter((selector) => selector !== "*"),
@@ -3051,11 +3509,28 @@
     !(scopedFade && selector === ":has(*)") && branches.some(branch => branch.selector === "*"));
   const positionalPredicates = CSS_PREDICATES.some(({ branches }) =>
     branches.some(({ selector }) => /:(?:empty|first-child|last-child|only-child|nth-child|nth-last-child)\b/i.test(selector)));
-  const messageContentOnly = (record) => {
+  // Running tools update labels, spinners and disclosure buttons outside
+  // assistant messages. Only accept their small, plain fragments. A detached
+  // leaf may no longer match the ancestor-qualified selector that marked it.
+  const activityLandmarks = [
+    messageMutationSelector,
+    ":not(:is(span, div, button, time, b, i, em, strong, small, svg, g, path, circle, rect, line, polyline))",
+    "[data-transcript-key], [data-turn-transcript], [data-turn-activity-window], [data-history-section]",
+    "[data-live-response-surface], [data-open], [data-markdown-text-style], [data-codex-escape-boundary]",
+    "[data-app-shell-titlebar], [data-app-shell-main-content-top-fade], [data-slate-sidebar-content]",
+    '[data-testid="theme-preview"], .writing-block-editor, [class*="ComposerLayoutFooter"], [class*="_footer_"]',
+  ].join(", ");
+  const siblingLandmarks = CSS_PREDICATES.flatMap(({ branches }) => branches)
+    .filter(({ relation }) => relation === "adjacent" || relation === "sibling")
+    .map(({ selector }) => ":scope > " + selector).join(", ");
+  const inlineContentOnly = (record) => {
     if (record.type !== "childList" || !record.target?.closest ||
-        !record.addedNodes || !record.removedNodes || positionalPredicates ||
-        !record.target.closest(`[${PART_ATTR}="message"]`) ||
-        !record.target.closest('[data-local-conversation-final-assistant], [data-message-author-role="assistant"]')) return false;
+        !record.addedNodes || !record.removedNodes || positionalPredicates) return false;
+    const reply = record.target.closest(`[${PART_ATTR}="message"]`) &&
+      record.target.closest('[data-local-conversation-final-assistant], [data-message-author-role="assistant"]');
+    // Never skip a change to the transcript's own rows or a route change.
+    if (!reply && (!record.target.parentElement?.closest?.("[data-turn-transcript]") ||
+        record.target.hasAttribute?.("data-turn-transcript"))) return false;
     const changes = [...record.addedNodes, ...record.removedNodes];
     const elements = changes.filter((node) => node.nodeType === 1);
     if (!elements.length) return true;
@@ -3069,8 +3544,11 @@
       if (current === 0 || current - added + removed === 0) return false;
     }
     try {
-      return elements.every((node) => !node.matches(messageMutationSelector) &&
-        !node.querySelector(messageMutationSelector));
+      // Inserting an ordinary sibling can split a joined reading surface
+      // even if the fragment itself contains no landmarks.
+      if (!reply && siblingLandmarks && record.target.querySelector(siblingLandmarks)) return false;
+      const landmarks = reply ? messageMutationSelector : activityLandmarks;
+      return elements.every((node) => !node.matches(landmarks) && !node.querySelector(landmarks));
     } catch {
       // A future selector the browser cannot evaluate must retain the old
       // conservative refresh rather than hiding a route or message change.
@@ -3082,11 +3560,15 @@
     // SPA route changes are observable as DOM mutations even when Chromium's
     // Navigation API emits no event. Keep verification scope and public parts
     // derived from the same post-mutation tree.
-    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/project-selector|^writing-block-editor$|^MarkdownRoot-/;
+    const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/(?:project-selector|activity-header|user-message)|bg-user-message|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
-      const changed = records.some((record) => {
-        if (record.type !== "attributes") return !messageContentOnly(record);
+      reflections.prune();
+      const changed = records.filter((record) => {
+        if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
+            reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
+        if (record.type !== "attributes") return !inlineContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
+        if (record.attributeName === "data-open" && !record.target.closest?.(transcript)) return false;
         const current = record.target.getAttribute(record.attributeName);
         if (record.oldValue === current) return false;
         if (record.attributeName !== "class") return true;
@@ -3094,7 +3576,7 @@
           .filter((token) => predicateClass.test(token)).sort().join(" ");
         return structuralClasses(record.oldValue) !== structuralClasses(current);
       });
-      if (changed) scheduleEnsure({ scope: true, parts: true }, 80);
+      if (changed.length) scheduleEnsure({ scope: true, parts: true, timelineOnly: updateReadingRows(changed) }, 80);
     });
   }
 
@@ -3201,6 +3683,7 @@
       const root = document.documentElement;
       const before = root.getAttribute("data-dream-studio-titlebar-glass");
       studioGlass = next;
+      reflections.hide();
       paintStudioGlass(root);
       // Blur, highlight and opacity never move the join. Geometry is otherwise
       // maintained by the existing resize and application zoom observers.
@@ -3289,13 +3772,17 @@
         "data-app-shell-active-page", "data-codex-composer-root", "type", "partition",
         "data-mention-list-scroll-area", "data-app-shell-main-content-top-fade", "data-ready",
         "data-viewer-placement", "data-page-document-canvas", "data-writing-block-table-controls-container",
-        "data-markdown-copy-content",
+        "data-markdown-copy-content", "data-open",
+        "data-turn-transcript", "data-turn-activity-window", "data-history-section", "data-live-response-surface",
+        "data-transcript-key", "data-local-conversation-user-anchor", "data-user-message-bubble",
+        "data-conversation-bubble", "data-message-author-role", "data-markdown-text-style",
       ],
     });
   };
   observeAttributes(document.documentElement);
   const observeBody = () => {
     observeAttributes(document.body);
+    if (partObserver) refreshReadings();
     observePartTree(document.body);
   };
   if (document.body) observeBody();
@@ -3315,9 +3802,11 @@
   window[STATE_KEY].timer = timer;
   if (UI_MODE === "wallpaper-only") {
     watchDisplayScale();
+    reflections.start();
     window.addEventListener?.("resize", onViewportResize, { passive: true });
   }
   const visibilityHandler = () => {
+    reflections.sync();
     pauseSceneIfHidden();
     syncMediaElement();
     syncStreamState();

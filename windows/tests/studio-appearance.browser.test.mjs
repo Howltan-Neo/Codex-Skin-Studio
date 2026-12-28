@@ -14,11 +14,32 @@ import {
 
 import { openFixtureBrowser } from "./fixture-browser.mjs";
 import { checkVisualizationPaper } from "./visualization-paper.mjs";
+import { checkGlassReflections, checkWorkspaceReflection } from "./glass-reflections.mjs";
 
 const evidence = resolve(".local-evidence/studio-appearance");
 await mkdir(evidence, { recursive: true });
 
 const { profile, socket, command, evaluate, close } = await openFixtureBrowser();
+// CDP replaces the complete feature list. An omitted feature follows the host,
+// which is different from explicitly requesting the ordinary fixture state.
+const ordinary = {
+  "prefers-color-scheme": "dark",
+  "prefers-reduced-motion": "no-preference",
+  "prefers-reduced-transparency": "no-preference",
+  "forced-colors": "none",
+};
+const display = {
+  read: () => evaluate(`({
+    "prefers-color-scheme": matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    "prefers-reduced-motion": matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduce" : "no-preference",
+    "prefers-reduced-transparency": matchMedia("(prefers-reduced-transparency: reduce)").matches ? "reduce" : "no-preference",
+    "forced-colors": matchMedia("(forced-colors: active)").matches ? "active" : "none"
+  })`),
+  apply: preferences => command("Emulation.setEmulatedMedia", {
+    features: Object.entries(preferences).map(([name, value]) => ({ name, value })),
+  }),
+  reset: () => command("Emulation.setEmulatedMedia", { features: [] }),
+};
 let fixtureServer;
 try {
   async function screenshot(name) {
@@ -30,15 +51,11 @@ try {
     assert.ok(nodes.some(node => node.role?.value === "group" && node.name?.value === name), name);
     assert.ok(nodes.some(node => node.role?.value === "heading" && node.name?.value === name), name);
   }
-  function setDisplayPreferences(scheme, motion = "no-preference") {
-    return command("Emulation.setEmulatedMedia", { features: [
-      { name: "prefers-color-scheme", value: scheme },
-      { name: "prefers-reduced-motion", value: motion },
-    ] });
-  }
   await command("Page.enable");
+  const systemDisplay = await display.read();
+  const light = { ...ordinary, "prefers-color-scheme": "light" };
   await command("Emulation.setDeviceMetricsOverride", { width: 1100, height: 740, deviceScaleFactor: 1, mobile: false });
-  await setDisplayPreferences("light");
+  await display.apply(light);
   await command("Page.navigate", { url: pathToFileURL(resolve("windows/tests/fixtures/studio-appearance.html")).href });
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -71,10 +88,10 @@ try {
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0.11s");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionProperty`), "opacity");
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).objectFit`), "contain");
-  await setDisplayPreferences("light", "reduce");
+  await display.apply({ ...light, "prefers-reduced-motion": "reduce" });
   assert.equal(await evaluate(`getComputedStyle(${imageMotion}).transitionDuration`), "0s");
   await evaluate(`${root}.querySelector('.studio-tile').remove()`);
-  await setDisplayPreferences("light");
+  await display.apply(light);
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), false);
   assert.equal(await evaluate(`${root}.querySelector('.trigger').getAttribute('aria-expanded')`), "true");
@@ -87,7 +104,7 @@ try {
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate(`${root}.querySelector('[aria-label="外观菜单"]').hidden`), true);
   assert.equal(await evaluate(`${root}.activeElement === ${root}.querySelector('.trigger')`), true);
-  await setDisplayPreferences("dark");
+  await display.apply(ordinary);
   await evaluate(`${root}.querySelector('.trigger').click()`);
   assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[aria-label="外观菜单"]')).backgroundColor`), "rgb(36, 36, 36)");
   await screenshot("dark-menu.png");
@@ -441,7 +458,11 @@ try {
         { codec: "vp8", width: 64, height: 36, description: "" }, replay);
       await new Promise(resolve => setTimeout(resolve, 30));
     }
-    for (let i = 0; i < 70 && !state.getStudioSceneStats()?.worker; i++) {
+    // The first worker report can still describe batch 2. Start the stall
+    // only when the worker has reported the last packet and its frame queue.
+    for (let i = 0; i < 70; i++) {
+      const ready = state.getStudioSceneStats();
+      if (ready?.worker && ready.batch === 4 && ready.buffered >= 12) break;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     const beforeBlock = state.getStudioSceneStats();
@@ -451,7 +472,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 80));
     const afterBlock = state.getStudioSceneStats();
     const duringBlock = afterBlock?.presented?.filter(time => time >= performance.timeOrigin + blockStart && time <= performance.timeOrigin + waitUntil) ?? [];
-    const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.buffered >= 12 &&
+    const threaded = Boolean(duringBlock.length >= 2 && beforeBlock?.worker && beforeBlock.batch === 4 && beforeBlock.buffered >= 12 &&
       afterBlock?.batch === 4 && afterBlock.rendered >= beforeBlock.rendered + 3 && afterBlock.maxFrameGap < 110);
     // Switching performance modes keeps the same ticket and canvas. Exercise
     // both directions with actual VP8 streams, not just fabricated metadata.
@@ -511,7 +532,13 @@ try {
     }
     throw new Error("The static wallpaper did not return after removing the scene");
   })()`);
-  const fullPixel = await screenPixel();
+  // Computed opacity can lead the compositor when the worker canvas is
+  // detached. Allow a paint on each side of the backing change.
+  const paintedPixel = async () => {
+    await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+    return screenPixel();
+  };
+  const fullPixel = await paintedPixel();
   // On 26.1218 the shell paints above the wallpaper even when the scene
   // decoder is running. Check the compositor, not just the canvas contents.
   const backingSelector = '[data-app-shell-workspace-row] [data-app-shell-surface-backing]';
@@ -521,7 +548,7 @@ try {
     backing.style.cssText = 'position:fixed;inset:70px 0 0 290px;isolation:isolate;pointer-events:none';
     return original;
   })()`);
-  assert.deepEqual(await screenPixel(), fullPixel, "The full-height workspace backing must not cover the image");
+  assert.deepEqual(await paintedPixel(), fullPixel, "The full-height workspace backing must not cover the image");
   assert.equal(await evaluate(`(async () => {
     const tile = document.createElement("canvas");
     const ctx = tile.getContext("2d");
@@ -744,6 +771,8 @@ try {
     assert.equal(row.zero[1], "none");
     assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
   }
+  await checkGlassReflections({ command, evaluate, display, ordinary, systemDisplay });
+  assert.deepEqual(await display.read(), ordinary, "Reflection tests restore the caller's display preferences");
   const runningBadge = await evaluate(`(() => {
     const wrap = document.createElement('div');
     wrap.dataset.codexComposerRoot = "";
@@ -1524,6 +1553,15 @@ try {
     }),
     ["#pet-user [data-markdown-text-tone]", "#pet-user"], ["#pet-time", "#pet-time"]];
   const processFixture = `
+    <div data-above-composer-portal>
+      <div id="process-rail" data-in-progress-fixed-content data-occupies-composer-rail>
+        <div style="width:fit-content;max-width:100%;overflow:hidden;border-radius:20px">
+          <div class="flex w-max rounded-3xl border bg-surface-elevated-secondary text-default" id="process-pill">
+            <div id="process-time" class="whitespace-nowrap select-none">处理中 · 24 秒</div>
+          </div>
+        </div>
+      </div>
+    </div>
     <div id="process-fixture" data-turn-transcript>
       <div id="process-window" data-turn-activity-window data-open="true">
         <section id="process-history" data-history-section data-open="true">
@@ -1557,10 +1595,12 @@ try {
     </div>`;
   await evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(processFixture)})`);
   await evaluate("new Promise(resolve => setTimeout(resolve, 110))");
-  const processChecks = [["#bridge-copy", "#process-bridge"], ["#process-comment", "#process-window"], ["#process-command", "#process-window"],
-    ["#process-history-note", "#process-window"], ["#process-status", "#process-live"],
-    ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]];
-  assert.match(await evaluate("getComputedStyle(document.getElementById('process-window')).backdropFilter"), /blur/);
+  const processChecks = ["#bridge-copy", "#process-comment", "#process-command", "#process-history-note"]
+    .map(id => [id, "#process-next", null, "::before"]);
+  processChecks.push(["#process-status", "#process-live"],
+    ["#process-time", "#process-pill"],
+    ["#process-standalone", "#process-standalone"], ["#process-reply", "#process-reply"]);
+  assert.match(await evaluate("getComputedStyle(document.getElementById('process-next'), '::before').backdropFilter"), /blur/);
   assert.equal(await evaluate("getComputedStyle(document.querySelector('#process-live > div')).backdropFilter"), "none");
   assert.deepEqual(await evaluate(`(() => {
     const style = id => getComputedStyle(document.getElementById(id));
@@ -1568,9 +1608,22 @@ try {
     const activity = style("process-window");
     const tail = style("process-tail");
     const frame = bounds("process-window");
+    const plate = getComputedStyle(document.getElementById("process-next"), "::before");
+    const clear = "rgba(0, 0, 0, 0)";
+    const pill = style("process-pill");
+    const pixel = document.createElement("canvas").getContext("2d");
+    pixel.fillStyle = pill.backgroundColor;
+    pixel.fillRect(0, 0, 1, 1);
     return {
-      painted: ["process-window", "process-tail", "process-bridge", "process-next", "process-live", "process-standalone", "process-reply"].every(id =>
-        style(id).backgroundColor !== "rgba(0, 0, 0, 0)" && style(id).boxShadow === "none"),
+      covered: [style("process-rail").backgroundColor, pixel.getImageData(0, 0, 1, 1).data[3],
+        pill.backdropFilter, pill.pointerEvents],
+      painted: ["process-live", "process-standalone", "process-reply"].every(id =>
+        style(id).backgroundColor !== clear && style(id).boxShadow === "none") &&
+        plate.backgroundColor !== clear && plate.boxShadow === "none" && plate.pointerEvents === "none" &&
+        Math.abs(parseFloat(plate.height) - (bounds("process-next").bottom - frame.top)) < 1 &&
+        Math.abs(parseFloat(plate.width) - frame.width) < 1 &&
+        ["process-window", "process-tail", "process-bridge", "process-next"].every(id =>
+          style(id).backgroundColor === clear && style(id).boxShadow === "none" && style(id).backdropFilter === "none"),
       nested: ["process-history", "process-history-note", "sent-region", "bridge-copy"].every(id => style(id).backgroundColor === "rgba(0, 0, 0, 0)"),
       joined: activity.borderBottomLeftRadius === "0px" && tail.borderTopLeftRadius === "0px" &&
         activity.borderTopLeftRadius !== "0px" && tail.borderBottomLeftRadius === "0px" &&
@@ -1589,14 +1642,15 @@ try {
         Math.abs(bounds("process-reply-text").left - bounds("process-fixture").left) < 1,
       standaloneReply: style("assistant").boxShadow !== "none",
     };
-  })()`), { painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
+  })()`), { covered: ["rgba(0, 0, 0, 0)", 255, "none", "auto"], painted: true, nested: true, joined: true, leftGutter: true, replyGutter: true, standaloneReply: true });
   const conversation = await evaluate(`(() => {
     const state = ${active};
     const base = { enabled: true, sidebar: true, titlebar: true, blur: 15, gloss: 90 };
     const ids = ['process-window','process-tail','process-bridge','process-live','process-standalone','process-reply'];
     const layers = () => ids.map(id => {
       const node = document.getElementById(id);
-      const css = getComputedStyle(node);
+      const joined = node.hasAttribute("data-dream-plate");
+      const css = joined ? getComputedStyle(document.getElementById("process-next"), "::before") : getComputedStyle(node);
       return [css.backdropFilter, css.backgroundColor, node.offsetHeight];
     });
     const initial = layers();
@@ -3329,6 +3383,17 @@ try {
   assert.equal(material.readingSurface, true);
   assert.match(material.filter, /blur\(/);
   await screenshot("workspace-playback-glass.png");
+  await checkWorkspaceReflection({ command, evaluate, root });
+  const beforeReduction = await display.read();
+  try {
+    await display.apply({ ...beforeReduction, "prefers-reduced-transparency": "reduce" });
+    assert.deepEqual(await evaluate(measureWorkspaceGlass), {
+      layered: false, opaque: true, filter: "none", readingSurface: true,
+    }, "The controls remain readable without translucent materials");
+  } finally {
+    await display.apply(beforeReduction);
+  }
+  assert.deepEqual(await evaluate(measureWorkspaceGlass), material);
   const dragPreview = await evaluate(`(async () => {
     const shadow = ${root};
     const panel = shadow.querySelector(".settings");
@@ -4351,6 +4416,27 @@ try {
   assert.deepEqual(await readControlAction(session), { action: null });
   await updateControls(session, preferencesNow, true);
   await evaluate(`${settingsRoot}.querySelector('#studio-tab-look').click()`);
+  // Short split-screen docks must not wrap the playback actions and push
+  // a glass setting out of view while the region diagram is in use.
+  const compactGlass = await evaluate(`(() => {
+    const root = ${settingsRoot}, css = document.createElement("style");
+    const box = name => root.querySelector(name).getBoundingClientRect();
+    root.appendChild(css);
+    try {
+      return [28, 31, 37.62].map(width => {
+        css.textContent = ".settings[data-studio-docked]{width:" + width +
+          "em!important;height:35.25em!important;max-height:none!important;max-width:none!important}";
+        const cover = box(".studio-poster"), bar = box(".studio-bar");
+        return box(".glass-editor").height > 0 &&
+          box(".glass-editor").height <= box(".dock-controls").height + 1 &&
+          box(".glass-diagram").right <= box(".glass-controls").left &&
+          bar.height < box(".settings").height * .17 &&
+          cover.width > 0 && Math.abs(cover.width - cover.height * 16 / 9) < 1;
+      });
+    } finally { css.remove(); }
+  })()`);
+  assert.deepEqual(compactGlass, [true, true, true], "The complete glass editor fits under a single 16:9 player row");
+
   // Rebind the very same switch before the previous write is acknowledged.
   const toggleTop = async (area, click = false) => evaluate(`(() => {
     const panel = ${settingsRoot};
@@ -4452,7 +4538,10 @@ try {
     "Rebinding the six surfaces must not move or replace a switch or slider");
   await controlChange("region-composer-blur", 17);
   assert.deepEqual((await readControlAction(session, 710)).action, { kind: "region-composer-blur", value: 17 });
+  const sampleGloss = () => evaluate(`Number(getComputedStyle(${settingsRoot}.querySelector('.glass-diagram')).getPropertyValue('--ds-map-lustre'))`);
   await controlChange("region-composer-gloss", 52);
+  assert.equal(await sampleGloss(), .52, "The selected glass region previews live gloss before a save returns");
+  assert.match(await evaluate(`${settingsRoot}.querySelector('[data-setting="region-composer-gloss"]').getAttribute("aria-description")`), /鼠标追光/);
   await evaluate(`${settingsRoot}.querySelector('[data-reset-group="region"]').click()`);
   await controlChange("region-composer-transparency", 37);
   const ack = async (receipt, row) => updateControls(session, { ...preferencesNow, glass: {
@@ -4463,6 +4552,7 @@ try {
   assert.deepEqual((await readControlAction(session, 712)).action, { kind: "region-composer-transparency", value: 37 });
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.glass-controls [data-setting]')].map(c => c.value)`),
     ["1","8","80","37"], "A late preview write cannot replace a reset or subsequent edit");
+  assert.equal(await sampleGloss(), .8, "The map returns to the inherited highlight after a reset");
   await ack(712, { transparency: 37 });
   await evaluate(`${settingsRoot}.querySelector('[data-reset="region-composer-transparency"]').click()`);
   assert.deepEqual((await readControlAction(session, 713)).action, { kind: "region-composer-transparency", value: -1 });
@@ -4663,5 +4753,6 @@ try {
   console.log("Hot apply, light/dark contrast, narrow right tabs, invalid-media rollback, settings sync and cleanup passed.");
 } finally {
   fixtureServer?.close();
-  await close();
+  try { await display.reset(); }
+  finally { await close(); }
 }

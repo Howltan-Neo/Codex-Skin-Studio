@@ -443,6 +443,15 @@
       .surface .glass-diagram .item[aria-checked=true], .surface .glass-diagram .item[aria-checked=true]:hover {
         color: var(--on-accent, var(--paper)); background: var(--accent); font-weight: 590;
       }
+      @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+        .surface .glass-diagram .item[aria-checked=true],
+        .surface .glass-diagram .item[aria-checked=true]:hover {
+          box-shadow: inset 0 1.5px 0 rgb(255 255 255 / calc(.68 * var(--ds-map-lustre, 0))),
+            inset 0 -1.5px 0 rgb(255 255 255 / calc(.31 * var(--ds-map-lustre, 0)));
+          background-image: linear-gradient(135deg, rgb(255 255 255 / calc(.23 * var(--ds-map-lustre, 0))),
+            transparent 31% 74%, rgb(255 255 255 / calc(.12 * var(--ds-map-lustre, 0))));
+        }
+      }
       .surface .glass-diagram .item[data-custom]::after {
         content: ""; position: absolute; right: .47em; top: .46em; width: .34em; height: .34em;
         box-shadow: none; left: auto; opacity: .84; background: currentColor; border-radius: 50%;
@@ -455,8 +464,8 @@
       .glass-editor .setting-caption small { color: var(--muted); font-size: .87em; }
       .studio-controls-group.glass-editor { grid-column: 1 / -1; }
       .surface:not([data-studio-docked]) .glass-editor { margin-block: .62em; }
-      @container workspace (min-width: 37em) {
-        .glass-body { display: grid; grid-template-columns: minmax(15.8em, .91fr) minmax(0, 1.25fr); align-items: center; gap: .85em; }
+      @container workspace (min-width: 28em) {
+        .glass-body { display: grid; grid-template-columns: minmax(min(15.8em, 46%), .91fr) minmax(0, 1.25fr); align-items: center; gap: .85em; }
         .glass-diagram { margin: 0; }
         .studio-controls-group.glass-editor .setting:has([type=range]) {
           display: grid; grid-template-columns: 1fr auto; gap: 0 .3em; min-height: 0; padding-block: .15em;
@@ -539,6 +548,74 @@
       .settings[data-floating] {
         border-radius: 1.08em; box-shadow: 0 1.2em 3.5em #0d122b30; outline: 1px solid var(--line);
       }
+      /* One frosted pane. The player and parameter groups catch light without
+         sampling the video again through more backdrop filters. */
+      @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --energy: var(--live-gloss, calc(var(--ds-glass-gloss, .16) * 5));
+          --hue: var(--ds-wallpaper-accent, var(--tone));
+          --rim: color-mix(in srgb, var(--hue) 22%, white);
+          --sheen: rgb(255 255 255 / calc(.4 * var(--energy)));
+          --thin: rgb(255 255 255 / calc(.55 * var(--energy)));
+          --shade: #1c305036;
+          --ambient: color-mix(in srgb, var(--hue) calc(24% * var(--energy)), transparent);
+          --reading: color-mix(in srgb, var(--lift) 65%, transparent);
+          background:
+            linear-gradient(152deg, var(--sheen), transparent 18%),
+            radial-gradient(ellipse 85% 27% at 100% 4%, var(--ambient), transparent 95%),
+            linear-gradient(150deg, color-mix(in srgb, var(--tint) 71%, transparent), color-mix(in srgb, var(--canvas) 88%, transparent) 60%);
+          box-shadow: inset 1px 1px 3px var(--thin), 0 14px 42px -8px var(--shade);
+        }
+        :host([data-studio-scheme=dark][data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --sheen: rgb(220 236 255 / calc(.17 * var(--energy)));
+          --thin: rgb(230 242 255 / calc(.16 * var(--energy)));
+          --shade: #00081b66;
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked]::after,
+        :host([data-studio-workspace-glass=on]) .studio-bar::after {
+          content: ""; position: absolute; inset: 0; z-index: 2; box-sizing: border-box;
+          pointer-events: none; border-radius: inherit; padding: 1px; opacity: var(--energy);
+          background: linear-gradient(136deg, white, #ffffff12 19%, transparent 65%, var(--rim) 106%);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask-composite: exclude;
+        }
+        :host([data-studio-scheme=dark][data-studio-workspace-glass=on]) .studio-bar::after {
+          opacity: calc(.68 * var(--energy));
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] :is(.studio-bar, .studio-controls-group) {
+          --ds-reflective: workspace;
+          --ds-lustre: calc(.5 * var(--energy));
+          position: relative;
+        }
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] .studio-bar {
+          --ds-lustre: calc(.75 * var(--energy));
+        }
+        :host([data-studio-workspace-glass=on]) .studio-bar {
+          background-image:
+            radial-gradient(ellipse 62% 101% at 16% -36%, var(--sheen), transparent),
+            radial-gradient(ellipse 54% 111% at 100% 146%, var(--sheen), transparent),
+            linear-gradient(109deg, var(--ambient), transparent 72%);
+          box-shadow: inset 0 1px var(--sheen), inset 0 0 0 1px var(--thin),
+            inset 0 -2px 5px rgb(27 38 67 / calc(.1 * var(--energy))), 0 7px 20px -13px var(--shade);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-poster {
+          box-shadow: 0 3px 12px -3px var(--shade);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-bar .item[data-playback] {
+          box-shadow: inset 0 1px 2px var(--thin), 0 4px 13px var(--ambient);
+          background-image: linear-gradient(158deg, var(--sheen), transparent 63%, #0a16451f);
+        }
+        :host([data-studio-workspace-glass=on]) .studio-controls-group {
+          box-shadow: inset 0 1px 1px var(--thin), inset 1px 0 0 var(--thin), 0 3px 11px -9px var(--shade);
+          background-image: linear-gradient(124deg, rgb(255 255 255 / calc(.045 * var(--energy))), transparent 42%);
+        }
+      }
+      @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+        :host([data-studio-workspace-glass=on]) .settings[data-studio-docked] {
+          --reading: var(--lift); background: var(--canvas);
+          backdrop-filter: none !important; box-shadow: none;
+        }
+      }
       .dock-content {
         display: flex; flex-direction: column; height: 100%; max-width: 68em; gap: .67em; margin-inline: auto;
         padding: .85em var(--panel-pad) .9em; overflow: auto; overscroll-behavior: contain;
@@ -559,13 +636,13 @@
         background: #bc3042; color: #fff; transition-duration: 0s;
       }
       .studio-bar {
-        position: relative; flex: none; flex-wrap: wrap; padding: .78em .95em .78em .78em;
+        position: relative; flex: none; flex-wrap: nowrap; padding: .78em .95em .78em .78em;
         border-radius: 1.08em; gap: .56em; background-color: var(--reading);
         background-image: linear-gradient(113deg, color-mix(in srgb, var(--ds-wallpaper-accent, var(--tone)) 12%, transparent), transparent 74%);
       }
       .studio-poster {
         display: flex; align-items: center; justify-content: center; flex: none;
-        width: min(9em, 32%); aspect-ratio: 16 / 9; height: auto; margin-inline-end: .4em;
+        width: clamp(5.1em, 100cqi - 23.7em, 9em); aspect-ratio: 16 / 9; height: auto; margin-inline-end: .4em;
         background: var(--field); border-radius: .67em; overflow: hidden;
       }
       .studio-poster > svg { color: var(--muted); width: 1.9em; height: 1.9em; opacity: .72; }
@@ -841,17 +918,24 @@
         .studio-controls-group[data-wide] .setting input[type=range] { grid-column: 2; grid-row: 1; }
         .studio-controls-group[data-wide] .setting .value { grid-column: 3; justify-self: end; }
       }
-      @container workspace (max-width: 30em) {
+      @container workspace (max-width: 32em) {
+        .studio-bar { gap: .4em; padding-inline: .42em; }
+        .studio-poster { margin-inline-end: .2em; }
+        .surface .glass-diagram .item[data-region=sidebar] { padding-inline: .08em; }
+      }
+      @container workspace (width < 28em) {
         .dock-content { padding-inline: .84em; }
         .studio-bar { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; gap: .42em; padding: .65em; }
         .studio-current { grid-column: 2; }
-        .studio-poster { grid-row: 1 / 3; width: 6.6em; height: 4em; }
+        .studio-poster { grid-row: 1 / 3; width: 6.6em; }
         .studio-bar .item[data-playback] { grid-row: 1 / 3; grid-column: 3; }
         .studio-bar > .item[data-icon=next] { grid-column: 4; grid-row: 1 / 3; }
         .studio-bar .studio-refresh-actions { grid-column: 2; grid-row: 2; gap: .48em; }
         .studio-refresh-actions .item[data-glyph] { width: 2em; height: 1.9em; }
         .studio-current strong { font-size: 1em; }
         .studio-current small { margin-top: .15em; }
+      }
+      @container workspace (max-width: 30em) {
         .studio-tabs .item { gap: .28em; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) { display: grid; grid-template-columns: minmax(0,1fr) auto; }
         .studio-rotation > .studio-list-tools:has([aria-label="播放列表"]) > select { grid-column: 1 / -1; }
@@ -862,17 +946,17 @@
         .studio-filters .item[data-glyph] { width: 2.25em; }
       }
       @container workspace (max-width: 26em) {
-        .studio-tabs .item svg { display: none; }
+        .studio-tabs .item svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
+        .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
       }
       @container workspace (max-width: 22em) {
         .dock-content { padding: .5em; gap: .45em; }
         .dock-heading .heading { font-size: 1.13em; }
-        .dock-heading .heading svg, .dock-heading-actions .item:not(.dock-close) > span { display: none; }
-        .dock-heading-actions .item:not(.dock-close) > svg { display: inline-block; width: 1.5em; height: 1.5em; }
+        .dock-heading .heading svg { display: none; }
         .dock-heading-actions .item:not(.dock-close) { font-size: .88em; }
         .studio-bar { grid-template-columns: repeat(4,minmax(0,1fr)); justify-items: center; gap: .35em; padding: .5em; }
         .studio-current { grid-column: 2 / -1; grid-row: 1; justify-self: stretch; }
-        .studio-poster { grid-column: 1; grid-row: 1; width: 100%; height: 3.3em; margin: 0; }
+        .studio-poster { grid-column: 1; grid-row: 1; width: 100%; margin: 0; }
         .studio-bar .item[data-playback] { grid-area: 2 / 1; width: 2.35em; height: 2.35em; }
         .studio-bar > .item[data-icon=next] { grid-area: 2 / 2; }
         .studio-bar .studio-refresh-actions { display: contents; }
@@ -901,10 +985,19 @@
         .studio-filters select[aria-label="内容分级"] { grid-column: 2 / -1; }
         .studio-filters:has(.search-field) > button { grid-row: 1; }
       }
+      /* On short windows the glass map, heading and three sliders should
+         fit at once. Keep the original type and input hit areas. */
+      @container workspace (max-height: 41em) {
+        .dock-content .studio-controls-group.glass-editor { padding-block: .62em; }
+        .glass-editor .glass-head { margin-block-end: .16em; }
+        .glass-editor .glass-chrome { margin-block-end: .22em; }
+        .glass-editor .glass-fade { margin-top: .28em; padding-top: .22em; }
+        .glass-editor :is(.glass-fade, .glass-chrome) .setting { padding-block: .16em; }
+      }
       @container workspace (max-height: 39em) {
         .dock-content { padding-block: .42em; gap: .36em; }
         .studio-bar { padding: .42em; }
-        .studio-poster { max-height: 3.85em; }
+        .studio-poster { max-width: calc(3.85em * 16 / 9); max-height: 3.85em; }
         .studio-tabs .item { min-height: 2.64em; }
         .studio-gallery { min-height: 11em; }
       }
@@ -1318,7 +1411,7 @@
       "set-x": 50, "set-y": 50, "glass-blur": 12, "glass-gloss": 80, "glass-top-fade": 1,
       "effect-brightness": 100, "effect-contrast": 100, "effect-saturation": 100 };
     const cancelPictureEdits = [];
-    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description, layersFor } = {}) {
+    function setting(label, kind, { options, min = 0, max = 100, unit = "%", regional = false, container = panel, description, layersFor, paintSample } = {}) {
       const row = document.createElement("div");
       row.className = "setting";
       const caption = document.createElement("label");
@@ -1376,6 +1469,7 @@
         const value = String(number);
         if (control.value !== value) control.value = value;
         if (options) return;
+        paintSample?.(number, control.disabled);
         const progress = ((number - min) / (max - min)) * 100;
         control.style?.setProperty("--level", progress + "%");
         control.setAttribute("aria-valuetext", isDefault ? "默认" : value + unit);
@@ -1494,7 +1588,7 @@
       row.appendChild(control);
       container.appendChild(row);
       return {
-        control, paint, hint, key: () => kind,
+        control, paint, hint, caption, key: () => kind,
         bind(next) {
           if (kind === next) return;
           if (root.activeElement === readout) readout.blur();
@@ -1856,7 +1950,9 @@
     const regional = [
       ["玻璃效果", "enabled", { options: [[0, "关闭"], [1, "开启"]] }],
       ["雾化", "blur", { max: 24, unit: " px" }],
-      ["高光", "gloss", {}],
+      ["高光", "gloss", { paintSample(value, disabled) {
+        diagram.style?.setProperty("--ds-map-lustre", String(disabled ? 0 : value / 100));
+      } }],
       ["透明度", "transparency", {}],
     ].map(([label, field, options]) =>
       [setting(label, regionKey(activeArea, field), { ...options, regional: true, container: regionControls }), field]);
@@ -1943,7 +2039,16 @@
         item.setAttribute("aria-checked", String(area === activeArea));
         item.tabIndex = area === activeArea ? 0 : -1;
       });
+      const help = {
+        blur: "数值越大，玻璃背后的画面越模糊。",
+        gloss: chromeAreas.includes(activeArea) ? "调节边缘高光，设为 0 可关闭。" : "调节边缘高光和鼠标追光，设为 0 可关闭。",
+        transparency: "数值越大，壁纸越清晰。文字看不清时，点复位恢复自动透明度。",
+      };
       for (const [item, field] of regional) {
+        if (help[field] && item.caption.title !== help[field]) {
+          item.caption.title = help[field];
+          item.control.setAttribute("aria-description", help[field]);
+        }
         item.control.disabled = !enabled || (field !== "enabled" && !active) ||
           !actions.includes(regionKey(activeArea, field));
         if (!item.control.editing) {
@@ -3732,7 +3837,8 @@
       const gloss = local ? livePreviews.get("glass-gloss")?.value : undefined;
       panel.style.backdropFilter = radius === undefined ? "" : !radius ? "none" :
         `blur(${Math.min(18, Math.max(6, radius))}px) saturate(1.15)`;
-      panel.style.boxShadow = gloss === undefined ? "" : `inset 0 1px rgb(255 255 255 / ${gloss / 500})`;
+      if (gloss === undefined) panel.style.removeProperty("--live-gloss");
+      else panel.style.setProperty("--live-gloss", String(gloss / 100));
       const layers = [...pendingSettings.values(), ...livePreviews.values()];
       onPreview(layers.at(-1) ?? null, layers, livePreviews.size > 0);
     }
