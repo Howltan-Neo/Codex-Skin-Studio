@@ -449,7 +449,18 @@ async function checkContinuousBackdrop({ command, evaluate, set }) {
     return (await command("Page.captureScreenshot", { format:"png", clip })).data;
   };
   for (const [scheme, zoom] of [["light", 1.25], ["dark", 1]]) {
-    await evaluate(`document.documentElement.setAttribute("data-theme", "${scheme}"); ${host}.style.zoom = "${zoom}"`);
+    // The renderer observes native theme changes asynchronously. Otherwise
+    // the joined surface and its reference can be captured in different themes.
+    const applied = await evaluate(`(async () => {
+      const html = document.documentElement;
+      html.setAttribute("data-theme", "${scheme}");
+      ${host}.style.zoom = "${zoom}";
+      for (let i = 0; i < 50 && html.dataset.dreamShell !== "${scheme}"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return html.dataset.dreamShell;
+    })()`);
+    assert.equal(applied, scheme, "Wait for the requested glass theme before comparing pixels");
     await set({ regions: { assistant: { enabled:true, blur:12, transparency:38, gloss:57 } } });
     await build(false);
     const geometry = await evaluate(`(() => {
