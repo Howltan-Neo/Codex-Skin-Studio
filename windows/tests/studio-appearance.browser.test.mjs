@@ -603,7 +603,7 @@ try {
     return getComputedStyle(document.body, '::before').filter.includes('brightness(0.8)')
       && getComputedStyle(document.body, '::before').transform.startsWith('matrix(-1.01')
       && getComputedStyle(document.getElementById('root')).filter === 'none'
-      && getComputedStyle(document.getElementById('composer')).backdropFilter.includes('blur(15px)')
+      && getComputedStyle(document.getElementById('composer')).backdropFilter.includes('blur(1px)')
       && pane.backdropFilter.includes('blur(15px)') && getComputedStyle(titlebar).backdropFilter === 'none';
   })()`));
   const materials = await evaluate(`(() => {
@@ -624,12 +624,17 @@ try {
     const remained = read();
     state.setStudioGlass({ ...global, regions: { ...regions, composer: { ...regions.composer, blur: 22 } } });
     const changed = read();
+    const partial = { gloss: 52, transparency: 37 };
+    state.setStudioGlass({ ...global, regions: { composer: partial } });
+    const inheritedBlur = style('composer').backdropFilter;
+    state.setStudioGlass({ ...global, regions: { composer: { ...partial, blur: 0 } } });
+    const sharp = style('composer').backdropFilter;
     state.setStudioGlass({ ...global, regions: { ...regions, composer: { enabled: false } } });
     const off = read()[3];
     state.setStudioGlass({ ...global, regions, enabled: false });
     const disabled = [style('glass','::after').content, style('composer').backdropFilter, style('user').backdropFilter];
     state.setStudioGlass(global);
-    return { initial, invalid, remained, changed, off, disabled, restored: [style('composer').backdropFilter,
+    return { initial, invalid, remained, changed, inheritedBlur, sharp, off, disabled, restored: [style('composer').backdropFilter,
       style('glass','::before').backdropFilter, style('glass','::after').content] };
   })()`);
   assert.equal(materials.invalid, false);
@@ -643,9 +648,12 @@ try {
     if (i !== 3) assert.deepEqual(materials.changed[i], materials.initial[i], "Unrelated panels keep their material");
   }
   assert.ok(materials.changed[3][0].includes("blur(22px)"));
+  assert.ok(materials.inheritedBlur.includes("blur(1px)"), "Other composer settings retain the 1 px default");
+  assert.equal(materials.sharp, "none", "Explicit zero blur must override the default");
   assert.equal(materials.off[0], "none");
   assert.deepEqual(materials.disabled, ["none", "none", "none"]);
-  assert.ok(materials.restored[0].includes("blur(15px)") && materials.restored[1].includes("blur(15px)"));
+  assert.ok(materials.restored[0].includes("blur(1px)") && materials.restored[1].includes("blur(15px)"),
+    "Resetting the composer restores its own blur without changing the title bar");
   assert.equal(materials.restored[2], "none");
   const topJoins = await evaluate(`(() => {
     const state = ${active};
@@ -769,7 +777,8 @@ try {
     assert.deepEqual(row.sample, row.committed, "Dark, light and partially overridden surfaces match the final frame");
     assert.equal(row.zero[0], "none");
     assert.equal(row.zero[1], "none");
-    assert.equal(row.zero[2].includes("blur(7px)"), row.custom);
+    assert.ok(row.zero[2].includes(row.custom ? "blur(7px)" : "blur(1px)"),
+      "The global preview keeps the explicit or default composer blur");
   }
   await checkGlassReflections({ command, evaluate, display, ordinary, systemDisplay });
   assert.deepEqual(await display.read(), ordinary, "Reflection tests restore the caller's display preferences");
@@ -4536,6 +4545,8 @@ try {
   })()`);
   assert.deepEqual(constancy, ["menu", "sidebar", "titlebar", "user", "assistant", "composer"].map(k => [k, "true", true, true]),
     "Rebinding the six surfaces must not move or replace a switch or slider");
+  const composerBlur = () => evaluate(`${settingsRoot}.querySelector('[data-setting="region-composer-blur"]').value`);
+  assert.equal(await composerBlur(), "1", "The composer has an independent default blur");
   await controlChange("region-composer-blur", 17);
   assert.deepEqual((await readControlAction(session, 710)).action, { kind: "region-composer-blur", value: 17 });
   const sampleGloss = () => evaluate(`Number(getComputedStyle(${settingsRoot}.querySelector('.glass-diagram')).getPropertyValue('--ds-map-lustre'))`);
@@ -4551,7 +4562,7 @@ try {
   await ack(711, {});
   assert.deepEqual((await readControlAction(session, 712)).action, { kind: "region-composer-transparency", value: 37 });
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.glass-controls [data-setting]')].map(c => c.value)`),
-    ["1","8","80","37"], "A late preview write cannot replace a reset or subsequent edit");
+    ["1","1","80","37"], "A late preview write cannot replace a reset or subsequent edit");
   assert.equal(await sampleGloss(), .8, "The map returns to the inherited highlight after a reset");
   await ack(712, { transparency: 37 });
   await evaluate(`${settingsRoot}.querySelector('[data-reset="region-composer-transparency"]').click()`);

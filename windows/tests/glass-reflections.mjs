@@ -706,7 +706,7 @@ async function checkBackdropSampling({ command, evaluate, set }) {
     const style=getComputedStyle(${main});
     return [style.clipPath,style.overflow,style.borderRadius];
   })()`);
-  await set({ gloss: 0, blur: 12 });
+  await set({ gloss: 0, regions: { composer: { blur: 12 } } });
   assert.deepEqual(await geometry(), ["none", "clip", "16px"]);
   const contrast = async () => {
     const clip = await evaluate(`(() => {
@@ -725,7 +725,7 @@ async function checkBackdropSampling({ command, evaluate, set }) {
     })()`);
   };
   const blurred = await contrast();
-  await set({ gloss: 0, blur: 0 });
+  await set({ gloss: 0, regions: { composer: { blur: 0 } } });
   const sharp = await contrast();
   assert.ok(blurred <= 6 && sharp >= 20, JSON.stringify({ blurred, sharp }));
   await set({ enabled:false });

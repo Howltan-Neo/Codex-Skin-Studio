@@ -611,6 +611,7 @@ internal sealed partial class MainForm
         "composer" or "assistant" => 1,
         _ => 0,
       },
+      "blur" when region == "composer" => 1,
       "blur" => values.GetValueOrDefault("glass-blur", 12),
       "gloss" => values.GetValueOrDefault("glass-gloss", 80),
       _ => region switch { "sidebar" or "menu" or "titlebar" => 40, "composer" or "user" => 30, "assistant" => 14, _ => 0 },

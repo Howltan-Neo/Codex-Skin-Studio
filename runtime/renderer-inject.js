@@ -3677,6 +3677,9 @@
           !Number.isFinite(value.gloss) || value.gloss < 0 || value.gloss > 100) return false;
       const regions = readGlassAreas(value.regions);
       if (!regions) return false;
+      // Resolve this only for painting. Keep the saved overrides sparse so
+      // both reset actions restore 1 px and an explicit zero stays sharp.
+      regions.composer = { blur: 1, ...regions.composer };
       const next = { enabled: value.enabled, sidebar: value.sidebar, blur: value.blur, gloss: value.gloss,
         titlebar: value.titlebar === true, topFade: value.topFade ?? true, regions };
       if (studioGlass && JSON.stringify(studioGlass) === JSON.stringify(next)) return true;

@@ -2020,7 +2020,8 @@
       if (mixed) chromeGlass.control.title = chromeDescription + "部分开启，点击全部开启";
       const follow = followsGlass(activeArea);
       const active = Boolean(current.enabled ?? follow);
-      const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
+      const defaults = { enabled: Number(Boolean(follow)),
+        blur: activeArea === "composer" ? 1 : global("blur") ?? 12, gloss: global("gloss") ?? 80,
         transparency: ({ composer: 30, assistant: 14, user: 30 })[activeArea] ?? 40 };
       const mode = changed ? "已自定义" : "跟随默认";
       const message = !enabled ? "玻璃已关闭" : (active ? "已开启" : "已关闭") + " · " + mode;
