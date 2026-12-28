@@ -344,7 +344,8 @@ async function checkBreathing({ command, evaluate, move, set, settle, display, o
   const field = host + ".firstElementChild";
   const layer = `document.querySelector('body > [data-dream-orbit="' + ${field}.dataset.dreamOrbitAnchor + '"]')`;
   const motion = `${layer}.firstElementChild.getAnimations().find(a => a.id === "ds-orbit")`;
-  const state = () => evaluate(`[${layer}?.hasAttribute("data-following"), ${motion}.playState]`);
+  const state = () => evaluate(`[${layer}?.hasAttribute("data-following"),
+    ...Array.from(${layer}.children, beam => beam.getAnimations().find(a => a.id === "ds-orbit").playState)]`);
   await move(6, 6);
   await set({enabled:false});
   await evaluate(`${host}.style.zIndex = "10"`);
@@ -356,22 +357,33 @@ async function checkBreathing({ command, evaluate, move, set, settle, display, o
     const clip = await evaluate(`(() => {
       const layer = ${layer}, field = ${field}, travel = ${motion};
       const box = field.getBoundingClientRect(), rim = layer.getBoundingClientRect();
-      const glow = layer.firstElementChild.getAnimations().find(a => a.animationName === "ds-orbit-breathe");
-      glow.pause();
-      glow.currentTime = 1900;
-      travel.pause();
+      const pair = Array.from(layer.children, beam => {
+        const glow = beam.getAnimations().find(a => a.animationName === "ds-orbit-breathe");
+        glow.pause();
+        glow.currentTime = glow.effect.getTiming().duration / 2;
+        const run = beam.getAnimations().find(a => a.id === "ds-orbit");
+        run.pause();
+        return run;
+      });
+      let symmetryError = 0;
       const frames = travel.effect.getKeyframes();
       const point = (from, to) => {
-        travel.currentTime = travel.effect.getTiming().duration * (frames[from].computedOffset + frames[to].computedOffset) / 2;
-        const m = new DOMMatrix(getComputedStyle(layer.firstElementChild).transform);
+        const time = travel.effect.getTiming().duration * (frames[from].computedOffset + frames[to].computedOffset) / 2;
+        for (const a of pair) a.currentTime = time;
+        const [m,n] = pair.map(a => new DOMMatrix(getComputedStyle(a.effect.target).transform));
+        symmetryError = Math.max(symmetryError, Math.abs(m.m41+n.m41-field.offsetWidth), Math.abs(m.m42+n.m42-field.offsetHeight));
         return [Math.round(m.m41), Math.round(m.m42)];
       };
+      for (let i = 1; i < frames.length; ++i) point(i-1, i);
       return { positions:[point(9,10),point(18,19),point(27,28),point(0,1)],
+        count:pair.length, symmetryError, duration:travel.effect.getTiming().duration,
         error: Math.max(...["left","top","right","bottom"].map(k => Math.abs(box[k]-rim[k]))),
         inert: layer.inert && getComputedStyle(layer).pointerEvents === "none",
         clip: {x:box.x + box.width/2 - 24, y:box.y, width:48, height:16, scale:1/devicePixelRatio} };
     })()`);
     assert.ok(clip.error < 1 && clip.inert, JSON.stringify(clip));
+    assert.ok(clip.count === 2 && clip.symmetryError < .01, JSON.stringify(clip));
+    assert.ok(clip.duration >= 11500, "Even the shortest idle lap should be unhurried");
     assert.deepEqual(clip.positions, [[419,70],[210,139],[1,70],[210,1]], "Clockwise, with a continuous path through the corners");
     const photo = async () => (await command("Page.captureScreenshot", { format: "png", clip: clip.clip })).data;
     const on = await photo();
@@ -382,36 +394,54 @@ async function checkBreathing({ command, evaluate, move, set, settle, display, o
     const delta = await evaluate(`(async () => {
       const read = ${readPixels}, a = await read("${on}"), b = await read("${off}");
       const diff = a.map((v,i) => Math.abs(v-b[i]));
-      return [Math.max(...diff), Math.max(...diff.slice(-48*4*4))];
+      const centre = a.slice(4*24,4*24+3);
+      return [Math.max(...diff), Math.max(...diff.slice(48*4*4)), Math.max(...centre)-Math.min(...centre)];
     })()`);
-    assert.ok(delta[0] > 12 && delta[1] < 4, "Paint the outline only: " + scheme + " " + delta);
-    console.log(scheme, zoom, "orbit edge / interior delta", ...delta);
+    assert.ok(delta[0] > 12 && delta[1] < 4 && delta[2] > 24, "Keep the strip coloured with no white core or spill: " + scheme + " " + delta);
+    console.log(scheme, zoom, "orbit edge / interior delta and centre colour spread", ...delta);
     await move(90, 115);
     await settle();
     assert.ok(await evaluate(`${field}.hasAttribute("data-dream-reflection-anchor")`), "Pointer light survives disabling the orbit");
     await move(5, 5);
     await settle();
   }
-  await evaluate(`${host}.style.zoom = "1"; ${host}.style.zIndex = "2147483000"`);
+  await evaluate(`${host}.style.zoom = "1"`);
   await set({});
   await settle();
+  await evaluate(`(() => {
+    const incoming = document.createElement("div");
+    incoming.id = "incoming-composer";
+    incoming.className = "ComposerLayoutBody";
+    incoming.style.cssText = "position:fixed;left:30px;top:100px;width:400px;height:100px;z-index:11";
+    document.body.append(incoming);
+  })()`);
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(${layer}).display`), "none",
+    "Do not project the old editor's strip through the new surface");
+  await evaluate(`document.getElementById("incoming-composer").remove(); ${host}.style.zIndex = "2147483000"`);
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(${layer}).display`), "block");
   await move(125, 100);
   await settle();
-  assert.deepEqual(await state(), [true, "paused"], "Pointer takes over the perimeter");
+  assert.deepEqual(await state(), [true, "paused", "paused"], "Pointer takes over the perimeter");
   await evaluate(`${field}.firstElementChild.dispatchEvent(new KeyboardEvent("keydown", { key:"a", bubbles:true }))`);
   await settle();
-  assert.deepEqual(await state(), [false, "running"], "Typing resumes the orbit under a stationary mouse");
+  assert.deepEqual(await state(), [false, "running", "running"], "Typing resumes the orbit under a stationary mouse");
   await evaluate(`${host}.savedTravel = ${motion}; ${host}.style.height="192px"`);
   await settle();
   assert.deepEqual(await evaluate(`[${host}.savedTravel === ${motion}, ${layer}.offsetHeight]`), [true,192],
     "Multiline typing must not start a new animation");
+  assert.ok(await evaluate(`(() => {
+    const [a,b] = Array.from(${layer}.children, beam => new DOMMatrix(getComputedStyle(beam).transform));
+    return Math.abs(a.m41+b.m41-420)<.01 && Math.abs(a.m42+b.m42-192)<.01;
+  })()`), "The two strips remain opposite after the editor grows");
   await evaluate(`${host}.style.height="140px"`);
   await display.apply({...ordinary,"prefers-reduced-motion":"reduce"});
   await settle();
   assert.equal(await evaluate(`!!${layer}`), false);
   await display.apply(ordinary);
   await settle();
-  assert.deepEqual(await state(), [false,"running"]);
+  assert.deepEqual(await state(), [false,"running","running"]);
   await set({regions:{composer:{gloss:0}}});
   assert.equal(await evaluate(`!!${layer}`), false);
   await move(5, 5);

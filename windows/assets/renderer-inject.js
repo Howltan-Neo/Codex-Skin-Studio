@@ -961,7 +961,7 @@
   const composerSurface = '[class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary, ' +
     '[data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full';
 
-  // Move a small, pre-painted highlight along a rounded rectangle. Timing
+  // Move two small, pre-painted strips along a rounded rectangle. Timing
   // follows distance, not angle, so it doesn't race along the long edges.
   // Only a size change rebuilds this path. No script runs on animation frames.
   const breathing = (() => {
@@ -993,14 +993,16 @@
       point(1, radius, 270, lineY);
       corner(radius, radius, 270);
       for (const f of frames) f.offset /= distance;
-      return { frames, duration: Math.max(4900, Math.min(14000, distance * 4.7)) };
+      // Give the narrow timer a slow lap too, even when its label is short.
+      return { frames, duration: Math.max(11500, Math.min(32000, distance * 11)) };
     }
     function stop(node, track) {
       sizes?.unobserve(node);
-      track.travel?.cancel();
+      track.travels?.forEach(animation => animation.cancel());
       track.slot?.remove();
       node.removeAttribute("data-dream-orbit-anchor");
-      track.slot = track.travel = track.geometry = null;
+      track.slot = track.travels = track.geometry = null;
+      track.covered = false;
     }
     function resize(node, track) {
       const css = window.getComputedStyle(node);
@@ -1022,7 +1024,7 @@
         slot.setAttribute("data-dream-orbit", name);
         slot.style.positionAnchor = name;
         slot.style.setProperty("--ds-orbit-strength", String(level));
-        slot.appendChild(document.createElement("span"));
+        slot.append(document.createElement("span"), document.createElement("span"));
         owned.add(slot);
         node.setAttribute("data-dream-orbit-anchor", name);
         document.body.appendChild(slot);
@@ -1032,26 +1034,61 @@
       const slot = track.slot;
       slot.style.zoom = String(scale / (document.body.currentCSSZoom || 1));
       slot.style.borderRadius = radius + "px";
-      slot.style.setProperty("--ds-orbit-length", Math.min(222, w * .49) + "px");
+      slot.style.setProperty("--ds-orbit-length", Math.min(182, w * .42) + "px");
       const { frames, duration } = path(w, h, radius);
-      const beam = slot.firstElementChild;
-      if (track.travel) {
-        const phase = track.travel.effect.getComputedTiming().progress ?? 0;
-        track.travel.effect.setKeyframes(frames);
-        track.travel.effect.updateTiming({ duration });
-        track.travel.currentTime = phase * duration;
+      if (track.travels) {
+        const phase = track.travels[0].effect.getComputedTiming().progress ?? 0;
+        for (const animation of track.travels) {
+          animation.effect.setKeyframes(frames);
+          animation.effect.updateTiming({ duration });
+          animation.currentTime = phase * duration;
+        }
       } else {
-        track.travel = beam.animate(frames, { duration, iterations: Infinity });
-        track.travel.id = "ds-orbit";
+        // Half of this path is the exact 180° reflection of the first half.
+        // iterationStart keeps that relationship through pause and retiming.
+        track.travels = Array.from(slot.children, (beam, index) => {
+          const animation = beam.animate(frames, { duration, iterations: Infinity, iterationStart: index / 2 });
+          animation.id = "ds-orbit";
+          return animation;
+        });
         follow(node, node.hasAttribute("data-dream-reflection-anchor"));
       }
     }
     function follow(node, hovering) {
       const track = tracks.get(node);
-      if (!track?.travel) return;
+      if (!track?.travels) return;
       track.slot.toggleAttribute("data-following", hovering);
-      if (hovering) track.travel.pause();
-      else if (track.travel.playState === "paused") track.travel.play();
+      for (const animation of track.travels) {
+        if (hovering || track.covered) animation.pause();
+        else if (animation.playState === "paused") animation.play();
+      }
+    }
+    // During a route transition an old and a new editor can briefly overlap.
+    // Body-level anchors do not inherit their stacking order. Resolve it only
+    // when surfaces appear, disappear or change size, never on a timer tick.
+    function resolveOverlap() {
+      const items = Array.from(tracks).filter(([,track]) => track.slot);
+      const covered = new Set();
+      if (items.length > 1) {
+        const boxes = items.map(([node]) => node.getBoundingClientRect());
+        for (let i = 0; i < items.length - 1; ++i) {
+          for (let j = i + 1; j < items.length; ++j) {
+            const a = boxes[i], b = boxes[j];
+            const left = Math.max(a.left,b.left), right = Math.min(a.right,b.right);
+            const top = Math.max(a.top,b.top), bottom = Math.min(a.bottom,b.bottom);
+            if (right - left <= 1 || bottom - top <= 1) continue;
+            const front = document.elementFromPoint((left + right)/2, (top + bottom)/2);
+            if (items[i][0].contains(front)) covered.add(items[j][0]);
+            else if (items[j][0].contains(front)) covered.add(items[i][0]);
+          }
+        }
+      }
+      for (const [node, track] of items) {
+        if (!!track.covered === covered.has(node)) continue;
+        track.covered = covered.has(node);
+        track.slot.toggleAttribute("data-covered", track.covered);
+        follow(node, track.slot.hasAttribute("data-following"));
+      }
     }
     function collect(root) {
       if (!observer || !root?.querySelectorAll) return;
@@ -1065,12 +1102,15 @@
     }
     function reconcile(records) {
       if (!observer) return;
+      let removed = false;
       for (const [node, track] of tracks) {
         if (node.isConnected && node.matches(composerSurface) && !node.closest('[data-app-shell-active-page="false"]')) continue;
         stop(node, track);
         observer.unobserve(node);
         tracks.delete(node);
+        removed = true;
       }
+      if (removed) resolveOverlap();
       for (const record of records) {
         if (record.attributeName === "data-app-shell-active-page") collect(record.target);
         if (record.type !== "childList") continue;
@@ -1107,6 +1147,7 @@
           const track = tracks.get(target);
           if (track?.slot) resize(target, track);
         }
+        resolveOverlap();
       });
       observer = new IntersectionObserver(entries => {
         for (const {target, intersectionRatio} of entries) {
@@ -1115,6 +1156,7 @@
           if (intersectionRatio >= .98 && target.isConnected) resize(target, track);
           else stop(target, track);
         }
+        resolveOverlap();
       }, { threshold: [.98] });
       collect(document.body);
     }
