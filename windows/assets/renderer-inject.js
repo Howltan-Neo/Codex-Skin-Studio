@@ -954,12 +954,220 @@
 
   const studioAreas = ["sidebar", "menu", "titlebar", "composer", "assistant", "user"];
   const timeline = "[data-app-action-timeline-scroll], .thread-scroll-container";
+  // Keep only the two outer edges of each contiguous group. The glass and
+  // its moving reflection must both stop at a user message or separator.
+  const readingRuns = new WeakMap();
   let timelineQuietAt = 0;
+  const composerSurface = '[class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary, ' +
+    '[data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full';
+
+  // Move two small, pre-painted strips along a rounded rectangle. Timing
+  // follows distance, not angle, so it doesn't race along the long edges.
+  // Only a size change rebuilds this path. No script runs on animation frames.
+  const breathing = (() => {
+    const tracks = new Map();
+    const owned = new WeakSet();
+    let observer, sizes, serial = 0, level = 0;
+    function path(width, height, radius) {
+      const frames = [];
+      let distance = 0;
+      const point = (x, y, angle, step) => {
+        distance += step;
+        frames.push({ offset: distance, transform: "translate3d(" + x + "px," + y + "px,0) rotate(" + angle + "deg)" });
+      };
+      const r = Math.max(0, radius - 1);
+      const lineX = width - 2 * radius, lineY = height - 2 * radius;
+      const corner = (cx, cy, start) => {
+        for (let n = 1; n <= 8; n++) {
+          const a = start + n * 90 / 8, t = a * Math.PI / 180;
+          point(cx + r * Math.sin(t), cy - r * Math.cos(t), a, r * Math.PI / 16);
+        }
+      };
+      point(radius, 1, 0, 0);
+      point(width - radius, 1, 0, lineX);
+      corner(width - radius, radius, 0);
+      point(width - 1, height - radius, 90, lineY);
+      corner(width - radius, height - radius, 90);
+      point(radius, height - 1, 180, lineX);
+      corner(radius, height - radius, 180);
+      point(1, radius, 270, lineY);
+      corner(radius, radius, 270);
+      for (const f of frames) f.offset /= distance;
+      // Give the narrow timer a slow lap too, even when its label is short.
+      return { frames, duration: Math.max(11500, Math.min(32000, distance * 11)) };
+    }
+    function stop(node, track) {
+      sizes?.unobserve(node);
+      track.travels?.forEach(animation => animation.cancel());
+      track.slot?.remove();
+      node.removeAttribute("data-dream-orbit-anchor");
+      track.slot = track.travels = track.geometry = null;
+      track.covered = false;
+    }
+    function resize(node, track) {
+      const css = window.getComputedStyle(node);
+      const scale = node.currentCSSZoom || 1;
+      const box = node.getBoundingClientRect();
+      const w = box.width / scale, h = box.height / scale;
+      if (w < 24 || h < 18 || h > 680 || css.visibility !== "visible" ||
+          !css.getPropertyValue("--ds-reflective")) return stop(node, track);
+      const radius = Math.min(w / 2, h / 2, parseFloat(css.borderTopLeftRadius) || 0);
+      const geometry = [w, h, radius, scale].join("/");
+      if (geometry === track.geometry) return;
+      if (!track.slot) {
+        // Never replace a host anchor or add a child to the native text editor.
+        if (css.anchorName !== "none" && css.anchorName !== "--ds-reflection") return;
+        const name = "--ds-orbit-" + (++serial);
+        const slot = track.slot = document.createElement("span");
+        slot.inert = true;
+        slot.setAttribute("aria-hidden", "true");
+        slot.setAttribute("data-dream-orbit", name);
+        slot.style.positionAnchor = name;
+        slot.style.setProperty("--ds-orbit-strength", String(level));
+        slot.append(document.createElement("span"), document.createElement("span"));
+        owned.add(slot);
+        node.setAttribute("data-dream-orbit-anchor", name);
+        document.body.appendChild(slot);
+        sizes.observe(node);
+      }
+      track.geometry = geometry;
+      const slot = track.slot;
+      slot.style.zoom = String(scale / (document.body.currentCSSZoom || 1));
+      slot.style.borderRadius = radius + "px";
+      slot.style.setProperty("--ds-orbit-length", Math.min(182, w * .42) + "px");
+      const { frames, duration } = path(w, h, radius);
+      if (track.travels) {
+        const phase = track.travels[0].effect.getComputedTiming().progress ?? 0;
+        for (const animation of track.travels) {
+          animation.effect.setKeyframes(frames);
+          animation.effect.updateTiming({ duration });
+          animation.currentTime = phase * duration;
+        }
+      } else {
+        // Half of this path is the exact 180° reflection of the first half.
+        // iterationStart keeps that relationship through pause and retiming.
+        track.travels = Array.from(slot.children, (beam, index) => {
+          const animation = beam.animate(frames, { duration, iterations: Infinity, iterationStart: index / 2 });
+          animation.id = "ds-orbit";
+          return animation;
+        });
+        follow(node, node.hasAttribute("data-dream-reflection-anchor"));
+      }
+    }
+    function follow(node, hovering) {
+      const track = tracks.get(node);
+      if (!track?.travels) return;
+      track.slot.toggleAttribute("data-following", hovering);
+      for (const animation of track.travels) {
+        if (hovering || track.covered) animation.pause();
+        else if (animation.playState === "paused") animation.play();
+      }
+    }
+    // During a route transition an old and a new editor can briefly overlap.
+    // Body-level anchors do not inherit their stacking order. Resolve it only
+    // when surfaces appear, disappear or change size, never on a timer tick.
+    function resolveOverlap() {
+      const items = Array.from(tracks).filter(([,track]) => track.slot);
+      const covered = new Set();
+      if (items.length > 1) {
+        const boxes = items.map(([node]) => node.getBoundingClientRect());
+        for (let i = 0; i < items.length - 1; ++i) {
+          for (let j = i + 1; j < items.length; ++j) {
+            const a = boxes[i], b = boxes[j];
+            const left = Math.max(a.left,b.left), right = Math.min(a.right,b.right);
+            const top = Math.max(a.top,b.top), bottom = Math.min(a.bottom,b.bottom);
+            if (right - left <= 1 || bottom - top <= 1) continue;
+            const front = document.elementFromPoint((left + right)/2, (top + bottom)/2);
+            if (items[i][0].contains(front)) covered.add(items[j][0]);
+            else if (items[j][0].contains(front)) covered.add(items[i][0]);
+          }
+        }
+      }
+      for (const [node, track] of items) {
+        if (!!track.covered === covered.has(node)) continue;
+        track.covered = covered.has(node);
+        track.slot.toggleAttribute("data-covered", track.covered);
+        follow(node, track.slot.hasAttribute("data-following"));
+      }
+    }
+    function collect(root) {
+      if (!observer || !root?.querySelectorAll) return;
+      const watch = node => {
+        if (tracks.has(node) || !node.isConnected || node.closest('[data-app-shell-active-page="false"]')) return;
+        tracks.set(node, {});
+        observer.observe(node);
+      };
+      if (root.matches?.(composerSurface)) watch(root);
+      for (const node of root.querySelectorAll(composerSurface)) watch(node);
+    }
+    function reconcile(records) {
+      if (!observer) return;
+      let removed = false;
+      for (const [node, track] of tracks) {
+        if (node.isConnected && node.matches(composerSurface) && !node.closest('[data-app-shell-active-page="false"]')) continue;
+        stop(node, track);
+        observer.unobserve(node);
+        tracks.delete(node);
+        removed = true;
+      }
+      if (removed) resolveOverlap();
+      for (const record of records) {
+        if (record.attributeName === "data-app-shell-active-page") collect(record.target);
+        if (record.type !== "childList") continue;
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && !owned.has(node) && !node.closest("[data-turn-transcript]")) collect(node);
+        }
+      }
+    }
+    function sync(enabled) {
+      const row = studioGlass?.regions.composer;
+      const strength = enabled && row?.breathing !== false && row?.enabled !== false ? (row?.gloss ?? studioGlass.gloss) / 100 : 0;
+      if (!strength) {
+        observer?.disconnect();
+        sizes?.disconnect();
+        for (const [node, track] of tracks) stop(node, track);
+        tracks.clear();
+        observer = sizes = null;
+        level = 0;
+        return;
+      }
+      if (observer) {
+        if (level !== strength) {
+          level = strength;
+          for (const {slot} of tracks.values()) slot?.style.setProperty("--ds-orbit-strength", String(level));
+        }
+        return;
+      }
+      if (!document.body || typeof IntersectionObserver !== "function" || typeof ResizeObserver !== "function" ||
+          !window.CSS?.supports?.("anchor-name: attr(data-dream-orbit-anchor type(<custom-ident>))") ||
+          !window.Element?.prototype?.animate) return;
+      level = strength;
+      sizes = new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          const track = tracks.get(target);
+          if (track?.slot) resize(target, track);
+        }
+        resolveOverlap();
+      });
+      observer = new IntersectionObserver(entries => {
+        for (const {target, intersectionRatio} of entries) {
+          const track = tracks.get(target);
+          if (!track) continue;
+          if (intersectionRatio >= .98 && target.isConnected) resize(target, track);
+          else stop(target, track);
+        }
+        resolveOverlap();
+      }, { threshold: [.98] });
+      collect(document.body);
+    }
+    return { sync, follow, reconcile, owns: node => owned.has(node) };
+  })();
   // One light across the whole outline, including both arcs at a corner. Move
   // a small texture under stationary masks. Never repaint the wallpaper, write
   // coordinates on the root or measure the transcript for every mouse event.
   const reflections = (() => {
-    const composer = '[class*="ComposerLayoutBody"]';
+    const composer = composerSurface;
+    const reply = '[data-dream-reading], [data-local-conversation-final-assistant], [data-message-author-role="assistant"]';
     const selector = [composer, '[data-user-message-bubble]', '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
       '[data-message-author-role="assistant"]', '[data-dream-reading]',
       '.message-bubble', '[data-dot-request-card]'].join(",");
@@ -971,7 +1179,7 @@
     // Adding even a hidden child inside a native composer can force style
     // resolution over the entire conversation. Anchor outside that tree.
     // The Studio popover has its own shadow root and top-layer stacking.
-    let clipping, resizing, anchored, dirty;
+    let clipping, resizing, anchored, dirty, reading, banded, bandTop, bandHeight, scrollFrame, resume;
     const mounted = () => surface?.isConnected && light.parentNode === (workspace ? surface : document.body);
     const invalidate = () => {
       if (!surface || removal) return;
@@ -983,7 +1191,7 @@
       const level = css.getPropertyValue("--ds-lustre");
       if (!level || !css.getPropertyValue("--ds-reflective")) return false;
       const zoom = scale / (document.body.currentCSSZoom || 1);
-      if (anchored) {
+      if (anchored && !banded) {
         const box = light.getBoundingClientRect();
         // An intervening anchor scope or an animated native transform may
         // isolate the target. Do not replace the application's own anchor.
@@ -993,7 +1201,7 @@
           anchored = false;
         }
       }
-      if (!anchored) {
+      if (!anchored || banded) {
         light.style.left = r.left / scale + "px";
         light.style.top = r.top / scale + "px";
         light.style.width = r.width / scale + "px";
@@ -1005,6 +1213,31 @@
       light.toggleAttribute("data-joined", css.getPropertyValue("--ds-joined-reading").trim() === "yes");
       dirty = false;
       return true;
+    }
+    // A long answer can be thousands of pixels tall. Keep the same beam
+    // and mask over a short strip. Its artificial ends are always beyond
+    // the 200 px light falloff, even as the response grows under the mouse.
+    function readingBox(rect, scale) {
+      const run = readingRuns.get(surface);
+      const top = run ? run.first.getBoundingClientRect().top : rect.top;
+      const bottom = run ? run.last.getBoundingClientRect().bottom : rect.bottom;
+      const height = (bottom - top) / scale;
+      const slice = Math.min(height, 544);
+      const start = Math.max(0, Math.min(height - slice, Math.floor(((targetY - top) / scale - 224) / 96) * 96));
+      const y = top + start * scale;
+      if (y !== bandTop || slice !== bandHeight) {
+        previous = 0;
+        dirty = true;
+        bandTop = y;
+        bandHeight = slice;
+      }
+      if (dirty || !anchored) {
+        const view = scrollFrame?.getBoundingClientRect();
+        const cut = view && [view.top - y, rect.right - view.right, y + slice * scale - view.bottom, view.left - rect.left];
+        light.style.clipPath = cut?.some(d => d > .5)
+          ? "inset(" + cut.map(d => Math.max(0, d / scale) + "px").join(" ") + ")" : "";
+      }
+      return { left: rect.left, top: y, width: rect.width, height: slice * scale };
     }
     function makeSlot() {
       const slot = document.createElement("span");
@@ -1028,7 +1261,7 @@
       return pageSlot;
     }
     function mountOutside(css) {
-      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate")) &&
+      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate") || surface.hasAttribute("data-dream-orbit-anchor")) &&
         window.CSS?.supports?.("position-anchor: --ds-reflection");
       if (anchored) {
         surface.setAttribute("data-dream-reflection-anchor", "");
@@ -1039,6 +1272,7 @@
         clipping = new IntersectionObserver((entries, observer) => {
           const { target, boundingClientRect: box, intersectionRect: view, isIntersecting } = entries.at(-1);
           if (observer !== clipping || target !== surface || workspace) return;
+          if (banded) return;
           if (!isIntersecting) return hide();
           const scale = target.currentCSSZoom || 1;
           const cut = [view.top - box.top, box.right - view.right, box.bottom - view.bottom, view.left - box.left];
@@ -1050,12 +1284,16 @@
       if (typeof ResizeObserver === "function") {
         resizing = new ResizeObserver(invalidate);
         resizing.observe(surface);
+        if (reading && scrollFrame) resizing.observe(scrollFrame);
+        if (reading && readingRuns.has(surface)) resizing.observe(surface.parentElement);
       }
     }
     const hide = () => {
+      cancelResume();
       if (frame) window.cancelAnimationFrame(frame);
       frame = previous = 0;
       if (surface) {
+        breathing.follow(surface, false);
         document.removeEventListener("pointerleave", leave);
         document.removeEventListener("keydown", leave, true);
         document.removeEventListener("pointerdown", leave, true);
@@ -1067,7 +1305,8 @@
         resizing?.disconnect();
         clipping = resizing = null;
         if (anchored) surface.removeAttribute("data-dream-reflection-anchor");
-        anchored = dirty = false;
+        anchored = dirty = reading = banded = false;
+        scrollFrame = bandTop = bandHeight = null;
         workspace = surface = null;
       }
       lastTarget = null;
@@ -1080,6 +1319,7 @@
       light.removeAttribute("style");
       light.removeAttribute("data-anchored");
       light.removeAttribute("data-joined");
+      light.removeAttribute("data-reading");
       light.removeAttribute("data-dream-reflection");
       point.removeAttribute("style");
       point.removeAttribute("data-smooth");
@@ -1089,6 +1329,7 @@
     };
     function leave() {
       if (!surface || removal) return;
+      breathing.follow(surface, false);
       light.removeAttribute("data-lit");
       light.part.remove("illuminated");
       lastTarget = null;
@@ -1099,9 +1340,18 @@
     function paint(time) {
       frame = 0;
       if (!mounted() || document.hidden) return hide();
-      const r = surface.getBoundingClientRect();
+      let r = surface.getBoundingClientRect();
       const scale = surface.currentCSSZoom || 1;
-      if (!r.width || !r.height || r.height > 680 * scale) return hide();
+      if (!r.width || !r.height || (!reading && r.height > 680 * scale)) return hide();
+      if (reading) {
+        // Keep native anchoring for short standalone replies. After growing
+        // into a strip, keep it until exit to avoid toggling at line breaks.
+        if (!banded && (r.height > 544 * scale || readingRuns.has(surface))) {
+          banded = dirty = true;
+          light.style.bottom = light.style.right = "auto";
+        }
+        if (banded) r = readingBox(r, scale);
+      }
       if (!workspace && (dirty || !anchored) && !position(r, scale)) return hide();
       // Keep the highlight continuous across rounded corners, even when
       // hit-testing briefly returns the transparent area outside the curve.
@@ -1135,29 +1385,69 @@
       y = py;
       point.style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0)";
       if (!light.hasAttribute("data-lit")) {
+        breathing.follow(surface, true);
         light.setAttribute("data-lit", "");
         light.part.add("illuminated");
       }
     }
-    // While the list glides under the pointer Chromium can report a new
-    // target on every frame. Do not anchor, measure and tear down a light
-    // for each passing row. No timer or animation is needed to resume.
+    // Streaming can scroll a reply without another mouse event. Recheck
+    // only a previously lit reply once scrolling stops, never every row
+    // that passes the cursor. Don't retain any detached message elements.
+    function cancelResume() {
+      if (!resume) return;
+      clearTimeout(resume);
+      resume = 0;
+      document.removeEventListener("pointerleave", cancelResume);
+      document.removeEventListener("pointerdown", cancelResume, true);
+      document.removeEventListener("keydown", cancelResume, true);
+      window.removeEventListener("blur", cancelResume);
+    }
+    function resumeReading() {
+      const wait = timelineQuietAt - now();
+      if (wait > 0) {
+        resume = setTimeout(resumeReading, Math.ceil(wait));
+        return;
+      }
+      cancelResume();
+      if (!active || surface || document.hidden) return;
+      const target = document.elementFromPoint(targetX, targetY);
+      if (target?.closest(reply) && target.matches(":hover")) {
+        move({ target, clientX: targetX, clientY: targetY });
+      }
+    }
     function scrolled(event) {
       const target = event.target;
-      if (target?.matches?.(timeline)) timelineQuietAt = now() + 120;
-      if (surface && (target === window || target === document || target?.contains?.(surface))) hide();
+      const list = target?.matches?.(timeline);
+      if (list) timelineQuietAt = now() + 120;
+      if (!surface || !(target === window || target === document || target?.contains?.(surface))) return;
+      const recheck = list && reading && light.hasAttribute("data-lit");
+      hide();
+      if (recheck) {
+        resume = setTimeout(resumeReading, 125);
+        document.addEventListener("pointerleave", cancelResume);
+        document.addEventListener("pointerdown", cancelResume, true);
+        document.addEventListener("keydown", cancelResume, true);
+        window.addEventListener("blur", cancelResume);
+      }
     }
     function move(event) {
       if (event.pointerType === "touch" || event.buttons || document.hidden ||
           document.documentElement.hasAttribute("data-dream-viewport-changing")) {
-        if (surface) hide();
+        if (surface || resume) hide();
         return;
       }
       // The workbench lives in a shadow tree. Reuse the same light there,
       // without walking composed paths for ordinary conversation events.
       const dock = event.target.hasAttribute?.("data-codex-skin-studio");
       const target = dock ? event.composedPath()[0] : event.target;
-      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) return;
+      if (!dock && now() < timelineQuietAt && target.closest?.(timeline) && !target.closest(composer)) {
+        if (resume) {
+          targetX = event.clientX;
+          targetY = event.clientY;
+        }
+        return;
+      }
+      if (resume) cancelResume();
       if (target !== lastTarget) {
         enter(target, dock);
         lastTarget = target;
@@ -1182,19 +1472,26 @@
       // surface. Only a rule that paints the outer glass can own the light.
       let css;
       while (next) {
-        if (next === surface && mounted()) return;
+        if (surface && (next === surface || (reading && readingRuns.has(next) &&
+            readingRuns.get(next) === readingRuns.get(surface))) && mounted()) return;
         css = window.getComputedStyle(next);
         if (css.getPropertyValue("--ds-reflective")) break;
         next = dock ? null : next.parentElement?.closest(selector);
       }
       hide();
       if (!next || next.isContentEditable ||
-          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0 ||
-          next.offsetHeight > 680) return;
+          Number(css.getPropertyValue("--ds-light-level") || css.getPropertyValue("--ds-live-light") || studioGlass.gloss) <= 0) return;
+      const isReply = !dock && next.matches(reply);
+      if (!isReply && next.offsetHeight > 680) return;
       light = dock ? (dockSlot ??= makeSlot()) : pageSlotForBody();
       point = light.firstElementChild;
       light.setAttribute("data-dream-reflection", "");
       surface = next;
+      reading = isReply;
+      if (reading) {
+        light.setAttribute("data-reading", "");
+        scrollFrame = surface.closest(timeline);
+      }
       halo = next.matches(composer) ? 12 : 1;
       if (dock) {
         surface.appendChild(light);
@@ -1214,6 +1511,7 @@
       const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
         !studioFocused && !document.hidden && !motion?.matches && typeof window.requestAnimationFrame === "function" &&
         (studioGlass.gloss > 0 || ["composer", "assistant", "user"].some(area => studioGlass.regions[area]?.gloss > 0));
+      breathing.sync(enabled);
       if (!enabled) {
         hide();
         pageSlot?.remove();
@@ -1231,6 +1529,7 @@
       sync();
     }
     function dispose() {
+      breathing.sync(false);
       hide();
       motion?.removeEventListener?.("change", sync);
       document.removeEventListener?.("pointermove", move, true);
@@ -1254,6 +1553,10 @@
       const row = source[area];
       if (!row || Array.isArray(row) || typeof row !== "object") return null;
       const clean = {};
+      if (Object.hasOwn(row, "breathing")) {
+        if (area !== "composer" || typeof row.breathing !== "boolean") return null;
+        clean.breathing = row.breathing;
+      }
       if (Object.hasOwn(row, "enabled")) {
         if (typeof row.enabled !== "boolean") return null;
         clean.enabled = row.enabled;
@@ -2536,22 +2839,27 @@
     return plateIds.get(node);
   };
   const clearPlate = (node) => {
+    readingRuns.delete(node);
     node.removeAttribute?.("data-dream-plate");
     node.removeAttribute?.("data-dream-plate-from");
   };
   const joinRows = (parent) => {
     if (!parent?.isConnected) return;
-    let first, joined = false;
+    let run, joined = false;
     const open = (row) => row?.getAttribute("data-dream-reading") === "open";
     for (const row of parent.children) {
       const more = open(row) && open(row.nextElementSibling);
-      if (first || more) {
+      if (run || more) {
         joined = true;
-        setAttribute(row, "data-dream-plate", first && more ? "" : plateId(row));
-        if (!more) setAttribute(row, "data-dream-plate-from", plateId(first));
-        else row.removeAttribute("data-dream-plate-from");
+        run ??= { first: row };
+        readingRuns.set(row, run);
+        setAttribute(row, "data-dream-plate", row !== run.first && more ? "" : plateId(row));
+        if (!more) {
+          run.last = row;
+          setAttribute(row, "data-dream-plate-from", plateId(run.first));
+          run = null;
+        } else row.removeAttribute("data-dream-plate-from");
       } else if (row.hasAttribute("data-dream-plate")) clearPlate(row);
-      first = more ? first || row : null;
     }
     parent.toggleAttribute("data-dream-plates", joined);
   };
@@ -3563,9 +3871,11 @@
     const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/(?:project-selector|activity-header|user-message)|bg-user-message|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
       reflections.prune();
+      breathing.reconcile(records);
       const changed = records.filter((record) => {
         if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
-            reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
+            (reflections.owns(record.addedNodes[0] ?? record.removedNodes[0]) ||
+             breathing.owns(record.addedNodes[0] ?? record.removedNodes[0]))) return false;
         if (record.type !== "attributes") return !inlineContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
         if (record.attributeName === "data-open" && !record.target.closest?.(transcript)) return false;
@@ -3677,6 +3987,9 @@
           !Number.isFinite(value.gloss) || value.gloss < 0 || value.gloss > 100) return false;
       const regions = readGlassAreas(value.regions);
       if (!regions) return false;
+      // Resolve this only for painting. Keep the saved overrides sparse so
+      // both reset actions restore 1 px and an explicit zero stays sharp.
+      regions.composer = { blur: 1, ...regions.composer };
       const next = { enabled: value.enabled, sidebar: value.sidebar, blur: value.blur, gloss: value.gloss,
         titlebar: value.titlebar === true, topFade: value.topFade ?? true, regions };
       if (studioGlass && JSON.stringify(studioGlass) === JSON.stringify(next)) return true;

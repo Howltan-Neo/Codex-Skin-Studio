@@ -232,6 +232,9 @@ internal sealed partial class DreamSkinService : IDisposable
             if (!regions.TryGetProperty(name, out var region) || region.ValueKind != JsonValueKind.Object) continue;
             if (region.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
               values[$"region-{name}-enabled"] = enabled.GetBoolean() ? 1 : 0;
+            if (name == "composer" && region.TryGetProperty("breathing", out var breathing) &&
+                breathing.ValueKind is JsonValueKind.True or JsonValueKind.False)
+              values["region-composer-breathing"] = breathing.GetBoolean() ? 1 : 0;
             foreach (var field in new[] { "blur", "gloss", "transparency" })
               if (region.TryGetProperty(field, out var number) && number.ValueKind == JsonValueKind.Number &&
                   number.TryGetInt32(out var value) && value >= 0 && value <= (field == "blur" ? 24 : 100))

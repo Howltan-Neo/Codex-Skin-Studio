@@ -458,7 +458,7 @@
       }
       .glass-controls { min-width: 0; }
       .glass-controls .setting { min-height: 2.85em; }
-      .glass-fade { margin-top: .65em; padding-top: .4em; border-top: 1px solid var(--line); }
+      .glass-breathing, .glass-fade { margin-top: .65em; padding-top: .4em; border-top: 1px solid var(--line); }
       .glass-chrome { margin-bottom: .55em; }
       .glass-editor .setting-caption:has(small) { flex-wrap: wrap; gap: .15em .7em; }
       .glass-editor .setting-caption small { color: var(--muted); font-size: .87em; }
@@ -991,8 +991,8 @@
         .dock-content .studio-controls-group.glass-editor { padding-block: .62em; }
         .glass-editor .glass-head { margin-block-end: .16em; }
         .glass-editor .glass-chrome { margin-block-end: .22em; }
-        .glass-editor .glass-fade { margin-top: .28em; padding-top: .22em; }
-        .glass-editor :is(.glass-fade, .glass-chrome) .setting { padding-block: .16em; }
+        .glass-editor :is(.glass-breathing, .glass-fade) { margin-top: .28em; padding-top: .22em; }
+        .glass-editor :is(.glass-breathing, .glass-fade, .glass-chrome) .setting { padding-block: .16em; }
       }
       @container workspace (max-height: 39em) {
         .dock-content { padding-block: .42em; gap: .36em; }
@@ -1928,7 +1928,8 @@
     regionStatus.setAttribute("aria-live", "polite");
     const regionReset = button(regionHead, "复位", () => {
       const area = activeArea;
-      const layers = regional.map(([item, field]) => ({ kind: regionKey(area, field), value: -1 }));
+      const layers = [...regional.map(([, field]) => ({ kind: regionKey(area, field), value: -1 })),
+        ...(area === "composer" ? [{ kind: regionKey(area, "breathing"), value: -1 }] : [])];
       pulse(regionReset);
       void run({ kind: regionKey(area, "reset"), value: 0 }, layers);
     }, "reset");
@@ -1956,6 +1957,11 @@
       ["透明度", "transparency", {}],
     ].map(([label, field, options]) =>
       [setting(label, regionKey(activeArea, field), { ...options, regional: true, container: regionControls }), field]);
+    const breathingRow = regionNode(editor, "glass-breathing");
+    const breathing = setting("边框呼吸光", regionKey("composer", "breathing"), {
+      options: [[0, "关闭"], [1, "开启"]], regional: true, container: breathingRow,
+      description: "空闲或输入时沿边框移动，鼠标经过时跟随指针",
+    });
     const fadeRow = regionNode(editor, "glass-fade");
     const topFade = setting("顶部渐变", "glass-top-fade", {
       options: [[0, "关闭"], [1, "开启"]], container: fadeRow,
@@ -1997,7 +2003,7 @@
       const global = field => pendingSettings.get("glass-" + field)?.value ?? state.glass?.[field];
       const overrides = area => {
         const row = { ...state.glass?.regions?.[area] };
-        for (const [, field] of regional) {
+        for (const field of [...regional.map(([, field]) => field), ...(area === "composer" ? ["breathing"] : [])]) {
           const latest = pendingSettings.get(regionKey(area, field));
           if (latest?.value === -1) delete row[field];
           else if (latest) row[field] = latest.value;
@@ -2020,7 +2026,8 @@
       if (mixed) chromeGlass.control.title = chromeDescription + "部分开启，点击全部开启";
       const follow = followsGlass(activeArea);
       const active = Boolean(current.enabled ?? follow);
-      const defaults = { enabled: Number(Boolean(follow)), blur: global("blur") ?? 12, gloss: global("gloss") ?? 80,
+      const defaults = { enabled: Number(Boolean(follow)),
+        blur: activeArea === "composer" ? 1 : global("blur") ?? 12, gloss: global("gloss") ?? 80,
         transparency: ({ composer: 30, assistant: 14, user: 30 })[activeArea] ?? 40 };
       const mode = changed ? "已自定义" : "跟随默认";
       const message = !enabled ? "玻璃已关闭" : (active ? "已开启" : "已关闭") + " · " + mode;
@@ -2039,6 +2046,9 @@
         item.setAttribute("aria-checked", String(area === activeArea));
         item.tabIndex = area === activeArea ? 0 : -1;
       });
+      breathingRow.hidden = activeArea !== "composer" || !actions.includes(regionKey("composer", "breathing"));
+      breathing.control.disabled = !enabled || !active || Number(current.gloss ?? defaults.gloss) === 0;
+      if (!breathing.control.editing) breathing.paint(Number(current.breathing ?? true), false, current.breathing !== undefined);
       const help = {
         blur: "数值越大，玻璃背后的画面越模糊。",
         gloss: chromeAreas.includes(activeArea) ? "调节边缘高光，设为 0 可关闭。" : "调节边缘高光和鼠标追光，设为 0 可关闭。",

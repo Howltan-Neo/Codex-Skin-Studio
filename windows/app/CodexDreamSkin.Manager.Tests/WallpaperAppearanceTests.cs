@@ -53,6 +53,19 @@ internal static class WallpaperAppearanceTests
       Task Save(string id, string key, int n) => WallpaperAppearance.SaveAsync(root, id, key, n, 1, CancellationToken.None);
       var initial = Read(a);
       Check(!Directory.Exists(folder), "Reading an unedited wallpaper cannot create an appearance profile");
+      await Save(a, "region-composer-breathing", 0);
+      Check(Read(a)["region-composer-breathing"] == 0 && !Read(b).ContainsKey("region-composer-breathing"),
+        "Composer breathing is stored only for the selected wallpaper");
+      await Save(a, "region-composer-breathing", 1);
+      Check(Read(a)["region-composer-breathing"] == 1, "Composer breathing can be re-enabled");
+      await Save(a, "region-composer-breathing", -1);
+      Check(!Read(a).ContainsKey("region-composer-breathing"), "Individual reset restores the default");
+      await Save(a, "region-composer-breathing", 0);
+      await Save(a, "region-user-blur", 6);
+      await Save(a, "region-composer-reset", 0);
+      Check(!Read(a).ContainsKey("region-composer-breathing") && Read(a)["region-user-blur"] == 6,
+        "Composer reset clears breathing without changing other regions");
+      await Save(a, "region-user-reset", 0);
       await Save(a, "glass-top-fade", 0);
       await Save(a, "region-titlebar-reset", 0);
       await Save(a, "region-menu-blur", 7);
@@ -122,6 +135,7 @@ internal static class WallpaperAppearanceTests
       Check(imported["accent-color"] == 0x010203 && imported["set-reveal"] == 0 && imported["palette-mode"] == 3,
         "Read the compact format used in the embedded inspector");
       foreach (var (key, n) in new[] { ("glass-chrome", -1), ("glass-chrome", 2), ("accent-color", 0x1000000), ("region-menu-blur", 25),
+        ("region-composer-breathing", -2), ("region-composer-breathing", 2), ("region-user-breathing", 1),
         ("region--blur", 1), ("region-user", 1), ("region-user-blur-extra", 1), ("region-unknown-gloss", 1),
         ("scene-fps", 15), ("unknown", 1) })
       {

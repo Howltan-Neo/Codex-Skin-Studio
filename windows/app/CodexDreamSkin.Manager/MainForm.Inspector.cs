@@ -611,6 +611,7 @@ internal sealed partial class MainForm
         "composer" or "assistant" => 1,
         _ => 0,
       },
+      "blur" when region == "composer" => 1,
       "blur" => values.GetValueOrDefault("glass-blur", 12),
       "gloss" => values.GetValueOrDefault("glass-gloss", 80),
       _ => region switch { "sidebar" or "menu" or "titlebar" => 40, "composer" or "user" => 30, "assistant" => 14, _ => 0 },
@@ -704,6 +705,42 @@ internal sealed partial class MainForm
     AddRegionSlider("雾化", "blur", 24, " px");
     AddRegionSlider("高光", "gloss", 100, "%");
     AddRegionSlider("透明度", "transparency", 100, "%");
+    var breathingRow = new TableLayoutPanel
+    {
+      ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, Height = 33,
+      Margin = new Padding(0, 1, 0, 1), BackColor = Surface,
+    };
+    breathingRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+    breathingRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+    var breathingToggle = new StudioToggle
+    {
+      Text = "边框呼吸光", AccessibleName = "输入框边框呼吸光", Dock = DockStyle.Fill,
+      Margin = new Padding(3, 0, 10, 0), BackColor = Surface, ForeColor = TextPrimary,
+    };
+    const string breathingHint = "空闲和输入时沿边框移动，鼠标经过时切为追光。关闭玻璃或将高光设为 0 时不显示。";
+    _toolTip.SetToolTip(breathingToggle, breathingHint);
+    breathingToggle.AccessibleDescription = breathingHint;
+    breathingToggle.Click += async (_, _) => await SaveAsync("region-composer-breathing", breathingToggle.Checked ? 1 : 0);
+    var breathingReset = new ActionButton(ActionGlyph.Reset);
+    ConfigureButton(breathingReset, "复位边框呼吸光", false);
+    breathingReset.StudioIconOnly = true;
+    breathingReset.Dock = DockStyle.Fill;
+    breathingReset.Margin = new Padding(2, 2, 0, 2);
+    breathingReset.BackColor = Surface;
+    breathingReset.AccessibleName = "复位边框呼吸光";
+    _toolTip.SetToolTip(breathingReset, "让边框呼吸光跟随这张壁纸的默认值");
+    breathingReset.Click += async (_, _) => await SaveAsync("region-composer-breathing", -1);
+    breathingRow.Controls.Add(breathingToggle, 0, 0);
+    breathingRow.Controls.Add(breathingReset, 1, 0);
+    groups.Controls.Add(breathingRow);
+    readers.Add(values =>
+    {
+      breathingRow.Visible = glassMap.SelectedKey == "composer";
+      var gloss = values.GetValueOrDefault("region-composer-gloss", RegionFallback("composer", "gloss", values));
+      breathingToggle.Enabled = regionToggle.Enabled && regionToggle.Checked && gloss > 0;
+      breathingToggle.Checked = values.GetValueOrDefault("region-composer-breathing", 1) == 1;
+      breathingReset.Enabled = breathingToggle.Enabled && values.ContainsKey("region-composer-breathing");
+    });
     var resetRegion = new ActionButton(ActionGlyph.Reset) { Dock = DockStyle.Top, Height = 33, Margin = new Padding(0, 3, 0, 6) };
     ConfigureButton(resetRegion, "复位本区", false);
     resetRegion.AccessibleName = "复位本区玻璃";
@@ -713,14 +750,14 @@ internal sealed partial class MainForm
     resetRegion.Click += async (_, _) =>
     {
       var region = glassMap.SelectedKey;
-      foreach (var field in new[] { "enabled", "blur", "gloss", "transparency" }) live.Remove(RegionKey(region, field));
+      foreach (var field in new[] { "enabled", "blur", "gloss", "transparency", "breathing" }) live.Remove(RegionKey(region, field));
       await SaveAsync(RegionKey(region, "reset"), 0);
     };
     readers.Add(values =>
     {
       var prefix = $"region-{glassMap.SelectedKey}-";
       resetRegion.Enabled = values.GetValueOrDefault("glass-enabled", 1) == 1 &&
-        new[] { "enabled", "blur", "gloss", "transparency" }.Any(field => values.ContainsKey(prefix + field));
+        new[] { "enabled", "blur", "gloss", "transparency", "breathing" }.Any(field => values.ContainsKey(prefix + field));
     });
     regionHeader.Controls.Add(resetRegion, 1, 0);
     glassMap.SelectedChanged += (_, _) =>

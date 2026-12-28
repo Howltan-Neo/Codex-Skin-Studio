@@ -271,6 +271,9 @@ export async function checkGlassReflections({ command, evaluate, display, ordina
     await set({ regions: { composer: { blur: 16, gloss: 85, transparency: 74 } } });
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
+    await checkBreathing({ command, evaluate, move, set, settle, display, ordinary });
+    await checkComposerStatus({ evaluate, move, set, settle });
+    await checkStreamingLight({ command, evaluate, move, set, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
     await checkContinuousBackdrop({ command, evaluate, set });
     await checkMixedTranscript({ command, evaluate, move, set, settle });
@@ -336,6 +339,214 @@ async function checkPortalGeometry({ evaluate, move, settle }) {
   await evaluate(`${host}.style.height = '140px'; ${host}.style.left = '24px'`);
 }
 
+async function checkBreathing({ command, evaluate, move, set, settle, display, ordinary }) {
+  const host = 'document.getElementById("glass-probe")';
+  const field = host + ".firstElementChild";
+  const layer = `document.querySelector('body > [data-dream-orbit="' + ${field}.dataset.dreamOrbitAnchor + '"]')`;
+  const motion = `${layer}.firstElementChild.getAnimations().find(a => a.id === "ds-orbit")`;
+  const state = () => evaluate(`[${layer}?.hasAttribute("data-following"),
+    ...Array.from(${layer}.children, beam => beam.getAnimations().find(a => a.id === "ds-orbit").playState)]`);
+  await move(6, 6);
+  await set({enabled:false});
+  await evaluate(`${host}.style.zIndex = "10"`);
+  for (const [scheme, zoom] of [["dark", 1], ["light", 1.25]]) {
+    await evaluate(`document.documentElement.dataset.theme = "${scheme}"; ${host}.style.zoom = "${zoom}"`);
+    await set({});
+    await settle();
+    assert.ok(await evaluate(`!!${layer}`), "Default composer orbit is visible");
+    const clip = await evaluate(`(() => {
+      const layer = ${layer}, field = ${field}, travel = ${motion};
+      const box = field.getBoundingClientRect(), rim = layer.getBoundingClientRect();
+      const pair = Array.from(layer.children, beam => {
+        const glow = beam.getAnimations().find(a => a.animationName === "ds-orbit-breathe");
+        glow.pause();
+        glow.currentTime = glow.effect.getTiming().duration / 2;
+        const run = beam.getAnimations().find(a => a.id === "ds-orbit");
+        run.pause();
+        return run;
+      });
+      let symmetryError = 0;
+      const frames = travel.effect.getKeyframes();
+      const point = (from, to) => {
+        const time = travel.effect.getTiming().duration * (frames[from].computedOffset + frames[to].computedOffset) / 2;
+        for (const a of pair) a.currentTime = time;
+        const [m,n] = pair.map(a => new DOMMatrix(getComputedStyle(a.effect.target).transform));
+        symmetryError = Math.max(symmetryError, Math.abs(m.m41+n.m41-field.offsetWidth), Math.abs(m.m42+n.m42-field.offsetHeight));
+        return [Math.round(m.m41), Math.round(m.m42)];
+      };
+      for (let i = 1; i < frames.length; ++i) point(i-1, i);
+      return { positions:[point(9,10),point(18,19),point(27,28),point(0,1)],
+        count:pair.length, symmetryError, duration:travel.effect.getTiming().duration,
+        error: Math.max(...["left","top","right","bottom"].map(k => Math.abs(box[k]-rim[k]))),
+        inert: layer.inert && getComputedStyle(layer).pointerEvents === "none",
+        clip: {x:box.x + box.width/2 - 24, y:box.y, width:48, height:16, scale:1/devicePixelRatio} };
+    })()`);
+    assert.ok(clip.error < 1 && clip.inert, JSON.stringify(clip));
+    assert.ok(clip.count === 2 && clip.symmetryError < .01, JSON.stringify(clip));
+    assert.ok(clip.duration >= 11500, "Even the shortest idle lap should be unhurried");
+    assert.deepEqual(clip.positions, [[419,70],[210,139],[1,70],[210,1]], "Clockwise, with a continuous path through the corners");
+    const photo = async () => (await command("Page.captureScreenshot", { format: "png", clip: clip.clip })).data;
+    const on = await photo();
+    await set({regions:{composer:{breathing:false}}});
+    await settle();
+    assert.equal(await evaluate(`!!${layer}`),false);
+    const off = await photo();
+    const delta = await evaluate(`(async () => {
+      const read = ${readPixels}, a = await read("${on}"), b = await read("${off}");
+      const diff = a.map((v,i) => Math.abs(v-b[i]));
+      const centre = a.slice(4*24,4*24+3);
+      return [Math.max(...diff), Math.max(...diff.slice(48*4*4)), Math.max(...centre)-Math.min(...centre)];
+    })()`);
+    assert.ok(delta[0] > 12 && delta[1] < 4 && delta[2] > 24, "Keep the strip coloured with no white core or spill: " + scheme + " " + delta);
+    console.log(scheme, zoom, "orbit edge / interior delta and centre colour spread", ...delta);
+    await move(90, 115);
+    await settle();
+    assert.ok(await evaluate(`${field}.hasAttribute("data-dream-reflection-anchor")`), "Pointer light survives disabling the orbit");
+    await move(5, 5);
+    await settle();
+  }
+  await evaluate(`${host}.style.zoom = "1"`);
+  await set({});
+  await settle();
+  await evaluate(`(() => {
+    const incoming = document.createElement("div");
+    incoming.id = "incoming-composer";
+    incoming.className = "ComposerLayoutBody";
+    incoming.style.cssText = "position:fixed;left:30px;top:100px;width:400px;height:100px;z-index:11";
+    document.body.append(incoming);
+  })()`);
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(${layer}).display`), "none",
+    "Do not project the old editor's strip through the new surface");
+  await evaluate(`document.getElementById("incoming-composer").remove(); ${host}.style.zIndex = "2147483000"`);
+  await settle();
+  assert.equal(await evaluate(`getComputedStyle(${layer}).display`), "block");
+  await move(125, 100);
+  await settle();
+  assert.deepEqual(await state(), [true, "paused", "paused"], "Pointer takes over the perimeter");
+  await evaluate(`${field}.firstElementChild.dispatchEvent(new KeyboardEvent("keydown", { key:"a", bubbles:true }))`);
+  await settle();
+  assert.deepEqual(await state(), [false, "running", "running"], "Typing resumes the orbit under a stationary mouse");
+  await evaluate(`${host}.savedTravel = ${motion}; ${host}.style.height="192px"`);
+  await settle();
+  assert.deepEqual(await evaluate(`[${host}.savedTravel === ${motion}, ${layer}.offsetHeight]`), [true,192],
+    "Multiline typing must not start a new animation");
+  assert.ok(await evaluate(`(() => {
+    const [a,b] = Array.from(${layer}.children, beam => new DOMMatrix(getComputedStyle(beam).transform));
+    return Math.abs(a.m41+b.m41-420)<.01 && Math.abs(a.m42+b.m42-192)<.01;
+  })()`), "The two strips remain opposite after the editor grows");
+  await evaluate(`${host}.style.height="140px"`);
+  await display.apply({...ordinary,"prefers-reduced-motion":"reduce"});
+  await settle();
+  assert.equal(await evaluate(`!!${layer}`), false);
+  await display.apply(ordinary);
+  await settle();
+  assert.deepEqual(await state(), [false,"running","running"]);
+  await set({regions:{composer:{gloss:0}}});
+  assert.equal(await evaluate(`!!${layer}`), false);
+  await move(5, 5);
+  await set({});
+}
+
+async function checkComposerStatus({ evaluate, move, set, settle }) {
+  const host = 'document.getElementById("glass-probe")';
+  await evaluate(`(() => {
+    const panel = ${host};
+    panel.innerHTML = '<div data-above-composer-portal><div data-in-progress-fixed-content>' +
+      '<div style="overflow:hidden;border-radius:20px;width:190px"><div class="bg-surface-elevated-secondary" ' +
+      'style="height:38px;border-radius:20px;border:1px solid"><span>Working</span></div></div></div></div>' +
+      '<div class="ComposerLayoutBody" style="height:62px"></div>';
+  })()`);
+  for (const options of [{}, {regions:{composer:{blur:7,gloss:42,transparency:48}}},
+    {regions:{composer:{enabled:false}}}, {enabled:false}]) {
+    await set(options);
+    const result = await evaluate(`(() => {
+      const panel = ${host}, badge = panel.querySelector('.bg-surface-elevated-secondary');
+      const material = node => {
+        const s = getComputedStyle(node), rim = getComputedStyle(node, '::after');
+        return [s.backgroundColor,s.backdropFilter,s.boxShadow,s.backgroundImage,
+          s.getPropertyValue('--ds-light-level'),rim.opacity,rim.backgroundImage];
+      };
+      const before = material(badge);
+      badge.firstChild.textContent = "Working 20:01";
+      return [before,material(badge),material(panel.lastElementChild),
+        getComputedStyle(panel.querySelector('[data-in-progress-fixed-content]')).backgroundColor];
+    })()`);
+    assert.deepEqual(result[0], result[1], "Ticking must not disturb the counter");
+    assert.deepEqual(result[0], result[2], "The floating timer and composer share all material controls");
+    assert.equal(result[3], "rgba(0, 0, 0, 0)");
+    await move(5, 5);
+    await settle();
+    const orbits = await evaluate(`${host}.querySelectorAll("[data-dream-orbit-anchor]").length`);
+    assert.equal(orbits, options.enabled !== false && options.regions?.composer.enabled !== false ? 2 : 0,
+      "The timer and editor have independent paths and share their glass switch");
+    await move(74, 85);
+    await settle();
+    const lit = await evaluate(`!!${host}.querySelector('.bg-surface-elevated-secondary[data-dream-reflection-anchor]')`);
+    assert.equal(lit, options.enabled !== false && options.regions?.composer.enabled !== false);
+  }
+  await move(4, 4);
+  await set({});
+}
+
+async function checkStreamingLight({ command, evaluate, move, set, settle }) {
+  const host = 'document.getElementById("glass-probe")';
+  const original = await evaluate(`(() => {
+    const panel = ${host}, original = panel.style.cssText;
+    panel.style.cssText += ";height:248px;overflow:auto;padding:0 24px;zoom:1";
+    panel.setAttribute("data-app-action-timeline-scroll", "");
+    panel.innerHTML = '<div data-turn-transcript><div data-open="true" data-live-response-surface style="height:480px"></div></div>';
+    return original;
+  })()`);
+  const field = host + ".firstElementChild.firstElementChild";
+  await set({ regions: { assistant:{ enabled:true, gloss:92 } } });
+  await settle();
+  const clip = await evaluate(`({x:${field}.getBoundingClientRect().left,y:130,width:10,height:55,scale:1})`);
+  const actual = () => evaluate(`(() => {
+    const light = document.querySelector('body > [data-dream-reflection][data-reading][data-lit]');
+    if (!light) return null;
+    const r = light.getBoundingClientRect();
+    const { m42 } = new DOMMatrix(getComputedStyle(light.firstElementChild).transform);
+    return [r.height, Math.abs(r.top + m42 - 156), getComputedStyle(light).clipPath];
+  })()`);
+  const photo = async () => (await command("Page.captureScreenshot",{format:"png",clip})).data;
+  try {
+    await move(clip.x + 2, 156);
+    await settle();
+    for (const height of [480, 681, 2400, 12000]) {
+      await evaluate(`${field}.style.height = "${height}px"`);
+      await settle();
+      const light = await actual();
+      assert.ok(light && light[0] <= 544 && light[1] < 1 && light[2].includes("inset"), JSON.stringify({height,light}));
+    }
+    await evaluate(`${host}.scrollTop = 7234`);
+    await evaluate("new Promise(resolve => setTimeout(resolve, 270))");
+    const resumed = await actual();
+    assert.ok(resumed && resumed[0] <= 544 && resumed[1] < 1, "Resume on a tall reply under the stationary pointer");
+    const on = await photo();
+    await move(3, 3);
+    await evaluate("new Promise(resolve => setTimeout(resolve, 180))");
+    const off = await photo();
+    const peak = await evaluate(`(async () => {
+      const pixels = ${readPixels}, a = await pixels("${on}"), b = await pixels("${off}");
+      return a.reduce((max,v,i) => Math.max(max,Math.abs(v-b[i])),0);
+    })()`);
+    assert.ok(peak > 15, "Long reply edge visibly lights up: " + peak);
+    await move(clip.x + 2, 156);
+    await settle();
+    assert.ok(await actual(), "The middle of an already long reply accepts hover");
+    await set({regions:{assistant:{gloss:0}}});
+    await move(clip.x + 3, 156);
+    await settle();
+    assert.equal(await actual(), null);
+    console.log("Streaming reply, 480 to 12000 px, edge delta", peak);
+  } finally {
+    await move(3, 3);
+    await evaluate(`${host}.removeAttribute("data-app-action-timeline-scroll"); ${host}.style.cssText=${JSON.stringify(original)}`);
+    await set({});
+  }
+}
+
 async function checkActivityOwner({ evaluate, move, set, settle }) {
   const root = 'document.getElementById("glass-probe")';
   await evaluate(`(() => {
@@ -354,6 +565,20 @@ async function checkActivityOwner({ evaluate, move, set, settle }) {
   };
   await set({});
   assert.deepEqual(await owner(), [1, true, true], "Only the joined outer plate can light up");
+  const joinedContour = () => evaluate(`(() => {
+    const panel = ${root}.firstElementChild, edge = document.querySelector("body > [data-dream-reflection][data-lit]");
+    if (!edge) return false;
+    const r = edge.getBoundingClientRect();
+    return Math.abs(r.top - panel.firstElementChild.getBoundingClientRect().top) < 1 &&
+      Math.abs(r.bottom - panel.lastElementChild.getBoundingClientRect().bottom) < 1 &&
+      panel.firstElementChild.hasAttribute("data-dream-reflection-anchor");
+  })()`);
+  assert.ok(await joinedContour(), "The light extends across row boundaries");
+  await move(60, 159);
+  await settle();
+  assert.ok(await joinedContour(), "Crossing a tool row keeps the same illuminated edges");
+  await move(60, 108);
+  await settle();
   // Tool progress lives outside the final answer. Text and spinner changes
   // must leave the entire conversation alone, even during a stationary hover.
   const updates = await evaluate(`(async () => {
@@ -706,7 +931,7 @@ async function checkBackdropSampling({ command, evaluate, set }) {
     const style=getComputedStyle(${main});
     return [style.clipPath,style.overflow,style.borderRadius];
   })()`);
-  await set({ gloss: 0, blur: 12 });
+  await set({ gloss: 0, regions: { composer: { blur: 12 } } });
   assert.deepEqual(await geometry(), ["none", "clip", "16px"]);
   const contrast = async () => {
     const clip = await evaluate(`(() => {
@@ -725,7 +950,7 @@ async function checkBackdropSampling({ command, evaluate, set }) {
     })()`);
   };
   const blurred = await contrast();
-  await set({ gloss: 0, blur: 0 });
+  await set({ gloss: 0, regions: { composer: { blur: 0 } } });
   const sharp = await contrast();
   assert.ok(blurred <= 6 && sharp >= 20, JSON.stringify({ blurred, sharp }));
   await set({ enabled:false });

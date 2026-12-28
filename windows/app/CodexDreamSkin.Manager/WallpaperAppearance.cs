@@ -39,6 +39,7 @@ internal static class WallpaperAppearance
     {
       "reset" => allowReset && value == 0,
       "enabled" => value is >= -1 and <= 1,
+      "breathing" when binding[..dash] is "composer" => value is >= -1 and <= 1,
       "blur" => value is >= -1 and <= 24,
       "gloss" or "transparency" => value is >= -1 and <= 100,
       _ => false,
@@ -88,6 +89,7 @@ internal static class WallpaperAppearance
       if (key.EndsWith("-reset", StringComparison.Ordinal))
       {
         foreach (var field in RegionFields) values.Remove(key[..^5] + field);
+        if (key == "region-composer-reset") values.Remove("region-composer-breathing");
         return;
       }
       if (value == -1) { values.Remove(key); return; }
@@ -196,6 +198,7 @@ internal static class WallpaperAppearance
     {
       // -1 also removes a regional value inherited from the legacy defaults.
       foreach (var field in RegionFields) settings[key[..^5] + field] = -1;
+      if (key == "region-composer-reset") settings["region-composer-breathing"] = -1;
     }
     else if (key == "accent-color" && value == -1)
     {
