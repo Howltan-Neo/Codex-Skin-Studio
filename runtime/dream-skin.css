@@ -3363,6 +3363,68 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   }
 }
 
+/* A stationary cutout keeps the moving highlight off the text. Only a
+   small gradient travels. The editor and the counter own separate anchors. */
+@keyframes ds-orbit-breathe {
+  0%, 100% { opacity: .46; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  html[data-dream-skin="active"][data-dream-ui="wallpaper-only"][data-dream-studio-glass="on"] {
+    & [data-dream-orbit-anchor] {
+      anchor-name: attr(data-dream-orbit-anchor type(<custom-ident>));
+      &[data-dream-reflection-anchor] {
+        anchor-name: attr(data-dream-orbit-anchor type(<custom-ident>)), --ds-reflection;
+      }
+    }
+    & body > [data-dream-orbit] {
+      position: fixed;
+      position-visibility: anchors-visible;
+      inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+      z-index: 20;
+      display: block;
+      pointer-events: none;
+      user-select: none;
+      box-sizing: border-box;
+      contain: layout size style;
+      border: 2px solid transparent;
+      padding: 3px;
+      mask: linear-gradient(#000 0 0), linear-gradient(rgb(0 0 0 / .78) 0 0) padding-box,
+        linear-gradient(#000 0 0) content-box;
+      mask-composite: exclude, add;
+      opacity: min(1, calc(var(--ds-orbit-strength) * 1.16));
+      transition: opacity 180ms ease-out;
+      &[data-following] {
+        opacity: 0;
+        transition-duration: 85ms;
+      }
+    }
+    & body > [data-dream-orbit] > span {
+      position: absolute;
+      display: block;
+      top: -2px;
+      left: -2px;
+      width: var(--ds-orbit-length);
+      height: 44px;
+      translate: -68% -50%;
+      transform-origin: 68% 50%;
+      background:
+        radial-gradient(ellipse 22% 31% at 68% 50%, #fff 5%, #fffefaad 51%, transparent),
+        radial-gradient(ellipse 51% 52% at 49% 50%, var(--ds-glass-rim), transparent 97%),
+        radial-gradient(ellipse 35% 41% at 69% 50%, var(--ds-glass-refraction), transparent);
+      animation: ds-orbit-breathe 3.8s ease-in-out infinite;
+    }
+    &[data-dream-shell="light"] body > [data-dream-orbit] > span {
+      background:
+        radial-gradient(ellipse 15% 36% at 68% 50%, white 11%, transparent 96%),
+        radial-gradient(ellipse 45% 49% at 54% 50%, color-mix(in srgb, var(--ds-glass-refraction) 87%, #4463ab), transparent),
+        radial-gradient(ellipse 27% 43% at 72% 50%, var(--ds-glass-refraction), transparent);
+    }
+    &[data-dream-viewport-changing] body > [data-dream-orbit] { opacity: 0; }
+    & body > [data-dream-orbit][data-following] > span { animation-play-state: paused; }
+  }
+}
+
 /* Regional overrides must not alter the turn geometry or native hit targets. */
 @property --ds-live-light { syntax: "*"; inherits: false; }
 @property --ds-area-opacity { syntax: "*"; inherits: false; }

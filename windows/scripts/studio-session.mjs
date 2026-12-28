@@ -30,11 +30,12 @@ function regionSetting(kind) {
   if (typeof kind !== "string" || kind.length > 36) return null;
   const parts = kind.split("-");
   if (parts.length !== 3 || parts[0] !== "region" || !glassRegions.includes(parts[1]) ||
-      !(regionFields.includes(parts[2]) || parts[2] === "reset")) return null;
+      !(regionFields.includes(parts[2]) || parts[2] === "reset" ||
+        (parts[1] === "composer" && parts[2] === "breathing"))) return null;
   return { area: parts[1], field: parts[2] };
 }
 function validRegionNumber(field, n) {
-  return Number.isInteger(n) && n >= 0 && n <= (field === "enabled" ? 1 : field === "blur" ? 24 : 100);
+  return Number.isInteger(n) && n >= 0 && n <= ((field === "enabled" || field === "breathing") ? 1 : field === "blur" ? 24 : 100);
 }
 function readRegions(source) {
   const regions = {};
@@ -43,8 +44,8 @@ function readRegions(source) {
     const item = source[area];
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const overrides = {};
-    for (const field of regionFields) {
-      if (field === "enabled" ? typeof item[field] === "boolean" : validRegionNumber(field, item[field])) {
+    for (const field of area === "composer" ? [...regionFields, "breathing"] : regionFields) {
+      if (field === "enabled" || field === "breathing" ? typeof item[field] === "boolean" : validRegionNumber(field, item[field])) {
         overrides[field] = item[field];
       }
     }
@@ -59,7 +60,7 @@ function applyRegion(glass, area, field, value) {
   if (field === "reset") delete regions[area];
   else {
     if (value === -1) delete row[field];
-    else row[field] = field === "enabled" ? Boolean(value) : value;
+    else row[field] = field === "enabled" || field === "breathing" ? Boolean(value) : value;
     if (Object.keys(row).length) regions[area] = row;
     else delete regions[area];
   }
@@ -480,7 +481,9 @@ async function saveLook(pauseFile, identity, { kind, value }) {
     } else if (kind === "reset-filters") {
       for (const field of ["blur", "brightness", "contrast", "saturation"]) settings["effect-" + field] = effectDefaults[field];
     } else if (regionSetting(kind)?.field === "reset") {
-      for (const field of regionFields) settings[kind.slice(0, -5) + field] = -1;
+      for (const field of [...regionFields, ...(kind === "region-composer-reset" ? ["breathing"] : [])]) {
+        settings[kind.slice(0, -5) + field] = -1;
+      }
     } else {
       settings[kind] = value;
       if (kind === "accent-color" && value >= 0 && (settings["palette-mode"] ?? base.paletteMode) === 1) settings["palette-mode"] = 0;
@@ -816,7 +819,7 @@ export async function mountControls(session, source, preferences, widgetRevision
     const fields = ${JSON.stringify(glassFields)};
     const glassRegions = ${JSON.stringify(glassRegions)};
     const regionFields = ${JSON.stringify(regionFields)};
-    const regional = glassRegions.flatMap(area => [...regionFields, 'reset'].map(field => 'region-' + area + '-' + field));
+    const regional = glassRegions.flatMap(area => [...regionFields, 'reset', ...(area === 'composer' ? ['breathing'] : [])].map(field => 'region-' + area + '-' + field));
     const applyRegion = ${applyRegion.toString()};
     let dragging = false;
     let fastLayer = null;

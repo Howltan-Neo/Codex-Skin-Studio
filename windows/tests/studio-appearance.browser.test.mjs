@@ -4531,6 +4531,8 @@ try {
   await updateControls(session, {...topPrefs,glass:{...bothOn,enabled:false,topFade:true}}, true, null, 708);
   await updateControls(session, preferencesNow);
   await evaluate(`${settingsRoot}.querySelector('[data-region="sidebar"]').click()`);
+  const breathingSwitch = `${settingsRoot}.querySelector('[data-setting="region-composer-breathing"]')`;
+  assert.equal(await evaluate(`${breathingSwitch}.offsetWidth`), 0, "Keep the orbit control specific to the composer");
   const constancy = await evaluate(`(() => {
     const root = ${settingsRoot};
     const bindings = [...root.querySelectorAll('.glass-controls [data-setting]')];
@@ -4550,6 +4552,13 @@ try {
     "Rebinding the six surfaces must not move or replace a switch or slider");
   const composerBlur = () => evaluate(`${settingsRoot}.querySelector('[data-setting="region-composer-blur"]').value`);
   assert.equal(await composerBlur(), "1", "The composer has an independent default blur");
+  assert.deepEqual(await evaluate(`((button) => [button.getAttribute("role"), button.getAttribute("aria-checked"),
+    button.disabled, button.offsetWidth > 0])(${breathingSwitch})`), ["switch", "true", false, true]);
+  await evaluate(`${breathingSwitch}.click()`);
+  assert.deepEqual((await readControlAction(session, 709)).action, {kind:"region-composer-breathing", value:0});
+  await updateControls(session, {...preferencesNow,glass:{...preferencesNow.glass,
+    regions:{composer:{breathing:false}}}}, true, null, 709);
+  assert.equal(await evaluate(`${breathingSwitch}.getAttribute("aria-checked")`), "false");
   await controlChange("region-composer-blur", 17);
   assert.deepEqual((await readControlAction(session, 710)).action, { kind: "region-composer-blur", value: 17 });
   const sampleGloss = () => evaluate(`Number(getComputedStyle(${settingsRoot}.querySelector('.glass-diagram')).getPropertyValue('--ds-map-lustre'))`);
@@ -4563,6 +4572,7 @@ try {
   await ack(710, { blur: 17 });
   assert.deepEqual((await readControlAction(session, 711)).action, { kind: "region-composer-reset", value: 0 });
   await ack(711, {});
+  assert.equal(await evaluate(`${breathingSwitch}.getAttribute("aria-checked")`), "true", "Reset also restores the orbit");
   assert.deepEqual((await readControlAction(session, 712)).action, { kind: "region-composer-transparency", value: 37 });
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.glass-controls [data-setting]')].map(c => c.value)`),
     ["1","1","80","37"], "A late preview write cannot replace a reset or subsequent edit");
@@ -4705,8 +4715,8 @@ try {
   assert.equal(await evaluate(`${settingsRoot}.querySelectorAll('details:not(.region-options) [data-setting]').length`), 11);
   assert.deepEqual(await evaluate(`[...${settingsRoot}.querySelectorAll('.region-options [data-setting]')].map(
     item => item.dataset.setting.replace(/^region-[^-]+-/, ""))`),
-    ["glass-chrome", "enabled", "blur", "gloss", "transparency", "glass-top-fade"],
-    "Repeated docking keeps one chrome switch, four regional controls and one separate gradient switch");
+    ["glass-chrome", "enabled", "blur", "gloss", "transparency", "breathing", "glass-top-fade"],
+    "Repeated docking keeps one copy of every regional control, including the composer-only orbit");
   // Saving an older draft must not overwrite an edit made in the desktop.
   await evaluate(`${dock}.click()`);
   assert.equal((await readControlAction(session)).workspace.operation, "list");

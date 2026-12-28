@@ -349,6 +349,44 @@ test("An invalid or redirected wallpaper profile cannot overwrite other settings
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("Composer breathing follows wallpaper overrides and rejects invalid settings", async () => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "studio-breathing-"));
+  try {
+    const pause = join(root, "paused");
+    const a = "a".repeat(64), b = "b".repeat(64);
+    const set = (id, kind, value) => applyStudioAction(pause, { kind, value }, id);
+    const look = id => readStudioPreferences(pause, id);
+    assert.equal((await look(null)).glass?.regions?.composer?.breathing, undefined);
+    await set(null, "region-composer-breathing", 0);
+    assert.equal((await look(null)).glass.regions.composer.breathing, false);
+    await set(a, "region-composer-breathing", 1);
+    assert.equal((await look(a)).glass.regions.composer.breathing, true);
+    assert.equal((await look(b)).glass.regions.composer.breathing, false);
+    for (const [key, value] of [["region-composer-breathing", 2], ["region-composer-breathing", -2],
+      ["region-composer-breathing", 0.5], ["region-user-breathing", 1]]) {
+      await assert.rejects(set(a, key, value), /Unknown Studio action/);
+    }
+    await set(a, "glass-enabled", 0);
+    await set(a, "glass-gloss", 0);
+    await set(a, "glass-enabled", 1);
+    await set(a, "glass-gloss", 80);
+    assert.equal((await look(a)).glass.regions.composer.breathing, true);
+    await set(a, "region-composer-breathing", -1);
+    assert.equal((await look(a)).glass.regions?.composer?.breathing, undefined);
+    await set(a, "region-composer-breathing", 0);
+    await set(a, "region-composer-reset", 0);
+    assert.equal((await look(a)).glass.regions?.composer, undefined);
+    assert.equal((await look(b)).glass.regions.composer.breathing, false);
+    const settings = join(root, "studio-appearance.json");
+    const raw = JSON.parse(await readFile(settings, "utf8"));
+    raw.glass.regions.composer.breathing = "false";
+    raw.glass.regions.user = { breathing: true };
+    await writeFile(settings, JSON.stringify(raw));
+    assert.equal((await look(null)).glass.regions?.composer?.breathing, undefined);
+    assert.equal((await look(null)).glass.regions?.user, undefined);
+  } finally { await rm(root, { force: true, recursive: true }); }
+});
+
 test("Studio's six surfaces store bounded overrides and restore individual defaults", async () => {
   // Hosted Windows can expose TEMP through its 8.3 name. Use the actual parent
   // for the valid fixture and exercise redirected directories separately.

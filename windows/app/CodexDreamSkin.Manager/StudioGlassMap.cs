@@ -9,7 +9,8 @@ internal sealed class StudioGlassMap : Control
   internal static readonly string[] RegionKeys = ["menu", "sidebar", "titlebar", "user", "assistant", "composer"];
   private static readonly string[] Labels = ["顶部菜单", "侧栏", "会话标题栏", "我的消息", "助手回复", "输入框"];
   private static readonly string[][] RegionFields = RegionKeys
-    .Select(key => new[] { "enabled", "blur", "gloss", "transparency" }.Select(field => $"region-{key}-{field}").ToArray())
+    .Select(key => (key == "composer" ? new[] { "enabled", "blur", "gloss", "transparency", "breathing" } :
+      new[] { "enabled", "blur", "gloss", "transparency" }).Select(field => $"region-{key}-{field}").ToArray())
     .ToArray();
   private int _selected = 1, _hover = -1, _customized, _previewGloss;
 

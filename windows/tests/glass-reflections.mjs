@@ -271,6 +271,7 @@ export async function checkGlassReflections({ command, evaluate, display, ordina
     await set({ regions: { composer: { blur: 16, gloss: 85, transparency: 74 } } });
     await evaluate(`${root}.observer.disconnect()`);
     await checkPortalGeometry({ evaluate, move, settle });
+    await checkBreathing({ command, evaluate, move, set, settle, display, ordinary });
     await checkComposerStatus({ evaluate, move, set, settle });
     await checkStreamingLight({ command, evaluate, move, set, settle });
     await checkActivityOwner({ evaluate, move, set, settle });
@@ -338,6 +339,85 @@ async function checkPortalGeometry({ evaluate, move, settle }) {
   await evaluate(`${host}.style.height = '140px'; ${host}.style.left = '24px'`);
 }
 
+async function checkBreathing({ command, evaluate, move, set, settle, display, ordinary }) {
+  const host = 'document.getElementById("glass-probe")';
+  const field = host + ".firstElementChild";
+  const layer = `document.querySelector('body > [data-dream-orbit="' + ${field}.dataset.dreamOrbitAnchor + '"]')`;
+  const motion = `${layer}.firstElementChild.getAnimations().find(a => a.id === "ds-orbit")`;
+  const state = () => evaluate(`[${layer}?.hasAttribute("data-following"), ${motion}.playState]`);
+  await move(6, 6);
+  await set({enabled:false});
+  await evaluate(`${host}.style.zIndex = "10"`);
+  for (const [scheme, zoom] of [["dark", 1], ["light", 1.25]]) {
+    await evaluate(`document.documentElement.dataset.theme = "${scheme}"; ${host}.style.zoom = "${zoom}"`);
+    await set({});
+    await settle();
+    assert.ok(await evaluate(`!!${layer}`), "Default composer orbit is visible");
+    const clip = await evaluate(`(() => {
+      const layer = ${layer}, field = ${field}, travel = ${motion};
+      const box = field.getBoundingClientRect(), rim = layer.getBoundingClientRect();
+      const glow = layer.firstElementChild.getAnimations().find(a => a.animationName === "ds-orbit-breathe");
+      glow.pause();
+      glow.currentTime = 1900;
+      travel.pause();
+      const frames = travel.effect.getKeyframes();
+      const point = (from, to) => {
+        travel.currentTime = travel.effect.getTiming().duration * (frames[from].computedOffset + frames[to].computedOffset) / 2;
+        const m = new DOMMatrix(getComputedStyle(layer.firstElementChild).transform);
+        return [Math.round(m.m41), Math.round(m.m42)];
+      };
+      return { positions:[point(9,10),point(18,19),point(27,28),point(0,1)],
+        error: Math.max(...["left","top","right","bottom"].map(k => Math.abs(box[k]-rim[k]))),
+        inert: layer.inert && getComputedStyle(layer).pointerEvents === "none",
+        clip: {x:box.x + box.width/2 - 24, y:box.y, width:48, height:16, scale:1/devicePixelRatio} };
+    })()`);
+    assert.ok(clip.error < 1 && clip.inert, JSON.stringify(clip));
+    assert.deepEqual(clip.positions, [[419,70],[210,139],[1,70],[210,1]], "Clockwise, with a continuous path through the corners");
+    const photo = async () => (await command("Page.captureScreenshot", { format: "png", clip: clip.clip })).data;
+    const on = await photo();
+    await set({regions:{composer:{breathing:false}}});
+    await settle();
+    assert.equal(await evaluate(`!!${layer}`),false);
+    const off = await photo();
+    const delta = await evaluate(`(async () => {
+      const read = ${readPixels}, a = await read("${on}"), b = await read("${off}");
+      const diff = a.map((v,i) => Math.abs(v-b[i]));
+      return [Math.max(...diff), Math.max(...diff.slice(-48*4*4))];
+    })()`);
+    assert.ok(delta[0] > 12 && delta[1] < 4, "Paint the outline only: " + scheme + " " + delta);
+    console.log(scheme, zoom, "orbit edge / interior delta", ...delta);
+    await move(90, 115);
+    await settle();
+    assert.ok(await evaluate(`${field}.hasAttribute("data-dream-reflection-anchor")`), "Pointer light survives disabling the orbit");
+    await move(5, 5);
+    await settle();
+  }
+  await evaluate(`${host}.style.zoom = "1"; ${host}.style.zIndex = "2147483000"`);
+  await set({});
+  await settle();
+  await move(125, 100);
+  await settle();
+  assert.deepEqual(await state(), [true, "paused"], "Pointer takes over the perimeter");
+  await evaluate(`${field}.firstElementChild.dispatchEvent(new KeyboardEvent("keydown", { key:"a", bubbles:true }))`);
+  await settle();
+  assert.deepEqual(await state(), [false, "running"], "Typing resumes the orbit under a stationary mouse");
+  await evaluate(`${host}.savedTravel = ${motion}; ${host}.style.height="192px"`);
+  await settle();
+  assert.deepEqual(await evaluate(`[${host}.savedTravel === ${motion}, ${layer}.offsetHeight]`), [true,192],
+    "Multiline typing must not start a new animation");
+  await evaluate(`${host}.style.height="140px"`);
+  await display.apply({...ordinary,"prefers-reduced-motion":"reduce"});
+  await settle();
+  assert.equal(await evaluate(`!!${layer}`), false);
+  await display.apply(ordinary);
+  await settle();
+  assert.deepEqual(await state(), [false,"running"]);
+  await set({regions:{composer:{gloss:0}}});
+  assert.equal(await evaluate(`!!${layer}`), false);
+  await move(5, 5);
+  await set({});
+}
+
 async function checkComposerStatus({ evaluate, move, set, settle }) {
   const host = 'document.getElementById("glass-probe")';
   await evaluate(`(() => {
@@ -366,6 +446,10 @@ async function checkComposerStatus({ evaluate, move, set, settle }) {
     assert.deepEqual(result[0], result[2], "The floating timer and composer share all material controls");
     assert.equal(result[3], "rgba(0, 0, 0, 0)");
     await move(5, 5);
+    await settle();
+    const orbits = await evaluate(`${host}.querySelectorAll("[data-dream-orbit-anchor]").length`);
+    assert.equal(orbits, options.enabled !== false && options.regions?.composer.enabled !== false ? 2 : 0,
+      "The timer and editor have independent paths and share their glass switch");
     await move(74, 85);
     await settle();
     const lit = await evaluate(`!!${host}.querySelector('.bg-surface-elevated-secondary[data-dream-reflection-anchor]')`);

@@ -958,12 +958,173 @@
   // its moving reflection must both stop at a user message or separator.
   const readingRuns = new WeakMap();
   let timelineQuietAt = 0;
+  const composerSurface = '[class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary, ' +
+    '[data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full';
+
+  // Move a small, pre-painted highlight along a rounded rectangle. Timing
+  // follows distance, not angle, so it doesn't race along the long edges.
+  // Only a size change rebuilds this path. No script runs on animation frames.
+  const breathing = (() => {
+    const tracks = new Map();
+    const owned = new WeakSet();
+    let observer, sizes, serial = 0, level = 0;
+    function path(width, height, radius) {
+      const frames = [];
+      let distance = 0;
+      const point = (x, y, angle, step) => {
+        distance += step;
+        frames.push({ offset: distance, transform: "translate3d(" + x + "px," + y + "px,0) rotate(" + angle + "deg)" });
+      };
+      const r = Math.max(0, radius - 1);
+      const lineX = width - 2 * radius, lineY = height - 2 * radius;
+      const corner = (cx, cy, start) => {
+        for (let n = 1; n <= 8; n++) {
+          const a = start + n * 90 / 8, t = a * Math.PI / 180;
+          point(cx + r * Math.sin(t), cy - r * Math.cos(t), a, r * Math.PI / 16);
+        }
+      };
+      point(radius, 1, 0, 0);
+      point(width - radius, 1, 0, lineX);
+      corner(width - radius, radius, 0);
+      point(width - 1, height - radius, 90, lineY);
+      corner(width - radius, height - radius, 90);
+      point(radius, height - 1, 180, lineX);
+      corner(radius, height - radius, 180);
+      point(1, radius, 270, lineY);
+      corner(radius, radius, 270);
+      for (const f of frames) f.offset /= distance;
+      return { frames, duration: Math.max(4900, Math.min(14000, distance * 4.7)) };
+    }
+    function stop(node, track) {
+      sizes?.unobserve(node);
+      track.travel?.cancel();
+      track.slot?.remove();
+      node.removeAttribute("data-dream-orbit-anchor");
+      track.slot = track.travel = track.geometry = null;
+    }
+    function resize(node, track) {
+      const css = window.getComputedStyle(node);
+      const scale = node.currentCSSZoom || 1;
+      const box = node.getBoundingClientRect();
+      const w = box.width / scale, h = box.height / scale;
+      if (w < 24 || h < 18 || h > 680 || css.visibility !== "visible" ||
+          !css.getPropertyValue("--ds-reflective")) return stop(node, track);
+      const radius = Math.min(w / 2, h / 2, parseFloat(css.borderTopLeftRadius) || 0);
+      const geometry = [w, h, radius, scale].join("/");
+      if (geometry === track.geometry) return;
+      if (!track.slot) {
+        // Never replace a host anchor or add a child to the native text editor.
+        if (css.anchorName !== "none" && css.anchorName !== "--ds-reflection") return;
+        const name = "--ds-orbit-" + (++serial);
+        const slot = track.slot = document.createElement("span");
+        slot.inert = true;
+        slot.setAttribute("aria-hidden", "true");
+        slot.setAttribute("data-dream-orbit", name);
+        slot.style.positionAnchor = name;
+        slot.style.setProperty("--ds-orbit-strength", String(level));
+        slot.appendChild(document.createElement("span"));
+        owned.add(slot);
+        node.setAttribute("data-dream-orbit-anchor", name);
+        document.body.appendChild(slot);
+        sizes.observe(node);
+      }
+      track.geometry = geometry;
+      const slot = track.slot;
+      slot.style.zoom = String(scale / (document.body.currentCSSZoom || 1));
+      slot.style.borderRadius = radius + "px";
+      slot.style.setProperty("--ds-orbit-length", Math.min(222, w * .49) + "px");
+      const { frames, duration } = path(w, h, radius);
+      const beam = slot.firstElementChild;
+      if (track.travel) {
+        const phase = track.travel.effect.getComputedTiming().progress ?? 0;
+        track.travel.effect.setKeyframes(frames);
+        track.travel.effect.updateTiming({ duration });
+        track.travel.currentTime = phase * duration;
+      } else {
+        track.travel = beam.animate(frames, { duration, iterations: Infinity });
+        track.travel.id = "ds-orbit";
+        follow(node, node.hasAttribute("data-dream-reflection-anchor"));
+      }
+    }
+    function follow(node, hovering) {
+      const track = tracks.get(node);
+      if (!track?.travel) return;
+      track.slot.toggleAttribute("data-following", hovering);
+      if (hovering) track.travel.pause();
+      else if (track.travel.playState === "paused") track.travel.play();
+    }
+    function collect(root) {
+      if (!observer || !root?.querySelectorAll) return;
+      const watch = node => {
+        if (tracks.has(node) || !node.isConnected || node.closest('[data-app-shell-active-page="false"]')) return;
+        tracks.set(node, {});
+        observer.observe(node);
+      };
+      if (root.matches?.(composerSurface)) watch(root);
+      for (const node of root.querySelectorAll(composerSurface)) watch(node);
+    }
+    function reconcile(records) {
+      if (!observer) return;
+      for (const [node, track] of tracks) {
+        if (node.isConnected && node.matches(composerSurface) && !node.closest('[data-app-shell-active-page="false"]')) continue;
+        stop(node, track);
+        observer.unobserve(node);
+        tracks.delete(node);
+      }
+      for (const record of records) {
+        if (record.attributeName === "data-app-shell-active-page") collect(record.target);
+        if (record.type !== "childList") continue;
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && !owned.has(node) && !node.closest("[data-turn-transcript]")) collect(node);
+        }
+      }
+    }
+    function sync(enabled) {
+      const row = studioGlass?.regions.composer;
+      const strength = enabled && row?.breathing !== false && row?.enabled !== false ? (row?.gloss ?? studioGlass.gloss) / 100 : 0;
+      if (!strength) {
+        observer?.disconnect();
+        sizes?.disconnect();
+        for (const [node, track] of tracks) stop(node, track);
+        tracks.clear();
+        observer = sizes = null;
+        level = 0;
+        return;
+      }
+      if (observer) {
+        if (level !== strength) {
+          level = strength;
+          for (const {slot} of tracks.values()) slot?.style.setProperty("--ds-orbit-strength", String(level));
+        }
+        return;
+      }
+      if (!document.body || typeof IntersectionObserver !== "function" || typeof ResizeObserver !== "function" ||
+          !window.CSS?.supports?.("anchor-name: attr(data-dream-orbit-anchor type(<custom-ident>))") ||
+          !window.Element?.prototype?.animate) return;
+      level = strength;
+      sizes = new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          const track = tracks.get(target);
+          if (track?.slot) resize(target, track);
+        }
+      });
+      observer = new IntersectionObserver(entries => {
+        for (const {target, intersectionRatio} of entries) {
+          const track = tracks.get(target);
+          if (!track) continue;
+          if (intersectionRatio >= .98 && target.isConnected) resize(target, track);
+          else stop(target, track);
+        }
+      }, { threshold: [.98] });
+      collect(document.body);
+    }
+    return { sync, follow, reconcile, owns: node => owned.has(node) };
+  })();
   // One light across the whole outline, including both arcs at a corner. Move
   // a small texture under stationary masks. Never repaint the wallpaper, write
   // coordinates on the root or measure the transcript for every mouse event.
   const reflections = (() => {
-    const composer = '[class*="ComposerLayoutBody"], [data-in-progress-fixed-content] .bg-surface-elevated-secondary, ' +
-      '[data-codex-composer-root] > .justify-center.select-none > span.bg-surface.rounded-full';
+    const composer = composerSurface;
     const reply = '[data-dream-reading], [data-local-conversation-final-assistant], [data-message-author-role="assistant"]';
     const selector = [composer, '[data-user-message-bubble]', '[class*="bg-user-message"]', '[data-local-conversation-final-assistant]',
       '[data-message-author-role="assistant"]', '[data-dream-reading]',
@@ -1058,7 +1219,7 @@
       return pageSlot;
     }
     function mountOutside(css) {
-      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate")) &&
+      anchored = (css.anchorName === "none" || surface.hasAttribute("data-dream-plate") || surface.hasAttribute("data-dream-orbit-anchor")) &&
         window.CSS?.supports?.("position-anchor: --ds-reflection");
       if (anchored) {
         surface.setAttribute("data-dream-reflection-anchor", "");
@@ -1090,6 +1251,7 @@
       if (frame) window.cancelAnimationFrame(frame);
       frame = previous = 0;
       if (surface) {
+        breathing.follow(surface, false);
         document.removeEventListener("pointerleave", leave);
         document.removeEventListener("keydown", leave, true);
         document.removeEventListener("pointerdown", leave, true);
@@ -1125,6 +1287,7 @@
     };
     function leave() {
       if (!surface || removal) return;
+      breathing.follow(surface, false);
       light.removeAttribute("data-lit");
       light.part.remove("illuminated");
       lastTarget = null;
@@ -1180,6 +1343,7 @@
       y = py;
       point.style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0)";
       if (!light.hasAttribute("data-lit")) {
+        breathing.follow(surface, true);
         light.setAttribute("data-lit", "");
         light.part.add("illuminated");
       }
@@ -1305,6 +1469,7 @@
       const enabled = UI_MODE === "wallpaper-only" && studioGlass?.enabled === true &&
         !studioFocused && !document.hidden && !motion?.matches && typeof window.requestAnimationFrame === "function" &&
         (studioGlass.gloss > 0 || ["composer", "assistant", "user"].some(area => studioGlass.regions[area]?.gloss > 0));
+      breathing.sync(enabled);
       if (!enabled) {
         hide();
         pageSlot?.remove();
@@ -1322,6 +1487,7 @@
       sync();
     }
     function dispose() {
+      breathing.sync(false);
       hide();
       motion?.removeEventListener?.("change", sync);
       document.removeEventListener?.("pointermove", move, true);
@@ -1345,6 +1511,10 @@
       const row = source[area];
       if (!row || Array.isArray(row) || typeof row !== "object") return null;
       const clean = {};
+      if (Object.hasOwn(row, "breathing")) {
+        if (area !== "composer" || typeof row.breathing !== "boolean") return null;
+        clean.breathing = row.breathing;
+      }
       if (Object.hasOwn(row, "enabled")) {
         if (typeof row.enabled !== "boolean") return null;
         clean.enabled = row.enabled;
@@ -3659,9 +3829,11 @@
     const predicateClass = /main-surface|MainContentSurface|home-banners|_homeUtilityBar_|_ComposerHomeUtilityBar_|horizontal-scroll-fade-mask|group\/(?:project-selector|activity-header|user-message)|bg-user-message|^writing-block-editor$|^MarkdownRoot-/;
     partObserver = new MutationObserver((records) => {
       reflections.prune();
+      breathing.reconcile(records);
       const changed = records.filter((record) => {
         if (record.type === "childList" && record.addedNodes?.length + record.removedNodes?.length === 1 &&
-            reflections.owns(record.addedNodes[0] ?? record.removedNodes[0])) return false;
+            (reflections.owns(record.addedNodes[0] ?? record.removedNodes[0]) ||
+             breathing.owns(record.addedNodes[0] ?? record.removedNodes[0]))) return false;
         if (record.type !== "attributes") return !inlineContentOnly(record);
         if (record.attributeName === "data-ready" && record.target.id !== STUDIO_SCENE_ID) return;
         if (record.attributeName === "data-open" && !record.target.closest?.(transcript)) return false;
