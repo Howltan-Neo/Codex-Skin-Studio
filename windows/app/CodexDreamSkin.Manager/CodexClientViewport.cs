@@ -6,6 +6,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CodexDreamSkin.Manager;
 
+internal enum CodexRecallResult { Unavailable, Presented, Background }
+
 internal static class CodexClientViewport
 {
   private const string PackageName = "OpenAI.Codex";
@@ -46,6 +48,64 @@ internal static class CodexClientViewport
   // Only offer a normal restart when there is exactly one registered app
   // window in our session. The startup script revalidates before closing.
   internal static CodexWindowIdentity? SingleWindow() => Inspect().Window;
+
+  // Only foreground an existing visible browser window. A hidden tray
+  // profile may no longer own a usable HWND and needs the verified wake path.
+  internal static CodexRecallResult TryPresent(CodexWindowIdentity target)
+  {
+    if (target.Pid <= 0 || target.Window == 0) return CodexRecallResult.Unavailable;
+    try
+    {
+      using var current = Process.GetCurrentProcess();
+      using var host = Process.GetProcessById(target.Pid);
+      var name = new StringBuilder(64);
+      var window = target.Window;
+      if (host.SessionId != current.SessionId || host.StartTime.ToUniversalTime().Ticks != target.StartedUtcTicks ||
+          !IsCodexProcess(host.Id) || !host.ProcessName.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase) ||
+          !IsWindowVisible(window) || GetWindow(window, 4 /* GW_OWNER */) != 0 ||
+          (GetWindowLongW(window, -20 /* GWL_EXSTYLE */) & 0x80 /* WS_EX_TOOLWINDOW */) != 0 ||
+          GetClassNameW(window, name, name.Capacity) == 0 ||
+          name.ToString() != "Chrome_WidgetWin_1" || host.MainWindowHandle != window || host.HasExited ||
+          GetWindowThreadProcessId(window, out var owner) == 0 || owner != target.Pid)
+        return CodexRecallResult.Unavailable;
+      return PresentVerifiedWindow(window);
+    }
+    catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+    { return CodexRecallResult.Unavailable; }
+  }
+
+  private static CodexRecallResult PresentVerifiedWindow(nint window)
+  {
+    if (IsIconic(window) && !ShowWindowAsync(window, 9)) return CodexRecallResult.Background; // SW_RESTORE
+    // Windows may deny focus if the user started interacting elsewhere.
+    // A foreground refusal must never result in another launch.
+    return GetForegroundWindow() == window || SetForegroundWindow(window)
+      ? CodexRecallResult.Presented : CodexRecallResult.Background;
+  }
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern nint GetForegroundWindow();
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern nint GetWindow(nint window, uint command);
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern int GetWindowLongW(nint window, int index);
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern bool IsWindowVisible(nint window);
+
+  [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+  private static extern int GetClassNameW(nint window, StringBuilder name, int length);
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern uint GetWindowThreadProcessId(nint window, out int processId);
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern bool ShowWindowAsync(nint window, int command);
+
+  [DllImport("user32.dll", ExactSpelling = true)]
+  private static extern bool SetForegroundWindow(nint window);
 
   internal static (bool Running, CodexWindowIdentity? Window) Inspect()
   {

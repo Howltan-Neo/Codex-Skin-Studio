@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
@@ -130,9 +130,32 @@ foreach ($shortcutRoot in @('{group}', '{userdesktop}', '{userstartup}')) {
     throw "Installer shortcut does not reference the shared Windows icon: $shortcutRoot"
   }
 }
-$codexShortcut = [regex]::Match($definition, '(?m)^Name: "\{group\}\\Codex - 带壁纸启动";[^\r\n]+').Value
-if (-not $codexShortcut.Contains('-LaunchCodex') -or -not $codexShortcut.Contains('IconFilename: "' + $installedIcon + '"')) {
-  throw 'The managed Codex shortcut must invoke the installed bootstrap and show the Studio icon.'
+foreach ($shortcutRoot in @('{group}', '{userdesktop}')) {
+  $shortcut = [regex]::Match($definition, '(?m)^Name: "' + [regex]::Escape($shortcutRoot) + '\\Codex - 带壁纸启动";[^\r\n]+').Value
+  if (-not $shortcut.Contains('Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--open-codex";') -or
+      -not $shortcut.Contains('IconFilename: "' + $installedIcon + '"')) {
+    throw "The managed Codex shortcut must use the GUI manager and Studio icon: $shortcutRoot"
+  }
+  if ($shortcutRoot -eq '{userdesktop}' -and
+      (-not $shortcut.Contains('Tasks: desktopcodex; Flags: uninsneveruninstall; Check: CanCreateDesktopCodexShortcut'))) {
+    throw 'The optional desktop shortcut must use the task and ownership safeguards.'
+  }
+}
+if ([regex]::Matches($definition, '(?m)^Name: "desktopcodex";[^\r\n]*Flags: unchecked\r?$').Count -ne 1 -or
+    -not $definition.Contains('UsePreviousTasks=yes') -or
+    -not $definition.Contains("if (not WizardSilent or ExplicitDesktopTask) and not WizardIsTaskSelected('desktopcodex') then") -or
+    -not $definition.Contains('if CurUninstallStep = usPostUninstall then') -or
+    -not $definition.Contains("CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0") -or
+    -not $definition.Contains("CompareText(Trim(Arguments), '--open-codex') = 0") -or
+    -not $definition.Contains('if WizardSilent and not ExplicitDesktopTask then') -or
+    -not $definition.Contains('if not SafeDesktopDirectory then') -or
+    -not $definition.Contains("WizardSelectTasks('desktopcodex')") -or
+    -not $definition.Contains("WizardSelectTasks('!desktopcodex')") -or
+    -not $definition.Contains('(GetShortcutAttributes(DesktopCodexShortcutPath) and $400) <> 0') -or
+    -not $definition.Contains('= $FFFFFFFF) or IsOwnedDesktopCodexShortcut') -or
+    -not $definition.Contains('if IsOwnedDesktopCodexShortcut then') -or
+    -not $definition.Contains('if not DeleteFile(DesktopCodexShortcutPath) then')) {
+  throw 'Desktop shortcut selection, upgrade, or ownership safeguards are missing.'
 }
 $bootstrapSource = [IO.File]::ReadAllText($bootstrapPath)
 if (-not $bootstrapSource.Contains('[switch]$LaunchCodex') -or

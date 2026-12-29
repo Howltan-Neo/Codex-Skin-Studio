@@ -108,9 +108,22 @@ try
   settingsStore.Save(settingsStore.Load());
   File.WriteAllText(config, """{"InterfaceTheme":2,"PreviewWidth":371,"OpenCodexAtLogin":true,"NextVersion":{"mode":7}}""");
   var options = settingsStore.Load();
+  Check(options.PreferExistingCodex && !settingsStore.LaunchGuideShown, "existing installs default to recall and show the launch guide once");
+  var beforeGuide = File.ReadAllBytes(config);
+  settingsStore.MarkLaunchGuideShown();
+  settingsStore.MarkLaunchGuideShown();
+  Check(new SettingsStore(config).LaunchGuideShown && beforeGuide.SequenceEqual(File.ReadAllBytes(config)),
+    "first launch after upgrade marks the guide without touching the original settings bytes");
+  options.PreferExistingCodex = false;
   options.WindowWidth = 1200;
   settingsStore.Save(options);
   var kept = new SettingsStore(config).Load();
+  Check(!kept.PreferExistingCodex && new SettingsStore(config).LaunchGuideShown, "launch preference and guidance survive reload");
+  using (var current = Process.GetCurrentProcess())
+    Check(CodexClientViewport.TryPresent(new(0, 0, 0)) == CodexRecallResult.Unavailable &&
+      CodexClientViewport.TryPresent(new(current.Id, 0, 1)) == CodexRecallResult.Unavailable &&
+      CodexClientViewport.TryPresent(new(current.Id, current.StartTime.ToUniversalTime().Ticks, 1)) == CodexRecallResult.Unavailable,
+      "shortcut rejects stale identities and non-Codex processes");
   if (!kept.OpenCodexAtLogin || kept.InterfaceTheme != 2 || kept.PreviewWidth != 371 || kept.WindowWidth != 1200 ||
       kept.AdditionalSettings?["NextVersion"].GetProperty("mode").GetInt32() != 7)
     throw new InvalidOperationException("Upgrade lost Studio options.");
@@ -167,12 +180,12 @@ try
   catch (IOException e) { Check(e.Message.Contains("13"), "failed login preparation stops startup"); }
   bool Migrate() => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, true, migrateOnly: true);
   Check(!Migrate() && !File.Exists(startup), "startup migration never enables an absent link");
-  void InspectLoginLink(bool createLegacy = false)
+  void InspectLoginLink(bool createLegacy = false, string? desktopLink = null)
   {
     dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
     try
     {
-      dynamic link = shell.CreateShortcut(startup);
+      dynamic link = shell.CreateShortcut(desktopLink ?? startup);
       try
       {
         if (createLegacy)
@@ -181,6 +194,10 @@ try
           link.Arguments = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{startupScript}\" -LaunchTray";
           link.Save();
         }
+        else if (desktopLink is not null)
+          Check(loginManager.Equals((string)link.TargetPath, StringComparison.OrdinalIgnoreCase) &&
+            fixture.FullName.Equals((string)link.WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
+            (string)link.Arguments == "--open-codex", "desktop shortcut opens Codex directly without starting a console");
         else Check(loginManager.Equals((string)link.TargetPath, StringComparison.OrdinalIgnoreCase)
           && (string)link.Arguments == "--minimized --windows-login", "Startup uses the GUI manager, not a console host");
       }
@@ -206,6 +223,21 @@ try
   }
   catch (IOException) { Check(Startup(null), "other installations cannot remove startup links"); }
   Check(!Startup(false) && !File.Exists(startup), "disabling startup removes the owned link");
+  var desktopLink = Path.Combine(fixture.FullName, "Codex - 带壁纸启动.lnk");
+  void CreateDesktopLink() => AutoStartManager.CreateCodexDesktopShortcut(fixture.FullName, fixture.FullName);
+  CreateDesktopLink();
+  InspectLoginLink(desktopLink: desktopLink);
+  var desktopBytes = File.ReadAllBytes(desktopLink);
+  CreateDesktopLink();
+  Check(!File.Exists(startup) && desktopBytes.SequenceEqual(File.ReadAllBytes(desktopLink)),
+    "creating a desktop link twice is idempotent and independent from sign-in");
+  File.WriteAllBytes(desktopLink, oldBytes);
+  try
+  {
+    CreateDesktopLink();
+    throw new InvalidOperationException("Desktop shortcut overwrote an unrelated link.");
+  }
+  catch (IOException) { Check(oldBytes.SequenceEqual(File.ReadAllBytes(desktopLink)), "desktop link preserves a foreign shortcut"); }
   File.Delete(startupScript);
   using var catalog = new WallpaperCatalog();
   var settings = new AppSettings();

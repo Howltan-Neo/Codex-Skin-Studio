@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Buffers.Binary;
 using System.IO;
 using System.IO.Pipes;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace CodexDreamSkin.Manager;
@@ -60,12 +62,13 @@ internal static class Program
     }
 
     var login = args.Contains("--windows-login", StringComparer.OrdinalIgnoreCase);
+    var openCodex = !login && args.Contains("--open-codex", StringComparer.OrdinalIgnoreCase);
     using var mutex = new Mutex(true, MutexName, out var createdNew);
     if (!createdNew)
     {
       if (login) return SendToRunningManager("windows-login") ? 0 : 1;
-      if (args.Contains("--minimized", StringComparer.OrdinalIgnoreCase)) return 0;
-      var operation = args.Contains("--open-codex", StringComparer.OrdinalIgnoreCase) ? "open-codex" : "show";
+      if (!openCodex && args.Contains("--minimized", StringComparer.OrdinalIgnoreCase)) return 0;
+      var operation = openCodex ? "open-codex" : "show";
       if (SendToRunningManager(operation)) return 0;
       MessageBox.Show("无法联系正在运行的 Skin Studio。请稍候重试，或从系统托盘打开。",
         ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -75,7 +78,9 @@ internal static class Program
     try
     {
 #if STUDIO_INSTALLED
-      if (login) AutoStartManager.PrepareLogin(StudioUpdateInstaller.InstallRoot());
+      // The direct GUI shortcut replaces the PowerShell launcher. Keep its
+      // shared-engine repair on cold starts, never on a running manager's IPC path.
+      if (login || openCodex) AutoStartManager.PrepareLogin(StudioUpdateInstaller.InstallRoot());
 #endif
       var runtime = new RuntimeProvisioner();
       // Prepare local UI resources while validating files. Do not start a service
@@ -90,9 +95,7 @@ internal static class Program
 #endif
       var service = new DreamSkinService(runtime);
       var minimized = args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
-      var window = new MainForm(service, settings, minimized || login, login);
-      if (args.Contains("--open-codex", StringComparer.OrdinalIgnoreCase))
-        window.Shown += (_, _) => window.BeginInvoke((Action)window.OpenManagedCodex);
+      var window = new MainForm(service, settings, minimized || login, login, openCodex);
       Application.Run(window);
       return 0;
     }
@@ -125,6 +128,29 @@ internal static class Program
   private static bool SendToRunningManager(string operation)
     => SendToRunningManagerAsync(operation).GetAwaiter().GetResult();
 
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out int pid);
+
+  [DllImport("user32.dll")]
+  private static extern bool AllowSetForegroundWindow(int pid);
+
+  // Explorer grants foreground permission to the shortcut process. Pass it
+  // only to our existing manager, never to an arbitrary same-user pipe host.
+  private static void GrantForegroundToManager(NamedPipeClientStream pipe)
+  {
+    try
+    {
+      if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) || pid <= 0) return;
+      using var manager = Process.GetProcessById(pid);
+      using var current = Process.GetCurrentProcess();
+      if (manager.SessionId == current.SessionId && Environment.ProcessPath is { } exe &&
+          string.Equals(manager.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase) && !manager.HasExited)
+        AllowSetForegroundWindow(pid);
+    }
+    catch (Exception e) when (e is ArgumentException or InvalidOperationException or
+      System.ComponentModel.Win32Exception or NotSupportedException) { /* Activation is best effort. */ }
+  }
+
   private static async Task<bool> SendToRunningManagerAsync(string operation, int? targetPid = null)
   {
     try
@@ -133,6 +159,7 @@ internal static class Program
       using var pipe = new NamedPipeClientStream(".", "CodexSkinStudio.Workspace.v1",
         PipeDirection.InOut, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
       await pipe.ConnectAsync(timeout.Token);
+      if (operation == "open-codex") GrantForegroundToManager(pipe);
       pipe.ReadMode = PipeTransmissionMode.Byte;
       var request = targetPid.HasValue
         ? JsonSerializer.SerializeToUtf8Bytes(new { operation, targetPid, executable = Environment.ProcessPath })

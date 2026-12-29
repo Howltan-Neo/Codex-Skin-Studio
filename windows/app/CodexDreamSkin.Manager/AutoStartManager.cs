@@ -113,13 +113,20 @@ internal static class AutoStartManager
   }
 
   internal static bool ConfigureShortcut(string app, string file, bool? enabled, bool migrateOnly = false)
+    => ConfigureLink(app, file, enabled, migrateOnly, desktopCodex: false);
+
+  internal static void CreateCodexDesktopShortcut(string app, string directory)
+    => ConfigureLink(app, Path.Combine(directory, "Codex - 带壁纸启动.lnk"), true, false, desktopCodex: true);
+
+  private static bool ConfigureLink(string app, string file, bool? enabled, bool migrateOnly, bool desktopCodex)
   {
-    if (!Path.IsPathFullyQualified(file)) throw new IOException("无法确定启动文件夹。");
+    if (!Path.IsPathFullyQualified(file)) throw new IOException("无法确定快捷方式目录。");
+    var arguments = desktopCodex ? "--open-codex" : LoginArguments;
     bool exists = File.Exists(file);
     if (!exists && (enabled != true || migrateOnly)) return false;
     var directory = Path.GetDirectoryName(file)!;
     for (var parent = new DirectoryInfo(directory); parent != null; parent = parent.Parent)
-      if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("启动目录受重定向。");
+      if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("快捷方式目录受重定向。");
     if (exists && File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
       throw new IOException("启动快捷方式受重定向。");
     string target = Path.Combine(app, @"payload\CodexSkinStudioManager.exe");
@@ -138,12 +145,13 @@ internal static class AutoStartManager
           string exe = current.TargetPath;
           string args = current.Arguments;
           bool native = target.Equals(exe, StringComparison.OrdinalIgnoreCase)
-            && LoginArguments.Equals(args, StringComparison.OrdinalIgnoreCase);
-          bool legacy = PowerShell.Equals(exe, StringComparison.OrdinalIgnoreCase)
+            && arguments.Equals(args, StringComparison.OrdinalIgnoreCase);
+          bool legacy = !desktopCodex && PowerShell.Equals(exe, StringComparison.OrdinalIgnoreCase)
             && legacyArgs.Equals(args, StringComparison.OrdinalIgnoreCase);
           if (!native && !legacy)
           {
             if (enabled == null || migrateOnly) return false;
+            if (desktopCodex) throw new IOException("桌面已有同名快捷方式，已保留原文件。");
             throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
           }
           if (enabled == null || (native && enabled == true)) return true;
@@ -161,7 +169,7 @@ internal static class AutoStartManager
       try
       {
         link.TargetPath = target;
-        link.Arguments = LoginArguments;
+        link.Arguments = arguments;
         link.WorkingDirectory = app;
         link.IconLocation = Path.Combine(app, @"payload\assets\codex-dream-skin.ico");
         link.Save();

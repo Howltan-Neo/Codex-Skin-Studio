@@ -156,7 +156,12 @@ $end = $source.IndexOf('$Injector =', [StringComparison]::Ordinal)
 if ($end -lt 0) { throw 'Cannot inspect startup authorization.' }
 $entrypoint = [scriptblock]::Create($source.Substring(0, $end) + "`nreturn [bool]`$replacementRequested")
 if (& $entrypoint) { throw 'Ordinary launch unexpectedly authorizes replacement.' }
+if (& $entrypoint -OpenWithSkin -PreferExistingWindow) { throw 'A shortcut must not authorize replacement.' }
 foreach ($bad in @(
+  @{ PreferExistingWindow = $true },
+  @{ OpenWithSkin = $true; PreferExistingWindow = $true; ReplaceCodexPid = 7; ReplaceCodexStartedTicks = 11 },
+  @{ OpenWithSkin = $true; PreferExistingWindow = $true; ResumeThreadId = [guid]::NewGuid() },
+  @{ OpenWithSkin = $true; PreferExistingWindow = $true; ResultToken = ('a' * 32) },
   @{ OpenWithSkin = $true; Port = 9335 },
   @{ OpenWithSkin = $true; ProfilePath = 'C:\fixture' },
   @{ OpenWithSkin = $true; RestartExisting = $true },

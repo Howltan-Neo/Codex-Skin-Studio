@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([Parameter(Mandatory)][string]$SetupPath, [switch]$Fresh)
 
 $ErrorActionPreference = 'Stop'
@@ -8,8 +8,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $setup = Get-Item -LiteralPath $SetupPath
 $app = Join-Path $env:RUNNER_TEMP 'Studio custom install\Codex Skin Studio'
 $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex Skin Studio.lnk'
+$codexLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex - 带壁纸启动.lnk'
 $engine = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\engine'
-if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'An installation already exists on the runner.' }
+if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink) -or (Test-Path $codexLink)) { throw 'An installation already exists on the runner.' }
 
 function Measure-Tray([string]$binary, [string]$label) {
   $probe = Start-Process -FilePath $binary -ArgumentList '--minimized' -PassThru -WindowStyle Hidden
@@ -149,7 +150,7 @@ try {
   foreach ($program in $programs) {
     New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Program $program | Out-Null
   }
-  $task = if ($Fresh) { '!startup' } else { 'startup' }
+  $task = if ($Fresh) { '!startup,desktopcodex' } else { 'startup' }
   $updateMode = if ($Fresh) { '/STUDIOUPDATE=0' } else { '/STUDIOUPDATE=1' }
   $installResult = Invoke-SmokeProcess $setup.FullName @($updateMode,"/MERGETASKS=$task",'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
 } finally {
@@ -185,6 +186,14 @@ if (!$Fresh) {
   Write-Host "PASS: $baseline to candidate retained manager, themes, glass, framing, wallpaper overrides and widgets."
 }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
+if ((Test-Path -LiteralPath $codexLink -PathType Leaf) -ne [bool]$Fresh) {
+  throw 'Setup did not respect the optional desktop Codex shortcut or added it during a silent upgrade.'
+}
+if ($Fresh) {
+  $codexShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($codexLink)
+  if ($codexShortcut.TargetPath -ne $manager -or $codexShortcut.Arguments -cne '--open-codex' -or
+      $codexShortcut.WorkingDirectory -ne $app) { throw 'Wrong target for the direct Codex shortcut.' }
+}
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
 }
@@ -281,7 +290,7 @@ if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
 if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
 $studio.Refresh()
 if (!$studio.HasExited) { throw 'Uninstall did not close its installed manager normally.' }
-if ((Test-Path $startup) -or (Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
+if ((Test-Path $startup) -or (Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink) -or (Test-Path $codexLink)) { throw 'Uninstaller left an installed shortcut, manager or engine.' }
 if (!$Fresh -and ((Get-FileHash $savedTheme).Hash -ne $initialTheme -or (Get-FileHash $archived.FullName).Hash -ne $imageHash)) { throw 'Uninstall changed saved theme or archived image.' }
 if (!$Fresh) { Write-Host 'PASS: uninstall preserved saved theme and image.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."

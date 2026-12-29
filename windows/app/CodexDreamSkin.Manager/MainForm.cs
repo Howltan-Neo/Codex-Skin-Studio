@@ -74,6 +74,8 @@ internal sealed partial class MainForm : Form
   private readonly ToolStripMenuItem _autoStartItem = new("开机启动管理器");
   private readonly ToolStripMenuItem _loginCodexItem = new("开机打开带皮肤的 Codex");
   private readonly bool _windowsLogin;
+  private readonly bool _openCodexOnStart;
+  private bool _openingCodex;
   private bool _loginHandled;
   private readonly WallpaperPreview _preview = new();
   private readonly StudioStage _previewSlot = new();
@@ -116,9 +118,11 @@ internal sealed partial class MainForm : Form
   private bool _disposed;
   private bool _pauseRequested;
 
-  public MainForm(DreamSkinService service, SettingsStore settingsStore, bool minimized, bool windowsLogin = false)
+  public MainForm(DreamSkinService service, SettingsStore settingsStore, bool minimized, bool windowsLogin = false,
+    bool openCodex = false)
   {
     _windowsLogin = windowsLogin;
+    _openCodexOnStart = openCodex;
     _service = service;
     _settingsStore = settingsStore;
     _settings = settingsStore.Load();
@@ -222,7 +226,7 @@ internal sealed partial class MainForm : Form
       FlushResizeLayout();
     };
 
-    _startHidden = minimized;
+    _startHidden = minimized || openCodex;
     Shown += (_, _) => StartSession();
     VisibleChanged += (_, _) => UpdatePreviewPlayback();
     Resize += (_, _) => UpdatePreviewPlayback();
@@ -235,8 +239,8 @@ internal sealed partial class MainForm : Form
   {
     if (value && _startHidden)
     {
-      // Application.Run requests an initial Show. A sign-in launch only
-      // needs the tray and workspace endpoints, not the gallery or a decoder.
+      // Sign-in and direct Codex launches only need the tray and workspace
+      // endpoints. The hidden form never raises Shown until Studio is opened.
       _startHidden = false;
       base.SetVisibleCore(false);
       BeginInvoke((Action)StartSession);
@@ -260,6 +264,8 @@ internal sealed partial class MainForm : Form
     StartReleaseChecks();
     _rotation.Restart();
     if (_windowsLogin) BeginInvoke((Action)HandleWindowsLogin);
+    else if (_openCodexOnStart) BeginInvoke((Action)OpenManagedCodex);
+    if (Visible) ShowLaunchGuide();
   }
 
   private async void HandleWindowsLogin()
@@ -274,7 +280,7 @@ internal sealed partial class MainForm : Form
       while (_busy && !_disposed) await Task.Delay(250, token);
       if (_disposed || !_settings.OpenCodexAtLogin) return;
       var status = await Task.Run(() => _service.GetStatus(), token);
-      if (_disposed || _busy || !_settings.OpenCodexAtLogin || status.SkinActive) return;
+      if (_disposed || _busy || _openingCodex || !_settings.OpenCodexAtLogin || status.SkinActive) return;
       await StartFromStudioAsync(allowClose: false);
     }
     catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -605,6 +611,7 @@ internal sealed partial class MainForm : Form
     };
     _managementMenu.Items.Add(_autoStartItem);
     _managementMenu.Items.Add(_loginCodexItem);
+    AddCodexLaunchMenu();
     _managementMenu.Items.Add("检查 Studio 更新", null, (_, _) => ShowReleaseWindow()).Tag = ActionGlyph.Refresh;
     _managementMenu.Items.Add(new ToolStripSeparator());
     _managementMenu.Items.Add(_restoreItem);
@@ -991,7 +998,12 @@ internal sealed partial class MainForm : Form
     _compareButton.VisibleChanged += (_, _) => ResizePreview();
     _motionButton.VisibleChanged += (_, _) => ResizePreview();
     _focusButton.VisibleChanged += (_, _) => ResizePreview();
-    _previewHeader.VisibleChanged += (_, _) => ResizePreview();
+    _previewHeader.VisibleChanged += (_, _) =>
+    {
+      ResizePreview();
+      if (_shown && _previewHeader.Visible && !_settingsStore.LaunchGuideShown)
+        BeginInvoke((Action)(() => ShowLaunchGuide()));
+    };
 
     _preview.BackColor = Surface;
     _previewSlot.Height = 170;
@@ -2373,7 +2385,7 @@ internal sealed partial class MainForm : Form
   private Task RunLaunchAsync(string label, string progress, Func<Task> operation, Func<string> outcome) =>
     RunOperationAsync(progress, operation, "皮肤已就绪。", outcome: outcome, launchLabel: label);
 
-  private async Task StartFromStudioAsync(bool options = false, bool allowClose = true)
+  private async Task StartFromStudioAsync(bool options = false, bool allowClose = true, bool preferExisting = false)
   {
     if (_busy || _disposed) return;
     // Only a click on a visible restart action authorizes a normal close.
@@ -2381,12 +2393,12 @@ internal sealed partial class MainForm : Form
     var selected = _lastStatus;
     if (!allowClose || _launchConfirmed || selected?.RestartTarget is not { } target)
     {
-      var reconnect = selected?.ReconnectTarget;
+      var reconnect = _openingCodex ? null : selected?.ReconnectTarget;
       var progress = reconnect is not null ? "正在连接…" : selected?.ResumeWithSkin == true ? "正在恢复…" :
         selected?.SkinActive == true ? "正在应用…" : "正在打开…";
       await RunLaunchAsync(progress,
         reconnect is not null ? "正在重新连接…" : "正在打开带皮肤的 Codex…",
-        () => _service.StartAsync(_lifetime.Token, reconnect, openWindow: true),
+        () => _service.StartAsync(_lifetime.Token, reconnect, openWindow: true, preferExisting: preferExisting),
         () => reconnect is not null ? "皮肤已恢复" : "带皮肤的 Codex 已就绪。");
       return;
     }
@@ -2452,6 +2464,7 @@ internal sealed partial class MainForm : Form
     }
     catch (Exception exception)
     {
+      if (launchLabel is not null && _openingCodex && !_disposed) ShowManager();
       ShowError(exception);
     }
     finally
@@ -2626,6 +2639,9 @@ internal sealed partial class MainForm : Form
     PaintLaunchAction();
     _feedback.SetMessage("", false);
     ResizePreview();
+    // A shortcut may have finished just before the first visible Studio session.
+    // Let real launch feedback finish before showing the one-time guide.
+    if (_shown && !_settingsStore.LaunchGuideShown) ShowLaunchGuide();
   }
 
   private void ShowMessage(string message, bool error)
@@ -2672,8 +2688,7 @@ internal sealed partial class MainForm : Form
     }
 
     AddItem("打开壁纸管理器", ActionGlyph.Window, (_, _) => ShowManager());
-    var openSkinned = AddItem("打开带皮肤的 Codex", ActionGlyph.Power,
-      async (_, _) => await StartFromStudioAsync(allowClose: false));
+    var openSkinned = AddItem("打开带皮肤的 Codex", ActionGlyph.Power, (_, _) => OpenManagedCodex());
     var launch = AddItem("启动 / 重新应用", ActionGlyph.Power, async (_, _) => await StartFromStudioAsync());
     var restartOptions = AddItem("重启选项…", ActionGlyph.Window, async (_, _) => await StartFromStudioAsync(options: true));
     var playback = AddItem("暂停壁纸", ActionGlyph.Pause, async (_, _) => await ToggleWallpaperPlaybackAsync());
@@ -2762,12 +2777,6 @@ internal sealed partial class MainForm : Form
     Show();
     Activate();
     BringToFront();
-  }
-
-  internal void OpenManagedCodex()
-  {
-    ShowManager();
-    if (!_busy) _ = StartFromStudioAsync(allowClose: false);
   }
 
   private bool _previewSuspended;

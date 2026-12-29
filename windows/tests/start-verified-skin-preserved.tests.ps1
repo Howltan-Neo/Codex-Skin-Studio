@@ -47,6 +47,7 @@ function Invoke-DreamSkinStartupFixture {
     [Parameter(Mandatory = $true)][string[]]$VerifyPayloads,
     [Parameter(Mandatory = $true)][string]$OncePayload,
     [switch]$ReuseExistingCdp,
+    [ValidateSet('visible','hidden','tray','cold','paused','stale','wrongNode','otherSession','unavailable','explicit')][string]$Shortcut,
     [switch]$WithResultToken,
     [switch]$ExplicitRestart,
     [switch]$PromptForRestart,
@@ -70,6 +71,7 @@ function Invoke-DreamSkinStartupFixture {
   $script:codexStopped = $false
   $script:codexStarted = $false
   $script:directStarts = 0
+  $script:wakes = $script:activations = $script:stops = $script:stateWrites = $script:unlocks = 0
   $launchOutput = @()
   $script:cdpReady = [bool]$ReuseExistingCdp
   $script:codexProcessRunning = [bool]$ReuseExistingCdp
@@ -139,7 +141,7 @@ function Invoke-DreamSkinStartupFixture {
   }
 
   function Enter-DreamSkinOperationLock { param([int]$TimeoutMilliseconds); return 'mock-lock' }
-  function Exit-DreamSkinOperationLock { param([object]$Mutex) }
+  function Exit-DreamSkinOperationLock { param([object]$Mutex) $script:unlocks++ }
   function Assert-DreamSkinPort { param([int]$Port) }
   function Get-DreamSkinNodeRuntime {
     return [pscustomobject]@{ Path = 'mock-node.exe'; Version = '22.23.1' }
@@ -170,26 +172,62 @@ function Invoke-DreamSkinStartupFixture {
     param([string]$SkillRoot, [string]$StateRoot)
     return Get-DreamSkinThemePaths -StateRoot $StateRoot
   }
-  function Test-DreamSkinPaused { param([string]$StateRoot); return $false }
+  function Test-DreamSkinPaused { param([string]$StateRoot); return $Shortcut -eq 'paused' }
   function Test-DreamSkinPendingAppearanceTransaction { param([string]$BackupPath); return $false }
   function Read-DreamSkinState {
     param([string]$Path)
     if (-not $ReuseExistingCdp) { return $null }
     return [pscustomobject]@{port = 9335; browserId = 'fixture-browser'; managedCodexPid = 909;
-      managedCodexStartedAt = '2026-07-25T00:00:00.0000000Z'}
+      managedCodexStartedAt = '2026-07-25T00:00:00.0000000Z'
+      injectorPid = 707; injectorStartedAt = '2026-07-25T00:00:00.0000000Z'
+      watcherStopped = $false; profilePath = 'fixture-profile'; injectorPath = 'mock-injector.mjs'; nodePath = 'mock-node.exe'}
   }
   function Get-DreamSkinCodexStatePathCandidate { param([object]$State); return $null }
   function Get-DreamSkinCodexInstallFromState {
     param([object]$State)
     if ($State) { return Get-DreamSkinCodexInstall }
   }
-  function Test-DreamSkinPathEqual { param([string]$Left, [string]$Right); return $true }
-  function Stop-DreamSkinRecordedInjector { param([object]$State); return $true }
+  function Test-DreamSkinPathEqual { param([string]$Left, [string]$Right); return $Left -ne 'other-node.exe' }
+  function Stop-DreamSkinRecordedInjector { param([object]$State); $script:stops++; return $true }
   function Set-DreamSkinPaused { param([bool]$Paused, [string]$StateRoot); return $true }
-  function Invoke-DreamSkinCodexWindowActivation { param([object]$Codex); return $true }
+  function Get-Process {
+    param([int]$Id)
+    if ($Id -eq 707) {
+      $process = [pscustomobject]@{
+        SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        StartTime = [datetime]::new(2026, 7, 25, 0, 0, 0, [DateTimeKind]::Utc)
+        Path = 'mock-node.exe'; HasExited = $false
+      }
+      if ($Shortcut -eq 'stale') { $process.StartTime = $process.StartTime.AddSeconds(1) }
+      if ($Shortcut -eq 'wrongNode') { $process.Path = 'other-node.exe' }
+      if ($Shortcut -eq 'otherSession') { $process.SessionId++ }
+      $process | Add-Member ScriptMethod Dispose {}
+      return $process
+    }
+    if ($Id -ne 909) { throw 'Unexpected process lookup' }
+    $window = if ($Shortcut -in @('hidden','tray','unavailable')) { [IntPtr]::Zero } else { [IntPtr]77 }
+    $process = [pscustomobject]@{ Id = $Id; MainWindowHandle = $window; HasExited = $false }
+    $process | Add-Member ScriptMethod Dispose {}
+    return $process
+  }
+  function Invoke-DreamSkinHiddenProfileWake {
+    param($Browser, $State, $Root, $Codex)
+    if ($Browser.Id -ne 909 -or $State.managedCodexPid -ne 909) { throw 'Wrong private profile' }
+    if ($script:activations -ne 1) { throw 'A tray wake must follow exactly one original window lookup.' }
+    $script:wakes++
+  }
+  function Invoke-DreamSkinCodexWindowActivation {
+    param($Codex, $ProcessId, $StartedAt)
+    if ($ProcessId -ne 909 -or $StartedAt -cne '2026-07-25T00:00:00.0000000Z') { throw 'Wrong activation target' }
+    $script:activations++
+    return $Shortcut -ne 'unavailable' -and ($Shortcut -ne 'tray' -or $script:activations -ge 3)
+  }
   function ConvertTo-DreamSkinProcessArgument { param([string]$Value); return $Value }
-  function Get-DreamSkinProcessStartedAt { param([int]$ProcessId); return '2026-07-25T00:00:00.0000000Z' }
-  function Write-DreamSkinState { param([string]$Path, [object]$State) }
+  function Get-DreamSkinProcessStartedAt {
+    param([int]$ProcessId)
+    return '2026-07-25T00:00:00.0000000Z'
+  }
+  function Write-DreamSkinState { param([string]$Path, [object]$State); $script:stateWrites++ }
   function Write-DreamSkinUtf8FileAtomically { param([string]$Path, [string]$Content) }
 
   # No Codex is running yet, so startup launches it with the debug port itself.
@@ -316,6 +354,10 @@ function Invoke-DreamSkinStartupFixture {
     $startBlock = [scriptblock]::Create($rawSource)
     try {
       $startParameters = @{ Port = 9335; RestartExisting = $ExplicitRestart; PromptRestart = $PromptForRestart }
+      if ($Shortcut) {
+        $startParameters = @{OpenWithSkin = $true}
+        if ($Shortcut -ne 'explicit') { $startParameters.PreferExistingWindow = $true }
+      }
       if ($PrivateSwitch) { $startParameters = @{OpenWithSkin = $true; ReplaceCodexPid = 404; ReplaceCodexStartedTicks = 505; ReplaceCodexWindow = $RequestedWindow} }
       if ($WithResultToken) { $startParameters.ResultToken = '0123456789abcdef0123456789abcdef' }
       if ($SelectTheme) { $startParameters.SavedThemeDirectory = 'fixture-saved-theme' }
@@ -333,6 +375,12 @@ function Invoke-DreamSkinStartupFixture {
     CodexStopped = $script:codexStopped
     CodexStarted = $script:codexStarted
     DirectStarts = $script:directStarts
+    Recalled = $launchOutput -contains 'studio-window-recalled'
+    Wakes = $script:wakes
+    Activations = $script:activations
+    Stops = $script:stops
+    StateWrites = $script:stateWrites
+    Unlocks = $script:unlocks
     OriginalRetained = $launchOutput -contains 'studio-original-retained'
     AppearanceInstallCalls = $script:appearanceInstallCalls
     AppearanceRestoreCalls = $script:appearanceRestoreCalls
@@ -367,6 +415,25 @@ $hiddenPayload = @'
 "pass":false}}]}
 '@
 $malformedPayload = '{not-json'
+
+foreach ($mode in 'visible','hidden','tray','unavailable','cold','stale','wrongNode','otherSession','paused','explicit') {
+  $result = Invoke-DreamSkinStartupFixture -VerifyPayloads @($renderedPayload) -OncePayload $renderedPayload -SuccessfulVerification -ReuseExistingCdp:($mode -ne 'cold') -Shortcut $mode
+  if ($result.Unlocks -ne 1 -or $result.CodexStopped -or $result.SwitchCount -or $result.RestartPromptCalls -or
+      $result.DirectStarts -ne [int]($mode -eq 'cold')) {
+    throw "Unsafe shortcut handling for $mode ($($result.LastError))"
+  }
+  if ($mode -in 'visible','hidden','tray','unavailable') {
+    if ($result.Stops -or $result.StateWrites -or $result.Wakes -ne [int]($mode -in 'tray','unavailable') -or
+        $result.Recalled -ne ($mode -ne 'unavailable') -or $result.Activations -lt 1) {
+      throw "Recall disturbed a live profile for $mode ($($result.LastError))"
+    }
+    if ($mode -eq 'unavailable' -and $result.LastError -ne 'STUDIO_WINDOW_NOT_PRESENTED') {
+      throw 'A missing window must report the failure without launching another client.'
+    }
+  } elseif ($result.Recalled -or $result.StateWrites -ne 1 -or $result.Stops -ne 1 -or $result.LastError -ne '(no error)') {
+    throw "Normal startup or recovery did not run for $mode ($($result.LastError))"
+  }
+}
 
 $failedSwitch = Invoke-DreamSkinStartupFixture -VerifyPayloads @($hiddenPayload) -OncePayload $hiddenPayload -PrivateSwitch
 if ($failedSwitch.LastError -notlike 'Dream Skin verification failed.*' -or $failedSwitch.SwitchCount -ne 0) {

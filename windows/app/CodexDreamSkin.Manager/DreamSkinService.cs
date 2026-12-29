@@ -50,7 +50,8 @@ internal sealed partial class DreamSkinService : IDisposable
       throw new SkinConnectionException("启动组件无法读取临时文件。请检查用户临时目录是否可用。");
   }
 
-  public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null, bool openWindow = false)
+  public async Task StartAsync(CancellationToken cancellationToken = default, CodexWindowIdentity? reconnect = null,
+    bool openWindow = false, bool preferExisting = false)
   {
     // Both the title-bar action and applying an item come through here.
     // Never request a replacement when recovering an interrupted startup.
@@ -64,11 +65,11 @@ internal sealed partial class DreamSkinService : IDisposable
       if (await Task.Run(() => AlreadyReconnected(reconnect), cancellationToken)) return;
       throw new SkinConnectionException("Codex 窗口已变化，请重新连接。");
     }
-    string[] arguments = candidate is null ? (openWindow ? ["-OpenWithSkin"] : []) :
+    string[] arguments = candidate is not null ?
     [
       "-ReconnectCodexPid", candidate.Pid.ToString(CultureInfo.InvariantCulture),
       "-ReconnectCodexStartedTicks", candidate.StartedUtcTicks.ToString(CultureInfo.InvariantCulture),
-    ];
+    ] : !openWindow ? [] : preferExisting ? ["-OpenWithSkin", "-PreferExistingWindow"] : ["-OpenWithSkin"];
     var result = await _runner.RunScriptAsync(
       _runtime.StartScript,
       arguments,
@@ -78,6 +79,8 @@ internal sealed partial class DreamSkinService : IDisposable
     if (result.ExitCode != 0)
     {
       CheckStartupPrerequisites(result);
+      if (result.StandardError.Contains("STUDIO_WINDOW_NOT_PRESENTED", StringComparison.Ordinal))
+        throw new SkinConnectionException("Codex 仍在运行，未能唤回窗口。请从托盘打开原窗口，或在 Studio 点「重新应用」。");
       if (candidate is not null)
       {
         if (await Task.Run(() => AlreadyReconnected(candidate), cancellationToken)) return;
@@ -1075,8 +1078,19 @@ internal sealed partial class DreamSkinService : IDisposable
     return roots;
   }, () => _usageWatcher?.Root);
 
-  private bool WatcherIsRunning()
+  private bool WatcherIsRunning() => CheckWatcher(false, out _);
+
+  // A shortcut should not tear down a healthy watcher, replace the wallpaper
+  // or navigate a different window. Hidden profiles need the script's full
+  // command-line and endpoint checks before any wake request.
+  internal CodexRecallResult TryRecallCodex() =>
+    CheckWatcher(true, out var target) && target is not null &&
+    !File.Exists(Path.Combine(_runtime.StateRoot, "paused"))
+      ? CodexClientViewport.TryPresent(target) : CodexRecallResult.Unavailable;
+
+  private bool CheckWatcher(bool locateWindow, out CodexWindowIdentity? target)
   {
+    target = null;
     UsageWatcher? verifiedWatcher = null;
     try
     {
@@ -1111,7 +1125,15 @@ internal sealed partial class DreamSkinService : IDisposable
             verifiedWatcher = new UsageWatcher(new StudioUsageRoot(pid, started.UtcDateTime.Ticks));
             if (root.TryGetProperty("browserId", out var browser) && browser.ValueKind == JsonValueKind.String &&
                 browser.TryGetGuid(out Guid browserGuid) && browserGuid != Guid.Empty)
+            {
               ObserveClientExit(clientPid, clientStarted.UtcDateTime.Ticks, browserGuid);
+              if (locateWindow && root.TryGetProperty("profilePath", out var profile) &&
+                  string.Equals(profile.GetString(), Path.Combine(_runtime.StateRoot, "cdp-profile"), StringComparison.OrdinalIgnoreCase) &&
+                  root.TryGetProperty("codexExe", out var exe) &&
+                  string.Equals(exe.GetString(), host.MainModule?.FileName, StringComparison.OrdinalIgnoreCase) &&
+                  host.MainWindowHandle != 0)
+                target = new(clientPid, clientStarted.UtcDateTime.Ticks, host.MainWindowHandle);
+            }
           }
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
@@ -1119,7 +1141,7 @@ internal sealed partial class DreamSkinService : IDisposable
       }
       return active;
     }
-    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or JsonException or
       System.ComponentModel.Win32Exception or NotSupportedException or UnauthorizedAccessException)
     {
       // The watcher may have exited between reading its identity and opening it.

@@ -3,6 +3,7 @@ param(
   [int]$Port = 9335,
   [switch]$RestartExisting,
   [switch]$OpenWithSkin,
+  [switch]$PreferExistingWindow,
   [switch]$PromptRestart,
   [string]$ProfilePath,
   [switch]$ForegroundInjector,
@@ -35,6 +36,9 @@ $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 $ProfilePathExplicit = $PSBoundParameters.ContainsKey('ProfilePath') -and [bool]$ProfilePath
 $replacementRequested = $PSBoundParameters.ContainsKey('ReplaceCodexPid') -or $PSBoundParameters.ContainsKey('ReplaceCodexStartedTicks')
 $reconnectRequested = $PSBoundParameters.ContainsKey('ReconnectCodexPid') -or $PSBoundParameters.ContainsKey('ReconnectCodexStartedTicks')
+if ($PreferExistingWindow -and (!$OpenWithSkin -or $PSBoundParameters.Count -ne 2)) {
+  throw 'PreferExistingWindow requires an ordinary open-with-skin request.'
+}
 if ($PSBoundParameters.ContainsKey('ReconnectFromBrowser') -and
     (!$reconnectRequested -or !$RequireUnpaused -or $ReconnectFromBrowser -eq [guid]::Empty)) {
   throw 'Update reconnect requires an unpaused session and a specific window.'
@@ -320,6 +324,21 @@ function Restore-DreamSkinStartupThemeSelection {
   return 'restored'
 }
 
+function Test-StudioShortcutWatcher {
+  param([object]$State, [string]$NodePath, [string]$InjectorPath)
+  if (!$State -or $State.watcherStopped -or !$State.injectorPid -or !$State.injectorStartedAt -or
+      !(Test-DreamSkinPathEqual $State.injectorPath $InjectorPath) -or
+      !(Test-DreamSkinPathEqual $State.nodePath $NodePath)) { return $false }
+  $watcher = Get-Process -Id $State.injectorPid -ErrorAction SilentlyContinue
+  if (!$watcher) { return $false }
+  try {
+    return !$watcher.HasExited -and $watcher.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and
+      $watcher.StartTime.ToUniversalTime().ToString('o') -ceq $State.injectorStartedAt -and
+      (Test-DreamSkinPathEqual $watcher.Path $NodePath)
+  } catch { return $false }
+  finally { $watcher.Dispose() }
+}
+
 $StateRoot = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio'
 $operationLock = $null
 $startFailureCategory = 'internal-start-failure'
@@ -448,6 +467,32 @@ try {
     $expectedStartedAt = [DateTime]::new($ReconnectCodexStartedTicks, [DateTimeKind]::Utc).ToString('o')
   }
   $debugReady = $null -ne $cdpIdentity
+  # A tray-only profile may not yet have a visible main window. This path
+  # runs under the startup lock after package, PID, port and browser checks.
+  # A wake is not a request to replace the watcher or restart the client.
+  if ($PreferExistingWindow -and $debugReady -and !$reconnectRequested -and !$pauseWasSet -and
+      (Test-DreamSkinPathEqual $previousState.profilePath $ProfilePath) -and
+      (Test-StudioShortcutWatcher $previousState $node.Path $Injector) -and
+      (Test-DreamSkinUpdateSessionCurrent $StateRoot $previousState)) {
+    $existingBrowser = Get-Process -Id $expectedPid -ErrorAction SilentlyContinue
+    if (!$existingBrowser) { throw 'STUDIO_WINDOW_NOT_PRESENTED' }
+    try {
+      for ($attempt = 0; $attempt -lt 24; $attempt++) {
+        if ($existingBrowser.HasExited) { break }
+        if (Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $expectedStartedAt) {
+          Write-Output 'studio-window-recalled'
+          return
+        }
+        # MainWindowHandle is zero for both a hidden frame and a tray-only
+        # process. Try the existing frame before asking Electron to wake.
+        if ($attempt -eq 0 -and $existingBrowser.MainWindowHandle -eq [IntPtr]::Zero) {
+          Invoke-DreamSkinHiddenProfileWake $existingBrowser $previousState $StateRoot $codex
+        }
+        Start-Sleep -Milliseconds 100
+      }
+      throw 'STUDIO_WINDOW_NOT_PRESENTED'
+    } finally { $existingBrowser.Dispose() }
+  }
   if ($ExistingManagedSessionOnly -and -not $debugReady) {
     throw 'An active, identity-verified Skin Studio session is required. No Codex process was launched.'
   }
@@ -764,15 +809,15 @@ try {
     # shell markers are not rendered yet when the daemon has barely started,
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
-    if ($OpenWithSkin -and $debugReady) {
-      $existingBrowser = Get-Process -Id $expectedPid -ErrorAction SilentlyContinue
-      if ($existingBrowser) {
-        try { Invoke-DreamSkinHiddenProfileWake $existingBrowser $state $StateRoot $codex }
-        finally { $existingBrowser.Dispose() }
-      }
-    }
     if (($OpenWithSkin -or $UpdateAttempt -or $reconnectRequested) -and !$ReconnectFromBrowser) {
-      [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt)
+      $presented = Invoke-DreamSkinCodexWindowActivation -Codex $codex -ProcessId $expectedPid -StartedAt $managedCodexStartedAt
+      if (!$presented -and $OpenWithSkin -and $debugReady) {
+        $existingBrowser = Get-Process -Id $expectedPid -ErrorAction SilentlyContinue
+        if ($existingBrowser) {
+          try { Invoke-DreamSkinHiddenProfileWake $existingBrowser $state $StateRoot $codex }
+          finally { $existingBrowser.Dispose() }
+        }
+      }
     }
     $verifyDeadline = (Get-Date).AddSeconds(90)
     $retryDelay = 250
