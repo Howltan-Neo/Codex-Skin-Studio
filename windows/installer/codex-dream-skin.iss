@@ -69,6 +69,7 @@ english.ConfirmUninstall=Uninstall will restore the original appearance, remove 
 chinesesimplified.ConfirmUninstall=卸载将恢复官方外观并移除动态壁纸运行时；Codex 保持打开，已保存主题和图片会保留。%n%n是否继续？
 
 [CustomMessages]
+DesktopCodexShortcutName=Codex - 带壁纸启动
 english.StartupTaskDescription=Start Codex Skin Studio when I sign in
 chinesesimplified.StartupTaskDescription=登录时启动 Codex Skin Studio
 english.StartupTaskGroupDescription=Startup
@@ -139,7 +140,7 @@ function GetShortcutAttributes(const FileName: String): LongWord;
 
 function DesktopCodexShortcutPath: String;
 begin
-  Result := ExpandConstant('{userdesktop}\Codex - 带壁纸启动.lnk');
+  Result := ExpandConstant('{userdesktop}\{cm:DesktopCodexShortcutName}.lnk');
 end;
 
 function SafeDesktopDirectory: Boolean;
@@ -170,7 +171,10 @@ begin
   Result := False;
   if not SafeDesktopDirectory or (GetShortcutAttributes(DesktopCodexShortcutPath) = $FFFFFFFF) or
     ((GetShortcutAttributes(DesktopCodexShortcutPath) and $400) <> 0) then
+  begin
+    Log('Studio shortcut: missing or unsafe desktop item.');
     exit;
+  end;
   try
     { Read the actual Unicode shell item, including on non-Chinese Windows.
       Never create a blank shortcut object while checking ownership. }
@@ -184,8 +188,10 @@ begin
     Result := (CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0) and
       (CompareText(WorkingDirectory, ExpandConstant('{app}')) = 0) and
       (Arguments = '--open-codex');
+    if not Result then
+      Log('Studio shortcut: another owner; preserving the desktop item.');
   except
-    Log('Could not verify the desktop Codex shortcut; leaving it unchanged.');
+    Log('Studio shortcut: could not read the desktop item; preserving it.');
   end;
 end;
 
@@ -237,7 +243,9 @@ procedure RemoveOwnedDesktopCodexShortcut;
 begin
   if IsOwnedDesktopCodexShortcut then
     if not DeleteFile(DesktopCodexShortcutPath) then
-      Log('Could not remove the owned desktop Codex shortcut.');
+      Log('Studio shortcut: could not delete the verified desktop item.')
+    else
+      Log('Studio shortcut: removed the verified desktop item.');
 end;
 
 function IsStudioUpdate: Boolean;
@@ -322,11 +330,6 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ExitCode: Integer;
 begin
-  if CurUninstallStep = usPostUninstall then
-  begin
-    RemoveOwnedDesktopCodexShortcut;
-    exit;
-  end;
   if CurUninstallStep <> usUninstall then
     exit;
 
@@ -342,4 +345,7 @@ begin
       RaiseException(CustomMessage('UninstallOtherInstance'));
     RaiseException(CustomMessage('UninstallRestoreFailed'));
   end;
+  { Verify while the target still exists. After Inno removes the payload,
+    the Shell can treat the link as broken and lose its target metadata. }
+  RemoveOwnedDesktopCodexShortcut;
 end;

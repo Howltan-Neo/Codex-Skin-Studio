@@ -144,7 +144,8 @@ foreach ($shortcutRoot in @('{group}', '{userdesktop}')) {
 if ([regex]::Matches($definition, '(?m)^Name: "desktopcodex";[^\r\n]*Flags: unchecked\r?$').Count -ne 1 -or
     -not $definition.Contains('UsePreviousTasks=yes') -or
     -not $definition.Contains("if (not WizardSilent or ExplicitDesktopTask) and not WizardIsTaskSelected('desktopcodex') then") -or
-    -not $definition.Contains('if CurUninstallStep = usPostUninstall then') -or
+    -not $definition.Contains('DesktopCodexShortcutName=Codex - 带壁纸启动') -or
+    -not $definition.Contains("ExpandConstant('{userdesktop}\{cm:DesktopCodexShortcutName}.lnk')") -or
     -not $definition.Contains("CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0") -or
     -not $definition.Contains("CompareText(WorkingDirectory, ExpandConstant('{app}')) = 0") -or
     -not $definition.Contains("(Arguments = '--open-codex')") -or
@@ -205,8 +206,11 @@ $uninstallFailureIndex = $definition.LastIndexOf(
   "RaiseException(CustomMessage('UninstallRestoreFailed'));",
   [System.StringComparison]::Ordinal
 )
+$removeShortcutIndex = $definition.LastIndexOf('RemoveOwnedDesktopCodexShortcut;', [System.StringComparison]::Ordinal)
 if ($uninstallStepIndex -lt 0 -or $runBootstrapIndex -le $uninstallStepIndex -or
   $uninstallFailureIndex -le $runBootstrapIndex -or
+  $removeShortcutIndex -le $uninstallFailureIndex -or
+  $definition.Contains('if CurUninstallStep = usPostUninstall then') -or
   $definition.Contains('function InitializeUninstall(): Boolean;')) {
   throw 'Uninstall restoration must run after confirmation and abort before file deletion on failure.'
 }

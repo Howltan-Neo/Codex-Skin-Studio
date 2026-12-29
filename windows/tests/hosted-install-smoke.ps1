@@ -193,10 +193,22 @@ if ((Test-Path -LiteralPath $codexLink -PathType Leaf) -ne [bool]$Fresh) {
 }
 function Get-StudioShellLink([string]$Path) {
   $shell = New-Object -ComObject Shell.Application
-  $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
-  $item = $folder.ParseName([IO.Path]::GetFileName($Path))
-  if (!$item -or !$item.IsLink) { throw 'Expected an installed Shell shortcut.' }
-  return $item.GetLink
+  $folder = $item = $link = $null
+  try {
+    $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
+    $item = $folder.ParseName([IO.Path]::GetFileName($Path))
+    if (!$item -or !$item.IsLink) { throw 'Expected an installed Shell shortcut.' }
+    $link = $item.GetLink
+    $icon = ''
+    [void]$link.GetIconLocation([ref]$icon)
+    return [pscustomobject]@{
+      Path = $link.Path; WorkingDirectory = $link.WorkingDirectory; Arguments = $link.Arguments; IconPath = $icon
+    }
+  } finally {
+    foreach ($obj in @($link, $item, $folder, $shell)) {
+      if ($null -ne $obj) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($obj) }
+    }
+  }
 }
 if ($Fresh) {
   $codexShortcut = Get-StudioShellLink $codexLink
@@ -284,9 +296,7 @@ $expectedRepairHash = (Get-FileHash $repairFile).Hash
 Remove-Item -LiteralPath $repairFile
 if (-not (Test-Path -LiteralPath $desktopLink -PathType Leaf)) { throw 'No desktop shortcut was installed.' }
 $shortcut = Get-StudioShellLink $desktopLink
-$iconPath = ''
-[void]$shortcut.GetIconLocation([ref]$iconPath)
-if ($shortcut.WorkingDirectory -ne $app -or -not $iconPath.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
+if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconPath.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
   throw 'The desktop shortcut does not use the selected installation directory.'
 }
 Start-Process -FilePath $desktopLink
@@ -306,10 +316,21 @@ if ($counter) { Write-Host "STUDIO_VISIBLE_PRIVATE_WORKING_SET_BYTES $($counter.
 Measure-StudioFiles
 $uninstaller = @(Get-ChildItem -LiteralPath $app -Filter 'unins*.exe')
 if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
-if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
+$uninstallLog = Join-Path $env:RUNNER_TEMP 'studio-uninstall.log'
+if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $uninstallLog + '"'))) -ne 0) { throw 'Uninstaller failed.' }
 $studio.Refresh()
 if (!$studio.HasExited) { throw 'Uninstall did not close its installed manager normally.' }
-if ((Test-Path $startup) -or (Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink) -or (Test-Path $codexLink)) { throw 'Uninstaller left an installed shortcut, manager or engine.' }
+$remnants = @{
+  Startup = $startup; Manager = $manager; Engine = $engine; StudioDesktop = $desktopLink; CodexDesktop = $codexLink
+}
+$left = @($remnants.Keys | Where-Object { Test-Path -LiteralPath $remnants[$_] })
+if ($left.Count) {
+  if (Test-Path -LiteralPath $uninstallLog) {
+    Select-String -LiteralPath $uninstallLog -Pattern 'Studio shortcut: [a-z ;.]+$' |
+      ForEach-Object { Write-Host $_.Matches[0].Value }
+  }
+  throw "Uninstall left these items: $($left -join ', ')"
+}
 if (!$Fresh -and ((Get-FileHash $savedTheme).Hash -ne $initialTheme -or (Get-FileHash $archived.FullName).Hash -ne $imageHash)) { throw 'Uninstall changed saved theme or archived image.' }
 if (!$Fresh) { Write-Host 'PASS: uninstall preserved saved theme and image.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."
