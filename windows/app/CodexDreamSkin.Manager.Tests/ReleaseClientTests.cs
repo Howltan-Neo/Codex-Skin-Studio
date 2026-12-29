@@ -6,7 +6,7 @@ using CodexDreamSkin.Manager;
 
 internal static class ReleaseClientTests
 {
-  private const string Name = "CodexSkinStudio-Setup-v2.4.9.exe";
+  private const string Name = "CodexSkinStudio-Setup-v2.5.0.exe";
   private static readonly byte[] Content = Encoding.UTF8.GetBytes("installer fixture");
   private static readonly string Hash = Convert.ToHexString(SHA256.HashData(Content)).ToLowerInvariant();
 
@@ -42,29 +42,29 @@ internal static class ReleaseClientTests
     Check(sectionFirst.Intro == null && sectionFirst.Headings.SetEquals([0, 2]), "section text is not an introduction");
     var handler = new FakeHandler();
     var client = new StudioReleaseClient(handler);
-    var release = await client.CheckAsync(new Version(2, 4, 8), default);
+    var release = await client.CheckAsync(new Version(2, 4, 9), default);
     Check(release is { Size: > 0 } && release.Sha256 == Hash, "API release with matching digests");
-    Check(await client.CheckAsync(new Version(2, 4, 9), default) == null, "current version");
+    Check(await client.CheckAsync(new Version(2, 5, 0), default) == null, "current version");
     handler.RateLimited = true;
-    release = await client.CheckAsync(new Version(2, 4, 8), default);
-    Check(release?.Version == new Version(2, 4, 9) && release.Notes == "", "web fallback does not invent notes");
+    release = await client.CheckAsync(new Version(2, 4, 9), default);
+    Check(release?.Version == new Version(2, 5, 0) && release.Notes == "", "web fallback does not invent notes");
     handler.BadRedirect = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "untrusted redirect");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "untrusted redirect");
     handler.BadRedirect = false; handler.RateLimited = false; handler.Mismatch = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "checksum mismatch");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "checksum mismatch");
     handler.Mismatch = false; handler.Duplicate = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "duplicate installer asset");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "duplicate installer asset");
     handler.Duplicate = false; handler.Prerelease = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "prerelease");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "prerelease");
     handler.Prerelease = false; handler.DuplicateProperty = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "duplicate metadata property");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "duplicate metadata property");
     handler.DuplicateProperty = false; handler.RedirectLoop = true;
-    await Fails(() => client.CheckAsync(new Version(2, 4, 8), default), "redirect loop");
+    await Fails(() => client.CheckAsync(new Version(2, 4, 9), default), "redirect loop");
     handler.RedirectLoop = false;
     var file = Path.Combine(Path.GetTempPath(), "studio-release-test-" + Guid.NewGuid().ToString("N"));
     try
     {
-      var result = await client.CheckAsync(new Version(2, 4, 8), default) ?? throw new Exception("Missing fixture.");
+      var result = await client.CheckAsync(new Version(2, 4, 9), default) ?? throw new Exception("Missing fixture.");
       await client.DownloadAsync(result, file, new Progress<int>(), default);
       Check(File.ReadAllBytes(file).SequenceEqual(Content), "download checksum");
       await Fails(() => client.DownloadAsync(result, file, new Progress<int>(), default), "existing file");
@@ -171,13 +171,13 @@ internal static class ReleaseClientTests
         {
           var asset = "{\"name\":\"" + Name + "\",\"size\":" + Content.Length + ",\"digest\":\"sha256:" + (Mismatch ? new string('0', 64) : Hash) + "\"}";
           response = new(HttpStatusCode.OK) { Content = new StringContent(
-            "{\"draft\":false," + (DuplicateProperty ? "\"draft\":false," : "") + "\"prerelease\":" + (Prerelease ? "true" : "false") + ",\"tag_name\":\"v2.4.9\",\"body\":\"Fixes\",\"assets\":[" + asset + (Duplicate ? "," + asset : "") + "]}") };
+            "{\"draft\":false," + (DuplicateProperty ? "\"draft\":false," : "") + "\"prerelease\":" + (Prerelease ? "true" : "false") + ",\"tag_name\":\"v2.5.0\",\"body\":\"Fixes\",\"assets\":[" + asset + (Duplicate ? "," + asset : "") + "]}") };
         }
       }
       else if (url.EndsWith("/latest", StringComparison.Ordinal))
       {
         response = new(HttpStatusCode.Redirect);
-        response.Headers.Location = new Uri(BadRedirect ? "https://evil.test/x" : "https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.4.9");
+        response.Headers.Location = new Uri(BadRedirect ? "https://evil.test/x" : "https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/tag/v2.5.0");
       }
       else if (url.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
         response = new(HttpStatusCode.OK) { Content = new StringContent(Hash + "  " + Name + "\n") };
