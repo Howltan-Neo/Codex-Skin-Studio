@@ -30,6 +30,8 @@ internal readonly record struct LoginOptions(bool Tray, bool Codex)
   }
 }
 
+internal enum DesktopShortcutState { Missing, Owned, Conflict }
+
 internal static class AutoStartManager
 {
   private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -115,8 +117,22 @@ internal static class AutoStartManager
   internal static bool ConfigureShortcut(string app, string file, bool? enabled, bool migrateOnly = false)
     => ConfigureLink(app, file, enabled, migrateOnly, desktopCodex: false);
 
+  private static string DesktopShortcutPath(string directory) =>
+    Path.Combine(directory, "Codex - 带壁纸启动.lnk");
+
+  internal static DesktopShortcutState InspectCodexDesktopShortcut(string app, string directory)
+  {
+    var file = DesktopShortcutPath(directory);
+    if (!Path.IsPathFullyQualified(file) || !Directory.Exists(directory))
+      throw new IOException("无法访问桌面目录。");
+    if (Directory.Exists(file)) return DesktopShortcutState.Conflict;
+    if (!File.Exists(file)) return DesktopShortcutState.Missing;
+    return ConfigureLink(app, file, null, false, desktopCodex: true)
+      ? DesktopShortcutState.Owned : DesktopShortcutState.Conflict;
+  }
+
   internal static void CreateCodexDesktopShortcut(string app, string directory)
-    => ConfigureLink(app, Path.Combine(directory, "Codex - 带壁纸启动.lnk"), true, false, desktopCodex: true);
+    => ConfigureLink(app, DesktopShortcutPath(directory), true, false, desktopCodex: true);
 
   private static bool ConfigureLink(string app, string file, bool? enabled, bool migrateOnly, bool desktopCodex)
   {

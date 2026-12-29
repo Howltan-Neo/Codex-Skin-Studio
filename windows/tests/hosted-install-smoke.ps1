@@ -100,6 +100,8 @@ if ($hostPackage -and !$Fresh) {
   $state = Split-Path $engine -Parent
   Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') $baseline
   $settings = Join-Path $state 'manager-settings.json'
+  # Seeing the previous read-only hint must not hide the new opt-in.
+  [IO.File]::WriteAllText("$settings.launch-guide-seen", '')
   $fixtureDir = Join-Path $env:RUNNER_TEMP 'upgrade-wallpapers'
   [void][IO.Directory]::CreateDirectory($fixtureDir)
   @{ LibraryPath = $fixtureDir; InterfaceTheme = 2; PreviewWidth = 371; CompactNavigation = $true } |
@@ -216,6 +218,10 @@ if (!$Fresh) {
   } until ($reopened -or [DateTime]::UtcNow -ge $deadline)
   if (!$reopened) { throw 'The in-app update did not reopen the new manager.' }
   Start-Sleep -Seconds 3
+  if (!(Test-Path -LiteralPath "$settings.launch-shortcut-guide-v1-seen" -PathType Leaf) -or
+      (Test-Path -LiteralPath $codexLink) -or (Get-FileHash -LiteralPath $settings).Hash -ne $initialSettings) {
+    throw 'The updated manager must show the shortcut guide without creating a link or rewriting settings.'
+  }
   if ((Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$PID")) -eq 0) {
     throw 'Maintenance request accepted an unrelated process ID.'
   }

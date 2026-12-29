@@ -228,8 +228,8 @@ internal sealed partial class MainForm : Form
 
     _startHidden = minimized || openCodex;
     Shown += (_, _) => StartSession();
-    VisibleChanged += (_, _) => UpdatePreviewPlayback();
-    Resize += (_, _) => UpdatePreviewPlayback();
+    VisibleChanged += (_, _) => { UpdatePreviewPlayback(); ShowLaunchGuide(); };
+    Resize += (_, _) => { UpdatePreviewPlayback(); ShowLaunchGuide(); };
     FormClosing += OnFormClosing;
     Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
     Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnSystemPreferenceChanged;
@@ -737,7 +737,12 @@ internal sealed partial class MainForm : Form
             _toolTip.SetToolTip(collapse, collapseLabel);
           }
           int y = Px(narrow && !canToggle ? 1 : 37);
-          int step = Px(tight ? 35 : 41);
+          int themeHeight = Px(narrow ? (tight ? 87 : 110) : 36);
+          int bottom = bodyHeight - themeHeight;
+          // Leave room for both Add and Settings when the guide is open
+          // at the minimum window height, including a collapsed sidebar.
+          int step = Math.Min(Px(tight ? 35 : 41),
+            Math.Max(Px(22), (bottom - y - Px(tight ? 10 : 19)) / (navigation.Length + 1)));
           for (int i = 0; i < navigation.Length; i++)
           {
             var item = navigation[i];
@@ -747,8 +752,6 @@ internal sealed partial class MainForm : Form
           _importButton.StudioIconOnly = narrow;
           _importButton.SetBounds(0, y + Px(tight ? 3 : 12), railWidth, step - Px(2));
           _themeSwitch.Vertical = narrow;
-          int themeHeight = Px(narrow ? (tight ? 87 : 110) : 36);
-          int bottom = bodyHeight - themeHeight;
           _themeSwitch.SetBounds(0, bottom, railWidth, themeHeight);
           libraryOptions.SetBounds(0, bottom - step - Px(5), railWidth, step - Px(2));
           int cardHeight = Px(narrow ? 40 : 96);
@@ -799,6 +802,7 @@ internal sealed partial class MainForm : Form
     rootPane.ClientSizeChanged += (_, _) => ResizeSidePanes();
     rootPane.DpiChangedAfterParent += (_, _) => BeginInvoke(_resizePanes);
     Controls.Add(rootPane);
+    BuildLaunchGuide();
     InstallStudioCaption(toolbar, status);
     BeginInvoke(_resizePanes);
   }
@@ -998,12 +1002,7 @@ internal sealed partial class MainForm : Form
     _compareButton.VisibleChanged += (_, _) => ResizePreview();
     _motionButton.VisibleChanged += (_, _) => ResizePreview();
     _focusButton.VisibleChanged += (_, _) => ResizePreview();
-    _previewHeader.VisibleChanged += (_, _) =>
-    {
-      ResizePreview();
-      if (_shown && _previewHeader.Visible && !_settingsStore.LaunchGuideShown)
-        BeginInvoke((Action)(() => ShowLaunchGuide()));
-    };
+    _previewHeader.VisibleChanged += (_, _) => ResizePreview();
 
     _preview.BackColor = Surface;
     _previewSlot.Height = 170;
@@ -2639,9 +2638,6 @@ internal sealed partial class MainForm : Form
     PaintLaunchAction();
     _feedback.SetMessage("", false);
     ResizePreview();
-    // A shortcut may have finished just before the first visible Studio session.
-    // Let real launch feedback finish before showing the one-time guide.
-    if (_shown && !_settingsStore.LaunchGuideShown) ShowLaunchGuide();
   }
 
   private void ShowMessage(string message, bool error)

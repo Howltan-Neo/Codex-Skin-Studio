@@ -290,15 +290,18 @@ internal sealed class SettingsStore
   }
 
   public string SettingsPath { get; }
-  private string LaunchGuideMarker => SettingsPath + ".launch-guide-seen";
+  // The old passive tip did not offer a shortcut. Key this decision to the
+  // feature, independent of the app version and of later shortcut deletion.
+  private string LaunchGuideMarker => SettingsPath + ".launch-shortcut-guide-v1-seen";
   internal bool LaunchGuideShown { get; private set; }
 
   // An upgrade can reopen Studio before the user interacts with it. Recording
   // an informational hint must not rewrite or migrate their personalization.
-  internal void MarkLaunchGuideShown()
+  internal void MarkLaunchGuideShown(bool persist = true)
   {
     if (LaunchGuideShown) return;
     LaunchGuideShown = true;
+    if (!persist) return;
     try
     {
       var directory = new DirectoryInfo(Path.GetDirectoryName(SettingsPath)!);

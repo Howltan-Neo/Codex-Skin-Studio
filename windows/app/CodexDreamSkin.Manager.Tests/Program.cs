@@ -104,11 +104,16 @@ try
 {
   WallpaperSwitchTests.Run(fixture.FullName);
   var config = Path.Combine(fixture.FullName, "manager-settings.json");
+  File.WriteAllText(config + ".launch-guide-seen", "");
+  var development = new SettingsStore(config);
+  development.MarkLaunchGuideShown(persist: false);
+  Check(development.LaunchGuideShown && !new SettingsStore(config).LaunchGuideShown,
+    "previewing a development build cannot consume the installed upgrade choice");
   var settingsStore = new SettingsStore(config);
   settingsStore.Save(settingsStore.Load());
   File.WriteAllText(config, """{"InterfaceTheme":2,"PreviewWidth":371,"OpenCodexAtLogin":true,"NextVersion":{"mode":7}}""");
   var options = settingsStore.Load();
-  Check(options.PreferExistingCodex && !settingsStore.LaunchGuideShown, "existing installs default to recall and show the launch guide once");
+  Check(options.PreferExistingCodex && !settingsStore.LaunchGuideShown, "an older passive hint does not suppress the new shortcut choice");
   var beforeGuide = File.ReadAllBytes(config);
   settingsStore.MarkLaunchGuideShown();
   settingsStore.MarkLaunchGuideShown();
@@ -225,13 +230,20 @@ try
   Check(!Startup(false) && !File.Exists(startup), "disabling startup removes the owned link");
   var desktopLink = Path.Combine(fixture.FullName, "Codex - 带壁纸启动.lnk");
   void CreateDesktopLink() => AutoStartManager.CreateCodexDesktopShortcut(fixture.FullName, fixture.FullName);
+  DesktopShortcutState InspectDesktopLink() => AutoStartManager.InspectCodexDesktopShortcut(fixture.FullName, fixture.FullName);
+  Check(InspectDesktopLink() == DesktopShortcutState.Missing && !File.Exists(desktopLink),
+    "showing the upgrade choice does not create a desktop shortcut");
   CreateDesktopLink();
   InspectLoginLink(desktopLink: desktopLink);
   var desktopBytes = File.ReadAllBytes(desktopLink);
+  Check(InspectDesktopLink() == DesktopShortcutState.Owned && desktopBytes.SequenceEqual(File.ReadAllBytes(desktopLink)),
+    "upgrade guide recognizes the installed desktop launcher without rewriting it");
   CreateDesktopLink();
   Check(!File.Exists(startup) && desktopBytes.SequenceEqual(File.ReadAllBytes(desktopLink)),
     "creating a desktop link twice is idempotent and independent from sign-in");
   File.WriteAllBytes(desktopLink, oldBytes);
+  Check(InspectDesktopLink() == DesktopShortcutState.Conflict && oldBytes.SequenceEqual(File.ReadAllBytes(desktopLink)),
+    "upgrade guide never claims an unrelated desktop link");
   try
   {
     CreateDesktopLink();
