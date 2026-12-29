@@ -148,31 +148,29 @@ internal static class AutoStartManager
     string target = Path.Combine(app, @"payload\CodexSkinStudioManager.exe");
     string bootstrap = Path.Combine(app, "setup-bootstrap.ps1");
     string legacyArgs = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{bootstrap}\" -LaunchTray";
-    var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("无法访问 Windows 快捷方式。");
-    dynamic shell = Activator.CreateInstance(type)!;
     string path = Path.Combine(directory, $"Studio-{Guid.NewGuid():N}.lnk");
     try
     {
       if (exists)
       {
-        dynamic current = shell.CreateShortcut(file);
+        bool native = false, legacy = false;
         try
         {
-          string exe = current.TargetPath;
-          string args = current.Arguments;
-          bool native = target.Equals(exe, StringComparison.OrdinalIgnoreCase)
-            && arguments.Equals(args, StringComparison.OrdinalIgnoreCase);
-          bool legacy = !desktopCodex && PowerShell.Equals(exe, StringComparison.OrdinalIgnoreCase)
+          var (exe, workingDirectory, args) = WindowsShortcut.Read(file);
+          native = target.Equals(exe, StringComparison.OrdinalIgnoreCase)
+            && arguments.Equals(args, desktopCodex ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
+            && (!desktopCodex || app.Equals(workingDirectory, StringComparison.OrdinalIgnoreCase));
+          legacy = !desktopCodex && PowerShell.Equals(exe, StringComparison.OrdinalIgnoreCase)
             && legacyArgs.Equals(args, StringComparison.OrdinalIgnoreCase);
-          if (!native && !legacy)
-          {
-            if (enabled == null || migrateOnly) return false;
-            if (desktopCodex) throw new IOException("桌面已有同名快捷方式，已保留原文件。");
-            throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
-          }
-          if (enabled == null || (native && enabled == true)) return true;
         }
-        finally { Marshal.FinalReleaseComObject((object)current); }
+        catch (COMException) when (desktopCodex) { /* An unreadable file is never ours. */ }
+        if (!native && !legacy)
+        {
+          if (enabled == null || migrateOnly) return false;
+          if (desktopCodex) throw new IOException("桌面已有同名快捷方式，已保留原文件。");
+          throw new IOException("同名开机启动项指向其他程序，请先检查启动文件夹。");
+        }
+        if (enabled == null || (native && enabled == true)) return true;
         if (enabled == false)
         {
           File.Delete(file);
@@ -181,23 +179,13 @@ internal static class AutoStartManager
       }
       if (!File.Exists(bootstrap) || !File.Exists(target))
         throw new IOException("缺少启动文件，请修复安装。");
-      dynamic link = shell.CreateShortcut(path);
-      try
-      {
-        link.TargetPath = target;
-        link.Arguments = arguments;
-        link.WorkingDirectory = app;
-        link.IconLocation = Path.Combine(app, @"payload\assets\codex-dream-skin.ico");
-        link.Save();
-      }
-      finally { Marshal.FinalReleaseComObject((object)link); }
+      WindowsShortcut.Save(path, target, app, arguments, Path.Combine(app, @"payload\assets\codex-dream-skin.ico"));
       if (exists) File.Replace(path, file, null);
       else File.Move(path, file);
       return true;
     }
     finally
     {
-      Marshal.FinalReleaseComObject((object)shell);
       if (File.Exists(path)) File.Delete(path);
     }
   }

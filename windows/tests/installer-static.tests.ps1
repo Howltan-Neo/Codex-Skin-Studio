@@ -146,7 +146,10 @@ if ([regex]::Matches($definition, '(?m)^Name: "desktopcodex";[^\r\n]*Flags: unch
     -not $definition.Contains("if (not WizardSilent or ExplicitDesktopTask) and not WizardIsTaskSelected('desktopcodex') then") -or
     -not $definition.Contains('if CurUninstallStep = usPostUninstall then') -or
     -not $definition.Contains("CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0") -or
-    -not $definition.Contains("CompareText(Trim(Arguments), '--open-codex') = 0") -or
+    -not $definition.Contains("CompareText(WorkingDirectory, ExpandConstant('{app}')) = 0") -or
+    -not $definition.Contains("(Arguments = '--open-codex')") -or
+    -not $definition.Contains('Folder.ParseName(ExtractFileName(DesktopCodexShortcutPath))') -or
+    -not $definition.Contains('Shortcut := Item.GetLink;') -or
     -not $definition.Contains('if WizardSilent and not ExplicitDesktopTask then') -or
     -not $definition.Contains('if not SafeDesktopDirectory then') -or
     -not $definition.Contains("WizardSelectTasks('desktopcodex')") -or

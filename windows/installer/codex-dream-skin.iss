@@ -164,20 +164,26 @@ end;
 
 function IsOwnedDesktopCodexShortcut: Boolean;
 var
-  Shell, Shortcut: Variant;
-  TargetPath, Arguments: String;
+  Shell, Folder, Item, Shortcut: Variant;
+  TargetPath, WorkingDirectory, Arguments: String;
 begin
   Result := False;
   if not SafeDesktopDirectory or (GetShortcutAttributes(DesktopCodexShortcutPath) = $FFFFFFFF) or
     ((GetShortcutAttributes(DesktopCodexShortcutPath) and $400) <> 0) then
     exit;
   try
-    Shell := CreateOleObject('WScript.Shell');
-    Shortcut := Shell.CreateShortcut(DesktopCodexShortcutPath);
-    TargetPath := Shortcut.TargetPath;
+    { Read the actual Unicode shell item, including on non-Chinese Windows.
+      Never create a blank shortcut object while checking ownership. }
+    Shell := CreateOleObject('Shell.Application');
+    Folder := Shell.NameSpace(ExtractFileDir(DesktopCodexShortcutPath));
+    Item := Folder.ParseName(ExtractFileName(DesktopCodexShortcutPath));
+    Shortcut := Item.GetLink;
+    TargetPath := Shortcut.Path;
+    WorkingDirectory := Shortcut.WorkingDirectory;
     Arguments := Shortcut.Arguments;
     Result := (CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0) and
-      (CompareText(Trim(Arguments), '--open-codex') = 0);
+      (CompareText(WorkingDirectory, ExpandConstant('{app}')) = 0) and
+      (Arguments = '--open-codex');
   except
     Log('Could not verify the desktop Codex shortcut; leaving it unchanged.');
   end;

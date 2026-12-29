@@ -191,10 +191,21 @@ $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
 if ((Test-Path -LiteralPath $codexLink -PathType Leaf) -ne [bool]$Fresh) {
   throw 'Setup did not respect the optional desktop Codex shortcut or added it during a silent upgrade.'
 }
+function Get-StudioShellLink([string]$Path) {
+  $shell = New-Object -ComObject Shell.Application
+  $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
+  $item = $folder.ParseName([IO.Path]::GetFileName($Path))
+  if (!$item -or !$item.IsLink) { throw 'Expected an installed Shell shortcut.' }
+  return $item.GetLink
+}
 if ($Fresh) {
-  $codexShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($codexLink)
-  if ($codexShortcut.TargetPath -ne $manager -or $codexShortcut.Arguments -cne '--open-codex' -or
-      $codexShortcut.WorkingDirectory -ne $app) { throw 'Wrong target for the direct Codex shortcut.' }
+  $codexShortcut = Get-StudioShellLink $codexLink
+  $targetOk = $codexShortcut.Path -ieq $manager
+  $argsOk = $codexShortcut.Arguments -ceq '--open-codex'
+  $dirOk = $codexShortcut.WorkingDirectory -ieq $app
+  if (!$targetOk -or !$argsOk -or !$dirOk) {
+    throw "Wrong desktop shortcut: target=$targetOk, workingDirectory=$dirOk, arguments=$argsOk"
+  }
 }
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
@@ -202,8 +213,8 @@ foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-P
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Skin Studio.lnk'
 if ((Test-Path -LiteralPath $startup) -eq [bool]$Fresh) { throw 'Setup did not respect the startup task.' }
 if (!$Fresh) {
-  $startupLink = (New-Object -ComObject WScript.Shell).CreateShortcut($startup)
-  if ($startupLink.Arguments -cne '--minimized --windows-login' -or $startupLink.TargetPath -ine $manager) {
+  $startupLink = Get-StudioShellLink $startup
+  if ($startupLink.Arguments -cne '--minimized --windows-login' -or $startupLink.Path -ine $manager) {
     throw 'Startup must launch the GUI manager directly without a console.'
   }
 }
@@ -272,8 +283,10 @@ $repairFile = Join-Path $engine 'assets/theme-preferences.mjs'
 $expectedRepairHash = (Get-FileHash $repairFile).Hash
 Remove-Item -LiteralPath $repairFile
 if (-not (Test-Path -LiteralPath $desktopLink -PathType Leaf)) { throw 'No desktop shortcut was installed.' }
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopLink)
-if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconLocation.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
+$shortcut = Get-StudioShellLink $desktopLink
+$iconPath = ''
+[void]$shortcut.GetIconLocation([ref]$iconPath)
+if ($shortcut.WorkingDirectory -ne $app -or -not $iconPath.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
   throw 'The desktop shortcut does not use the selected installation directory.'
 }
 Start-Process -FilePath $desktopLink

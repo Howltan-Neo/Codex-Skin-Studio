@@ -185,33 +185,36 @@ try
   catch (IOException e) { Check(e.Message.Contains("13"), "failed login preparation stops startup"); }
   bool Migrate() => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, true, migrateOnly: true);
   Check(!Migrate() && !File.Exists(startup), "startup migration never enables an absent link");
-  void InspectLoginLink(bool createLegacy = false, string? desktopLink = null)
+  void InspectLink(string file, string expectedRoot, string expectedArgs, string scenario)
   {
-    dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+    // Read through Explorer's automation interface, independent of the
+    // manager's IShellLinkW implementation. Never print real profile paths.
+    dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+    object? folder = null, item = null, shortcut = null;
     try
     {
-      dynamic link = shell.CreateShortcut(desktopLink ?? startup);
-      try
-      {
-        if (createLegacy)
-        {
-          link.TargetPath = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-          link.Arguments = $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{startupScript}\" -LaunchTray";
-          link.Save();
-        }
-        else if (desktopLink is not null)
-          Check(loginManager.Equals((string)link.TargetPath, StringComparison.OrdinalIgnoreCase) &&
-            fixture.FullName.Equals((string)link.WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
-            (string)link.Arguments == "--open-codex", "desktop shortcut opens Codex directly without starting a console");
-        else Check(loginManager.Equals((string)link.TargetPath, StringComparison.OrdinalIgnoreCase)
-          && (string)link.Arguments == "--minimized --windows-login", "Startup uses the GUI manager, not a console host");
-      }
-      finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)link); }
+      folder = shell.NameSpace(Path.GetDirectoryName(file));
+      item = ((dynamic)folder).ParseName(Path.GetFileName(file));
+      shortcut = ((dynamic)item).GetLink;
+      dynamic link = shortcut;
+      bool target = Path.Combine(expectedRoot, @"payload\CodexSkinStudioManager.exe")
+        .Equals((string)link.Path, StringComparison.OrdinalIgnoreCase);
+      bool workingDirectory = expectedRoot.Equals((string)link.WorkingDirectory, StringComparison.OrdinalIgnoreCase);
+      bool arguments = (string)link.Arguments == expectedArgs;
+      Check(target && workingDirectory && arguments,
+        $"{scenario} GUI shortcut: target={target}, workingDirectory={workingDirectory}, arguments={arguments}");
     }
-    finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)shell); }
+    finally
+    {
+      foreach (var value in new object?[] { shortcut, item, folder, shell })
+        if (value is not null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(value);
+    }
   }
+  void InspectLoginLink() => InspectLink(startup, fixture.FullName, "--minimized --windows-login", "Startup");
   bool Startup(bool? desired) => AutoStartManager.ConfigureShortcut(fixture.FullName, startup, desired);
-  InspectLoginLink(true);
+  var powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+  WindowsShortcut.Save(startup, powershell, fixture.FullName,
+    $"-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"{startupScript}\" -LaunchTray", powershell);
   var oldBytes = File.ReadAllBytes(startup);
   Check(Startup(null) && oldBytes.SequenceEqual(File.ReadAllBytes(startup)), "legacy startup detection is read-only");
   Check(!AutoStartManager.ConfigureShortcut(Path.Combine(fixture.FullName, "other"), startup, true, migrateOnly: true)
@@ -234,7 +237,7 @@ try
   Check(InspectDesktopLink() == DesktopShortcutState.Missing && !File.Exists(desktopLink),
     "showing the upgrade choice does not create a desktop shortcut");
   CreateDesktopLink();
-  InspectLoginLink(desktopLink: desktopLink);
+  InspectLink(desktopLink, fixture.FullName, "--open-codex", "Desktop");
   var desktopBytes = File.ReadAllBytes(desktopLink);
   Check(InspectDesktopLink() == DesktopShortcutState.Owned && desktopBytes.SequenceEqual(File.ReadAllBytes(desktopLink)),
     "upgrade guide recognizes the installed desktop launcher without rewriting it");
@@ -250,6 +253,47 @@ try
     throw new InvalidOperationException("Desktop shortcut overwrote an unrelated link.");
   }
   catch (IOException) { Check(oldBytes.SequenceEqual(File.ReadAllBytes(desktopLink)), "desktop link preserves a foreign shortcut"); }
+  File.WriteAllText(desktopLink, "not a shell link");
+  Check(InspectDesktopLink() == DesktopShortcutState.Conflict, "unreadable desktop shortcut is not owned");
+  try { CreateDesktopLink(); throw new InvalidOperationException("Replaced an unreadable desktop file."); }
+  catch (IOException) { Check(File.ReadAllText(desktopLink) == "not a shell link", "unreadable desktop file preserved"); }
+  foreach (var (scenario, suffix) in new[] { ("Chinese", "桌面"), ("Korean", "꿈"), ("Supplementary", "🏝️") })
+  {
+    var app = Directory.CreateDirectory(Path.Combine(fixture.FullName, "Studio " + suffix)).FullName;
+    var desktop = Directory.CreateDirectory(Path.Combine(fixture.FullName, "Desktop-" + suffix)).FullName;
+    var target = Path.Combine(Directory.CreateDirectory(Path.Combine(app, "payload")).FullName, "CodexSkinStudioManager.exe");
+    File.WriteAllText(target, "fixture");
+    File.WriteAllText(Path.Combine(app, "setup-bootstrap.ps1"), "# fixture");
+    var file = Path.Combine(desktop, "Codex - 带壁纸启动.lnk");
+    var login = Path.Combine(app, "Startup.lnk");
+    bool SetLogin(bool? enabled) => AutoStartManager.ConfigureShortcut(app, login, enabled);
+    void Create() => AutoStartManager.CreateCodexDesktopShortcut(app, desktop);
+    DesktopShortcutState Inspect() => AutoStartManager.InspectCodexDesktopShortcut(app, desktop);
+    Check(SetLogin(true) && Inspect() == DesktopShortcutState.Missing && !File.Exists(file),
+      $"{scenario}: login does not opt into the desktop launcher");
+    InspectLink(login, app, "--minimized --windows-login", scenario + " startup");
+    var loginBytes = File.ReadAllBytes(login);
+    Create();
+    InspectLink(file, app, "--open-codex", scenario + " desktop");
+    var original = File.ReadAllBytes(file);
+    Create();
+    Check(Inspect() == DesktopShortcutState.Owned && original.SequenceEqual(File.ReadAllBytes(file)) &&
+      loginBytes.SequenceEqual(File.ReadAllBytes(login)) && !SetLogin(false) && !File.Exists(login) && File.Exists(file),
+      $"{scenario}: repeated creation and login changes preserve owned shortcuts");
+    foreach (var (field, exe, dir, argsValue) in new[] {
+      ("target", loginManager, app, "--open-codex"),
+      ("directory", target, fixture.FullName, "--open-codex"),
+      ("arguments", target, app, "--open-codex --extra"),
+    })
+    {
+      File.Delete(file);
+      WindowsShortcut.Save(file, exe, dir, argsValue, exe);
+      var foreign = File.ReadAllBytes(file);
+      Check(Inspect() == DesktopShortcutState.Conflict, $"{scenario}: different {field} is a conflict");
+      try { Create(); throw new InvalidOperationException("Replaced a foreign desktop link."); }
+      catch (IOException) { Check(foreign.SequenceEqual(File.ReadAllBytes(file)), $"{scenario}: preserved foreign {field}"); }
+    }
+  }
   File.Delete(startupScript);
   using var catalog = new WallpaperCatalog();
   var settings = new AppSettings();
