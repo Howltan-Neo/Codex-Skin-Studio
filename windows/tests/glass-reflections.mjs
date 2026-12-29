@@ -448,6 +448,61 @@ async function checkBreathing({ command, evaluate, move, set, settle, display, o
   await set({});
 }
 
+// Change the actual Studio palette mid-lap. Both strips on both surfaces
+// should keep their positions and follow muted, saturated and neutral accents.
+export async function checkOrbitPalette(evaluate) {
+  const results = await evaluate(`(async () => {
+    const studio = window.__CODEX_DREAM_SKIN_STATE__;
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;left:10px;top:12px;width:280px;z-index:12";
+    probe.innerHTML = '<div data-in-progress-fixed-content><div class="bg-surface-elevated-secondary" style="width:140px;height:36px"></div></div>' +
+      '<div class="ComposerLayoutBody" style="height:60px"></div><span></span>';
+    document.body.append(probe);
+    const chip = probe.lastElementChild;
+    const colour = value => {
+      chip.style.color = "oklch(from " + value + " l c h)";
+      return getComputedStyle(chip).color.slice(6,-1).split(" ").map(Number);
+    };
+    try {
+      await new Promise(resolve => setTimeout(resolve,125));
+      const slots = [...probe.querySelectorAll("[data-dream-orbit-anchor]")].map(node =>
+        document.querySelector('body > [data-dream-orbit="' + node.dataset.dreamOrbitAnchor + '"]'));
+      const beams = slots.flatMap(slot => [...slot.children]);
+      const travel = beam => beam.getAnimations().find(a => a.id === "ds-orbit");
+      const original = beams.map(travel);
+      const rows = [];
+      for (const mode of [0,2,3]) {
+        for (const pick of ["#f46646","#edb34c","#36b784","#2363be","#985fdc","#eda3ba","#928388","#808080","#ffffff","#000000",null]) {
+          studio.setStudioPaletteMode(mode,pick);
+          const tones = beams.map(beam => {
+            const style = getComputedStyle(beam);
+            if (style.backgroundImage === "none") throw Error("Missing orbit paint");
+            return colour(style.getPropertyValue("--ds-orbit-color"));
+          });
+          rows.push({ mode, pick, shell:document.documentElement.dataset.dreamShell,
+            accent:colour("var(--ds-wallpaper-accent)"), tones,
+            steady:original.every((a,i) => a && a === travel(beams[i]) && beams[i].isConnected) });
+        }
+      }
+      return rows;
+    } finally {
+      studio.setStudioPaletteMode(0,null);
+      probe.remove();
+    }
+  })()`);
+  for (const row of results) {
+    const detail = JSON.stringify(row);
+    assert.ok(row.steady && row.tones.length === 4, detail);
+    const [, chroma, hue] = row.accent;
+    for (const [l,c,h] of row.tones) {
+      assert.ok(row.shell === "light" ? l >= .44 && l < .60 : l > .67 && l < .82, detail);
+      assert.ok(Math.abs(c - Math.min(chroma, .16)) < .002, detail);
+      if (chroma > .002) assert.ok(Math.abs(h - hue) < 1, detail);
+    }
+  }
+  console.log("Orbit palette changes without restarting either pair", results.length);
+}
+
 async function checkComposerStatus({ evaluate, move, set, settle }) {
   const host = 'document.getElementById("glass-probe")';
   await evaluate(`(() => {

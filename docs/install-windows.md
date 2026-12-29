@@ -1,6 +1,6 @@
 # Windows 安装与使用
 
-[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.4.9.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.9/CodexSkinStudio-Setup-v2.4.9.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.4.9/SHA256SUMS.txt)
+[⬇ Windows 10 / 11 x64 · CodexSkinStudio-Setup-v2.5.0.exe](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.5.0/CodexSkinStudio-Setup-v2.5.0.exe) · [SHA256SUMS.txt](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/download/v2.5.0/SHA256SUMS.txt)
 
 ## 下载、安装、双击图标
 
@@ -9,6 +9,16 @@
 3. **选择磁盘和文件夹。** 在安装向导的「选择目标位置」页点「浏览」，选当前 Windows 账户可以写入的目录，例如 `D:\Apps\Codex Skin Studio`，也可接受默认位置。完成向导后，桌面会出现蓝色的 <img src="showcase/studio-icon.png" alt="Studio 蓝色图标" width="20"> **Codex Skin Studio** 图标。开始菜单也有同名入口。
 4. **双击桌面上的 Codex Skin Studio。** 如果 Codex 没有运行，点 **启动 Codex**。若 Studio 识别到未加载皮肤的普通窗口，先等任务结束并保存草稿，再点 **重启并应用**。[「尝试回到当前会话」](showcase/restart.png)默认开启。链接留空时，Studio 会尝试恢复之前选中的本地会话。也可以粘贴 `codex://threads/…` 链接指定会话。无法确认同名会话，或你已经在操作新窗口时，自动跳转会停止。可从历史记录打开原会话，任务不会自动续跑。若普通窗口拒绝退出，Studio 会停止重启。也可以手动退出普通 Codex 后，从开始菜单选 **Codex - 带壁纸启动**。首次使用可能需要在官方客户端重新登录。
 5. **选一张已有的壁纸。** 在 **WE 壁纸** 里单击预览，点 **应用到 Codex**。也可以用「添加壁纸」导入本地媒体，或在 **DreamSkin主题** 选 **Gothic Void Crusade**，点 **应用主题**。回到 Codex，点会话标题栏右侧的图片按钮打开 **壁纸工作区**，也可从顶部 **外观** 进入。
+
+**日常打开带皮肤的 Codex**
+
+在 Windows 开始菜单搜索 **Codex - 带壁纸启动**。原版 Codex 图标仍由官方客户端处理，可能另开普通窗口。已有普通窗口占用会话时，请先保存工作，再到 Studio 点 **重启并应用**。
+
+安装时可以勾选带壁纸的桌面快捷方式，默认不勾选。通过 Studio **一键更新** 时安装向导不会弹出。升级后首次打开 Studio，可在顶部引导中选 **创建桌面图标** 或 **暂不创建**。已有图标会保留。开机自启和后台运行不会消耗这次提示，后续更新也不会反复询问。以后可以随时在 **更多设置 → Codex 启动方式** 中查看启动说明或补建图标。
+
+[查看浅色和深色升级提示](showcase/README.md#launch-250)
+
+桌面和开始菜单的带壁纸入口、Studio 托盘的 **打开带皮肤的 Codex** 默认优先唤回已有皮肤窗口。关闭 **优先唤回已有皮肤窗口** 后，这些入口会重新应用皮肤。需要立即刷新时也可以直接点 Studio 的 **重新应用**。此设置与开机启动互相独立。
 
 [![Studio 主窗口，左侧选择壁纸来源，中央浏览，右侧预览](showcase/studio-light.png)](showcase/studio-light.png)
 
@@ -71,7 +81,7 @@ Windows 仍可能短暂显示额外窗口。Studio 无法确认这次激活时�
 ## 换电脑、更新和常见问题
 
 - **换电脑**只需在新电脑上安装官方客户端和 Studio，再添加自己的素材。账户、收藏、自选壁纸和 Steam 订阅内容由各台电脑管理。Studio 的设置、运行资源与缓存保存在当前用户的 `%LOCALAPPDATA%\CodexSkinStudio`。
-- **从旧版升级到 2.4.9** 时，1.9.5 至 2.4.8 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
+- **从旧版升级到 2.5.0** 时，1.9.5 至 2.4.9 安装版可以直接用顶栏版本按钮。1.9.4 及更早的版本请下载本版 Windows Setup，覆盖到原安装目录，无需卸载。保存尚未应用的取景后再更新。
 - **查看更新内容**时，版本窗口会先显示本版摘要。点击「查看详情」可在原窗口里滚动阅读完整说明。[查看控件示例](showcase/README.md#studio-details-234)
 - **检查更新** 时，点 Windows 安装版管理器顶栏的版本号。Studio 在启动和运行中也会静默检查，不会自动安装。发现新版后，在更新弹窗中查看说明，先选「下载线路」，再点「一键更新」。若 GitHub 暂时限制匿名请求，更新面板仍可能找到新版，但没有摘要。此时可看[完整更新日志](https://github.com/Howltan-Neo/Codex-Skin-Studio/releases/latest)。下载有进度显示，可在下载期间取消。安装包经 SHA-256 校验后会沿用当前安装目录和启动选项执行覆盖安装，成功后自动重新打开 Studio。独立构建版的更新检查会引导前往发布页。
 - **下载前选择线路**。从 2.4.2 起，安装版可在下载后续更新时选线。默认选中「GitHub 官方」。如果直连较慢，可先选「镜像下载」。切换选项不会开始下载，点击「一键更新」才会请求安装包。重新打开弹窗时默认使用 GitHub。
@@ -82,4 +92,4 @@ Windows 仍可能短暂显示额外窗口。Studio 无法确认这次激活时�
 - **顶栏没有「外观」时**，请从管理器选择 **启动 Codex** 或 **重新应用**，也可从开始菜单选择 **Codex - 带壁纸启动**。等工作界面加载后再看顶栏。若仍缺少入口，请在问题反馈中附 Studio、官方客户端版本和第一条错误。
 - **图库为空或只有静态预览时**，可先用自带主题确认功能。实时 Scene 需要 Chrome 或 Edge，支持程度取决于素材。网页或幻灯片项目使用可用的预览图。通用 SceneScript 与场景音频当前关闭。
 - **Windows 提示未知发布者时**，先核对下载来源和 SHA-256。此包未做商业代码签名。若单位策略阻止运行，请联系管理员。
-- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.4.9.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。
+- **校验下载**可在下载文件夹打开 PowerShell，执行 `Get-FileHash .\CodexSkinStudio-Setup-v2.5.0.exe -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 里该文件的值逐字比对。遇到问题请通过[项目反馈入口](https://github.com/Howltan-Neo/Codex-Skin-Studio/issues)提交版本、系统和错误提示。

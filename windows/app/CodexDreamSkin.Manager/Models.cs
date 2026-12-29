@@ -243,6 +243,7 @@ internal sealed class AppSettings
   public string WallpaperSourcePath { get; set; } = string.Empty;
   public bool StartWithWindows { get; set; }
   public bool OpenCodexAtLogin { get; set; }
+  public bool PreferExistingCodex { get; set; } = true;
   public int InterfaceTheme { get; set; }
   public int GalleryDensity { get; set; }
   public int GalleryView { get; set; }
@@ -282,9 +283,36 @@ internal sealed class SettingsStore
       "CodexSkinStudio",
       "manager-settings.json")) { }
 
-  internal SettingsStore(string settingsPath) => SettingsPath = settingsPath;
+  internal SettingsStore(string settingsPath)
+  {
+    SettingsPath = settingsPath;
+    LaunchGuideShown = File.Exists(LaunchGuideMarker);
+  }
 
   public string SettingsPath { get; }
+  // The old passive tip did not offer a shortcut. Key this decision to the
+  // feature, independent of the app version and of later shortcut deletion.
+  private string LaunchGuideMarker => SettingsPath + ".launch-shortcut-guide-v1-seen";
+  internal bool LaunchGuideShown { get; private set; }
+
+  // An upgrade can reopen Studio before the user interacts with it. Recording
+  // an informational hint must not rewrite or migrate their personalization.
+  internal void MarkLaunchGuideShown(bool persist = true)
+  {
+    if (LaunchGuideShown) return;
+    LaunchGuideShown = true;
+    if (!persist) return;
+    try
+    {
+      var directory = new DirectoryInfo(Path.GetDirectoryName(SettingsPath)!);
+      for (var current = directory; current is not null; current = current.Parent)
+        if (current.Exists && current.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+      directory.Create();
+      using var marker = new FileStream(LaunchGuideMarker, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+    { /* Read-only or already marked. A hint never prevents launching Studio. */ }
+  }
 
   public AppSettings Load()
   {

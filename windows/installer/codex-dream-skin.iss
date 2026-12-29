@@ -69,10 +69,15 @@ english.ConfirmUninstall=Uninstall will restore the original appearance, remove 
 chinesesimplified.ConfirmUninstall=卸载将恢复官方外观并移除动态壁纸运行时；Codex 保持打开，已保存主题和图片会保留。%n%n是否继续？
 
 [CustomMessages]
+DesktopCodexShortcutName=Codex - 带壁纸启动
 english.StartupTaskDescription=Start Codex Skin Studio when I sign in
 chinesesimplified.StartupTaskDescription=登录时启动 Codex Skin Studio
 english.StartupTaskGroupDescription=Startup
 chinesesimplified.StartupTaskGroupDescription=启动选项
+english.DesktopCodexTaskDescription=Create a desktop shortcut to start Codex with wallpaper
+chinesesimplified.DesktopCodexTaskDescription=创建桌面快捷方式，以带壁纸的方式启动 Codex
+english.DesktopCodexTaskGroupDescription=Desktop shortcut
+chinesesimplified.DesktopCodexTaskGroupDescription=桌面快捷方式
 english.LaunchStudio=Open Codex Skin Studio
 chinesesimplified.LaunchStudio=打开 Codex Skin Studio
 english.InitFailed=Codex Skin Studio setup failed (code %1). Installed application files were kept. Check that the Microsoft Store version of Codex is installed, then run Setup again.
@@ -94,6 +99,7 @@ english.InstallOtherInstance=Another Codex Skin Studio installation is using thi
 chinesesimplified.InstallOtherInstance=另一位置的 Codex Skin Studio 正在使用此运行时。请从托盘退出该 Studio，再运行安装程序。
 
 [Tasks]
+Name: "desktopcodex"; Description: "{cm:DesktopCodexTaskDescription}"; GroupDescription: "{cm:DesktopCodexTaskGroupDescription}"; Flags: unchecked
 Name: "startup"; Description: "{cm:StartupTaskDescription}"; GroupDescription: "{cm:StartupTaskGroupDescription}"; Flags: unchecked
 
 [Files]
@@ -110,8 +116,9 @@ Source: "{#StageRoot}\payload\*"; DestDir: "{app}\payload"; Excludes: "\runtime\
 
 [Icons]
 Name: "{group}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
-Name: "{group}\Codex - 带壁纸启动"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchCodex"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
+Name: "{group}\Codex - 带壁纸启动"; Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--open-codex"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
 Name: "{userdesktop}\Codex Skin Studio"; Filename: "{#PersistentPowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"
+Name: "{userdesktop}\Codex - 带壁纸启动"; Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--open-codex"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"; Tasks: desktopcodex; Flags: uninsneveruninstall; Check: CanCreateDesktopCodexShortcut
 Name: "{userstartup}\Codex Skin Studio"; Filename: "{app}\payload\CodexSkinStudioManager.exe"; Parameters: "--minimized --windows-login"; WorkingDir: "{app}"; IconFilename: "{app}\payload\assets\codex-dream-skin.ico"; Tasks: startup
 
 [Registry]
@@ -125,6 +132,122 @@ Filename: "{app}\payload\CodexSkinStudioManager.exe"; WorkingDir: "{app}"; Flags
 Filename: "{#PowerShellPath}"; Parameters: "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File ""{app}\setup-bootstrap.ps1"" -LaunchTray -ShowWindow"; WorkingDir: "{app}"; Description: "{cm:LaunchStudio}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  DesktopTaskInitialized: Boolean;
+
+function GetShortcutAttributes(const FileName: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function DesktopCodexShortcutPath: String;
+begin
+  Result := ExpandConstant('{userdesktop}\{cm:DesktopCodexShortcutName}.lnk');
+end;
+
+function SafeDesktopDirectory: Boolean;
+var
+  Current, Parent: String;
+  Attributes: LongWord;
+begin
+  Result := False;
+  Current := ExtractFileDir(DesktopCodexShortcutPath);
+  while Current <> '' do
+  begin
+    Attributes := GetShortcutAttributes(Current);
+    if (Attributes = $FFFFFFFF) or ((Attributes and $400) <> 0) then
+      exit;
+    Parent := ExtractFileDir(Current);
+    if Parent = Current then
+      break;
+    Current := Parent;
+  end;
+  Result := True;
+end;
+
+function IsOwnedDesktopCodexShortcut: Boolean;
+var
+  Shell, Folder, Item, Shortcut: Variant;
+  TargetPath, WorkingDirectory, Arguments: String;
+begin
+  Result := False;
+  if not SafeDesktopDirectory or (GetShortcutAttributes(DesktopCodexShortcutPath) = $FFFFFFFF) or
+    ((GetShortcutAttributes(DesktopCodexShortcutPath) and $400) <> 0) then
+  begin
+    Log('Studio shortcut: missing or unsafe desktop item.');
+    exit;
+  end;
+  try
+    { Read the actual Unicode shell item, including on non-Chinese Windows.
+      Never create a blank shortcut object while checking ownership. }
+    Shell := CreateOleObject('Shell.Application');
+    Folder := Shell.NameSpace(ExtractFileDir(DesktopCodexShortcutPath));
+    Item := Folder.ParseName(ExtractFileName(DesktopCodexShortcutPath));
+    Shortcut := Item.GetLink;
+    TargetPath := Shortcut.Path;
+    WorkingDirectory := Shortcut.WorkingDirectory;
+    Arguments := Shortcut.Arguments;
+    Result := (CompareText(TargetPath, ExpandConstant('{app}\payload\CodexSkinStudioManager.exe')) = 0) and
+      (CompareText(WorkingDirectory, ExpandConstant('{app}')) = 0) and
+      (Arguments = '--open-codex');
+    if not Result then
+      Log('Studio shortcut: another owner; preserving the desktop item.');
+  except
+    Log('Studio shortcut: could not read the desktop item; preserving it.');
+  end;
+end;
+
+function ExplicitDesktopTask: Boolean;
+var
+  I: Integer;
+  Arg: String;
+begin
+  Result := True;
+  for I := 1 to ParamCount do
+  begin
+    Arg := LowerCase(ParamStr(I));
+    if (Pos('/tasks=', Arg) = 1) or
+      ((Pos('/mergetasks=', Arg) = 1) and (Pos('desktopcodex', Arg) > 0)) then
+      exit;
+  end;
+  Result := False;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpSelectTasks) or DesktopTaskInitialized then
+    exit;
+  DesktopTaskInitialized := True;
+  { Users may have created the shortcut in Studio or removed it in Explorer.
+    Reflect that choice once, without undoing Back/Next or a scripted choice. }
+  if not WizardSilent and not ExplicitDesktopTask then
+  begin
+    if IsOwnedDesktopCodexShortcut then
+      WizardSelectTasks('desktopcodex')
+    else
+      WizardSelectTasks('!desktopcodex');
+  end;
+end;
+
+function CanCreateDesktopCodexShortcut: Boolean;
+begin
+  Result := False;
+  if not SafeDesktopDirectory then
+    exit;
+  { A silent update preserves the actual desktop state, including manual removal. }
+  if WizardSilent and not ExplicitDesktopTask then
+    Result := IsOwnedDesktopCodexShortcut
+  else
+    Result := (GetShortcutAttributes(DesktopCodexShortcutPath) = $FFFFFFFF) or IsOwnedDesktopCodexShortcut;
+end;
+
+procedure RemoveOwnedDesktopCodexShortcut;
+begin
+  if IsOwnedDesktopCodexShortcut then
+    if not DeleteFile(DesktopCodexShortcutPath) then
+      Log('Studio shortcut: could not delete the verified desktop item.')
+    else
+      Log('Studio shortcut: removed the verified desktop item.');
+end;
+
 function IsStudioUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:STUDIOUPDATE|0}') = '1';
@@ -174,6 +297,9 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    { Do not delete a same-named shortcut that belongs to something else. }
+    if (not WizardSilent or ExplicitDesktopTask) and not WizardIsTaskSelected('desktopcodex') then
+      RemoveOwnedDesktopCodexShortcut;
     { Only retire legacy copies when the new app was installed. }
     if not RunBootstrap(ExpandConstant('{app}\setup-bootstrap.ps1'), '-PruneLegacyRuntime', True, ExitCode) then
       Log('Could not start legacy runtime cleanup.')
@@ -219,4 +345,7 @@ begin
       RaiseException(CustomMessage('UninstallOtherInstance'));
     RaiseException(CustomMessage('UninstallRestoreFailed'));
   end;
+  { Verify while the target still exists. After Inno removes the payload,
+    the Shell can treat the link as broken and lose its target metadata. }
+  RemoveOwnedDesktopCodexShortcut;
 end;

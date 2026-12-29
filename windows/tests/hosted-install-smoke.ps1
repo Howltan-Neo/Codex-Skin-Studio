@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([Parameter(Mandatory)][string]$SetupPath, [switch]$Fresh)
 
 $ErrorActionPreference = 'Stop'
@@ -8,8 +8,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $setup = Get-Item -LiteralPath $SetupPath
 $app = Join-Path $env:RUNNER_TEMP 'Studio custom install\Codex Skin Studio'
 $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex Skin Studio.lnk'
+$codexLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex - 带壁纸启动.lnk'
 $engine = Join-Path $env:LOCALAPPDATA 'CodexSkinStudio\engine'
-if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'An installation already exists on the runner.' }
+if ((Test-Path $app) -or (Test-Path $engine) -or (Test-Path $desktopLink) -or (Test-Path $codexLink)) { throw 'An installation already exists on the runner.' }
 
 function Measure-Tray([string]$binary, [string]$label) {
   $probe = Start-Process -FilePath $binary -ArgumentList '--minimized' -PassThru -WindowStyle Hidden
@@ -99,6 +100,8 @@ if ($hostPackage -and !$Fresh) {
   $state = Split-Path $engine -Parent
   Measure-Tray (Join-Path $app 'payload/CodexSkinStudioManager.exe') $baseline
   $settings = Join-Path $state 'manager-settings.json'
+  # Seeing the previous read-only hint must not hide the new opt-in.
+  [IO.File]::WriteAllText("$settings.launch-guide-seen", '')
   $fixtureDir = Join-Path $env:RUNNER_TEMP 'upgrade-wallpapers'
   [void][IO.Directory]::CreateDirectory($fixtureDir)
   @{ LibraryPath = $fixtureDir; InterfaceTheme = 2; PreviewWidth = 371; CompactNavigation = $true } |
@@ -149,7 +152,7 @@ try {
   foreach ($program in $programs) {
     New-NetFirewallRule -DisplayName $rule -Direction Outbound -Action Block -Program $program | Out-Null
   }
-  $task = if ($Fresh) { '!startup' } else { 'startup' }
+  $task = if ($Fresh) { '!startup,desktopcodex' } else { 'startup' }
   $updateMode = if ($Fresh) { '/STUDIOUPDATE=0' } else { '/STUDIOUPDATE=1' }
   $installResult = Invoke-SmokeProcess $setup.FullName @($updateMode,"/MERGETASKS=$task",'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$app`"","/LOG=`"$env:RUNNER_TEMP\studio-install.log`"")
 } finally {
@@ -185,14 +188,45 @@ if (!$Fresh) {
   Write-Host "PASS: $baseline to candidate retained manager, themes, glass, framing, wallpaper overrides and widgets."
 }
 $manager = Join-Path $app 'payload\CodexSkinStudioManager.exe'
+if ((Test-Path -LiteralPath $codexLink -PathType Leaf) -ne [bool]$Fresh) {
+  throw 'Setup did not respect the optional desktop Codex shortcut or added it during a silent upgrade.'
+}
+function Get-StudioShellLink([string]$Path) {
+  $shell = New-Object -ComObject Shell.Application
+  $folder = $item = $link = $null
+  try {
+    $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($Path))
+    $item = $folder.ParseName([IO.Path]::GetFileName($Path))
+    if (!$item -or !$item.IsLink) { throw 'Expected an installed Shell shortcut.' }
+    $link = $item.GetLink
+    $icon = ''
+    [void]$link.GetIconLocation([ref]$icon)
+    return [pscustomobject]@{
+      Path = $link.Path; WorkingDirectory = $link.WorkingDirectory; Arguments = $link.Arguments; IconPath = $icon
+    }
+  } finally {
+    foreach ($obj in @($link, $item, $folder, $shell)) {
+      if ($null -ne $obj) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($obj) }
+    }
+  }
+}
+if ($Fresh) {
+  $codexShortcut = Get-StudioShellLink $codexLink
+  $targetOk = $codexShortcut.Path -ieq $manager
+  $argsOk = $codexShortcut.Arguments -ceq '--open-codex'
+  $dirOk = $codexShortcut.WorkingDirectory -ieq $app
+  if (!$targetOk -or !$argsOk -or !$dirOk) {
+    throw "Wrong desktop shortcut: target=$targetOk, workingDirectory=$dirOk, arguments=$argsOk"
+  }
+}
 foreach ($file in @($manager,(Join-Path $engine 'runtime\node\node.exe'),(Join-Path $engine 'assets\renderer-inject.js'),(Join-Path $engine 'scripts\manager-command.ps1'))) {
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
 }
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Skin Studio.lnk'
 if ((Test-Path -LiteralPath $startup) -eq [bool]$Fresh) { throw 'Setup did not respect the startup task.' }
 if (!$Fresh) {
-  $startupLink = (New-Object -ComObject WScript.Shell).CreateShortcut($startup)
-  if ($startupLink.Arguments -cne '--minimized --windows-login' -or $startupLink.TargetPath -ine $manager) {
+  $startupLink = Get-StudioShellLink $startup
+  if ($startupLink.Arguments -cne '--minimized --windows-login' -or $startupLink.Path -ine $manager) {
     throw 'Startup must launch the GUI manager directly without a console.'
   }
 }
@@ -207,6 +241,10 @@ if (!$Fresh) {
   } until ($reopened -or [DateTime]::UtcNow -ge $deadline)
   if (!$reopened) { throw 'The in-app update did not reopen the new manager.' }
   Start-Sleep -Seconds 3
+  if (!(Test-Path -LiteralPath "$settings.launch-shortcut-guide-v1-seen" -PathType Leaf) -or
+      (Test-Path -LiteralPath $codexLink) -or (Get-FileHash -LiteralPath $settings).Hash -ne $initialSettings) {
+    throw 'The updated manager must show the shortcut guide without creating a link or rewriting settings.'
+  }
   if ((Invoke-SmokeProcess $manager @('--exit-for-uninstall', "$PID")) -eq 0) {
     throw 'Maintenance request accepted an unrelated process ID.'
   }
@@ -257,8 +295,8 @@ $repairFile = Join-Path $engine 'assets/theme-preferences.mjs'
 $expectedRepairHash = (Get-FileHash $repairFile).Hash
 Remove-Item -LiteralPath $repairFile
 if (-not (Test-Path -LiteralPath $desktopLink -PathType Leaf)) { throw 'No desktop shortcut was installed.' }
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($desktopLink)
-if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconLocation.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
+$shortcut = Get-StudioShellLink $desktopLink
+if ($shortcut.WorkingDirectory -ne $app -or -not $shortcut.IconPath.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase)) {
   throw 'The desktop shortcut does not use the selected installation directory.'
 }
 Start-Process -FilePath $desktopLink
@@ -278,10 +316,21 @@ if ($counter) { Write-Host "STUDIO_VISIBLE_PRIVATE_WORKING_SET_BYTES $($counter.
 Measure-StudioFiles
 $uninstaller = @(Get-ChildItem -LiteralPath $app -Filter 'unins*.exe')
 if ($uninstaller.Count -ne 1) { throw 'Expected one Inno uninstaller.' }
-if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')) -ne 0) { throw 'Uninstaller failed.' }
+$uninstallLog = Join-Path $env:RUNNER_TEMP 'studio-uninstall.log'
+if ((Invoke-SmokeProcess $uninstaller[0].FullName @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $uninstallLog + '"'))) -ne 0) { throw 'Uninstaller failed.' }
 $studio.Refresh()
 if (!$studio.HasExited) { throw 'Uninstall did not close its installed manager normally.' }
-if ((Test-Path $startup) -or (Test-Path $manager) -or (Test-Path $engine) -or (Test-Path $desktopLink)) { throw 'Uninstaller left the installed manager or engine.' }
+$remnants = @{
+  Startup = $startup; Manager = $manager; Engine = $engine; StudioDesktop = $desktopLink; CodexDesktop = $codexLink
+}
+$left = @($remnants.Keys | Where-Object { Test-Path -LiteralPath $remnants[$_] })
+if ($left.Count) {
+  if (Test-Path -LiteralPath $uninstallLog) {
+    Select-String -LiteralPath $uninstallLog -Pattern 'Studio shortcut: [a-z ;.]+$' |
+      ForEach-Object { Write-Host $_.Matches[0].Value }
+  }
+  throw "Uninstall left these items: $($left -join ', ')"
+}
 if (!$Fresh -and ((Get-FileHash $savedTheme).Hash -ne $initialTheme -or (Get-FileHash $archived.FullName).Hash -ne $imageHash)) { throw 'Uninstall changed saved theme or archived image.' }
 if (!$Fresh) { Write-Host 'PASS: uninstall preserved saved theme and image.' }
 Write-Host "PASS: installed, launched and uninstalled the packaged manager with Store host $($hostPackage.Version)."

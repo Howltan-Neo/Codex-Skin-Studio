@@ -3077,6 +3077,13 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
   --color-background-secondary-ghost-hover: color-mix(in srgb, var(--ds-wallpaper-paper) 83%, var(--ds-wallpaper-ink));
   color: var(--ds-wallpaper-ink);
 
+  /* The recommendation badge has its own solid text and soft fill tokens.
+     Pair them locally even when the native and wallpaper themes disagree. */
+  & :is([role="radio"], [role="checkbox"]) .bg-secondary-soft.text-secondary-solid {
+    --color-text-secondary-solid: var(--ds-wallpaper-ink);
+    --color-background-secondary-soft: color-mix(in srgb, var(--ds-wallpaper-paper) 88%, var(--ds-wallpaper-ink));
+  }
+
   &:where(:not(.rounded-3xl)) {
     border-radius: var(--composer-radius, 1.25rem);
   }
@@ -3406,12 +3413,14 @@ html[data-dream-skin="active"][data-dream-ui="wallpaper-only"]
       width: var(--ds-orbit-length);
       height: 28px;
       translate: -50% -50%;
-      --ds-orbit-color: oklch(from var(--ds-glass-refraction) .75 clamp(.115, c, .17) h);
+      /* Use the resolved accent before the cool tint of the glass. Preserve
+         its hue and low chroma, including truly neutral palettes. */
+      --ds-orbit-color: oklch(from var(--ds-glass-hue) clamp(.69, l, .8) min(c, .16) h);
       background: radial-gradient(ellipse closest-side, var(--ds-orbit-color) 52%, transparent);
       animation: ds-orbit-breathe 5.8s ease-in-out infinite;
     }
     &[data-dream-shell="light"] body > [data-dream-orbit] > span {
-      --ds-orbit-color: oklch(from var(--ds-glass-refraction) .55 clamp(.11, c, .17) h);
+      --ds-orbit-color: oklch(from var(--ds-glass-hue) clamp(.45, l, .58) min(c, .16) h);
     }
     &[data-dream-viewport-changing] body > [data-dream-orbit] { opacity: 0; }
     & body > [data-dream-orbit][data-following] > span { animation-play-state: paused; }
