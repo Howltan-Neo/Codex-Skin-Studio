@@ -23,7 +23,7 @@ Studio 能直接读取 Wallpaper Engine（壁纸引擎）已下载的动态壁�
 <p align="center"><a href="#workspace-230">实时场景</a> · <a href="#looks">壁纸设置</a> · <a href="#wallpaper-engine">迁移</a> · <a href="#playback">播单</a> · <a href="#adjust-glass">玻璃</a><br>
   <a href="#install">快速上手</a> · <a href="docs/showcase/README.md">图册</a> · <a href="docs/releases/v2.5.0.md">更新</a> · <a href="#从源码构建">源码构建</a> · <a href="#赞赏支持">赞赏</a></p>
 
-**2.5.0 更新**　新增 **Codex - 带壁纸启动**，可直接唤回已有皮肤窗口。输入框和计时条的呼吸光也会跟随主题色。[更新说明](docs/releases/v2.5.0.md)
+**2.5.0 更新**　可将 **Codex - 带壁纸启动** 添加到桌面。已有皮肤窗口时，从桌面或开始菜单启动，默认会切回该窗口。输入框和计时条的呼吸光也会跟随主题色。[更新说明](docs/releases/v2.5.0.md)
 
 <a id="workspace-230"></a>
 

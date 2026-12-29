@@ -23,7 +23,7 @@ Studio reads your downloaded Wallpaper Engine projects directly. Import playlist
 <p align="center"><a href="#workspace-230">Scenes</a> · <a href="#looks">Looks</a> · <a href="#wallpaper-engine">Import</a> · <a href="#playback">Playlists</a> · <a href="#glass">Glass</a><br>
   <a href="#install">Start</a> · <a href="docs/showcase/README.en.md">Gallery</a> · <a href="docs/releases/v2.5.0-en.md">Updates</a> · <a href="#build-from-source">Build</a> · <a href="#support">Support</a></p>
 
-**New in 2.5.0** · The **Codex - 带壁纸启动** launcher opens Codex with your wallpaper or recalls a skinned window. The message box and timer now use your theme accent for their animated borders. [Release notes](docs/releases/v2.5.0-en.md)
+**New in 2.5.0** · You can now add **Codex - 带壁纸启动** to your desktop. The desktop and Start menu shortcuts now focus an existing skinned window by default. The message box and timer now use your theme accent for their animated borders. [Release notes](docs/releases/v2.5.0-en.md)
 
 <a id="workspace-230"></a>
 
